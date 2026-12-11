@@ -377,11 +377,11 @@ struct PhcEnv {
         if (clip_lo >= clip_hi) return clip_lo;
         double total = 0.0;
         for (int c = clip_lo; c <= clip_hi; ++c) {
-            total += 0.25 + 0.75 * fail_ema[static_cast<size_t>(c)];
+            total += 0.15 + 1.85 * fail_ema[static_cast<size_t>(c)];
         }
         double r = rand01() * total;
         for (int c = clip_lo; c <= clip_hi; ++c) {
-            r -= (0.25 + 0.75 * fail_ema[static_cast<size_t>(c)]);
+            r -= (0.15 + 1.85 * fail_ema[static_cast<size_t>(c)]);
             if (r <= 0.0) return c;
         }
         return clip_hi;
@@ -524,8 +524,8 @@ struct PhcEnv {
         }
         clip_idx = sample_clip_prioritized(clip_lo, clip_hi, fail_ema);
         const RefClip& c = clips[static_cast<size_t>(clip_idx)];
-        // 25% frame-0 full-clip starts + 75% RSI so policies master both frame-0 launches and mid-clip recovery
-        const bool do_rsi = rsi && (c.num_frames > 25) && (rand01() < 0.75);
+        // 40% frame-0 full-clip starts + 60% RSI so policies master both continuous launches and mid-clip recovery
+        const bool do_rsi = rsi && (c.num_frames > 25) && (rand01() < 0.60);
         frame_idx = do_rsi ? rand_int(0, c.num_frames - 22) : 0;
 
         const float* rq = c.qpos.data() + static_cast<size_t>(frame_idx) * kNq;
