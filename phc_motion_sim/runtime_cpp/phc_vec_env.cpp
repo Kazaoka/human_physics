@@ -508,7 +508,7 @@ struct PhcEnv {
     }
 
     void reset(const MjApi& api, const std::vector<RefClip>& clips, int clip_lo, int clip_hi, bool rsi, bool morph_rand,
-               const std::vector<double>& fail_ema, float* obs_out) {
+               const std::vector<double>& fail_ema, const std::vector<double>& fail_frame_ema, float* obs_out) {
         api.resetData(model, data);
         if (morph_rand) {
             // 20% nominal reference body + 80% diverse human height/mass/strength/friction variations
@@ -524,9 +524,21 @@ struct PhcEnv {
         }
         clip_idx = sample_clip_prioritized(clip_lo, clip_hi, fail_ema);
         const RefClip& c = clips[static_cast<size_t>(clip_idx)];
-        // 40% frame-0 full-clip starts + 60% RSI so policies master both continuous launches and mid-clip recovery
-        const bool do_rsi = rsi && (c.num_frames > 25) && (rand01() < 0.60);
-        frame_idx = do_rsi ? rand_int(0, c.num_frames - 22) : 0;
+        // Adaptive Failure-Window RSI: 35% frame-0 + 35% focused 15..55 frames before fail_frame_ema + 30% uniform RSI
+        if (!rsi || c.num_frames <= 25) {
+            frame_idx = 0;
+        } else {
+            const double u = rand01();
+            const double ffe = fail_frame_ema[static_cast<size_t>(clip_idx)];
+            if (u < 0.35) {
+                frame_idx = 0;
+            } else if (u < 0.70 && ffe > 12.0) {
+                const int target = static_cast<int>(ffe) - rand_int(15, 55);
+                frame_idx = std::clamp(target, 0, c.num_frames - 22);
+            } else {
+                frame_idx = rand_int(0, c.num_frames - 22);
+            }
+        }
 
         const float* rq = c.qpos.data() + static_cast<size_t>(frame_idx) * kNq;
         const float* rv = c.qvel.data() + static_cast<size_t>(frame_idx) * kNv;
@@ -557,7 +569,7 @@ struct PhcEnv {
     }
 
     void step(const MjApi& api, const std::vector<RefClip>& clips, int clip_lo, int clip_hi, bool rsi, bool morph_rand,
-              std::vector<double>& fail_ema,
+              std::vector<double>& fail_ema, std::vector<double>& fail_frame_ema,
               const float* act_in, float* obs_out, float& rew_out, uint8_t& done_out, float* info4_out) {
         std::array<double, kJointDof> act{};
         double act_sq = 0.0, rate_sq = 0.0;
@@ -674,10 +686,14 @@ struct PhcEnv {
             info4_out[1] = static_cast<float>(ep_return);
             info4_out[2] = static_cast<float>(ep_mpjpe_sum / std::max(ep_steps, 1));  // mean MPJPE (meters)
             info4_out[3] = fallen ? 0.0f : 1.0f;                                     // full clip completion
-            // Update adaptive hard-clip failure EMA (benign race across threads is fine for sampling weights)
+            // Update adaptive hard-clip failure EMA + Failure-Window frame EMA
             const double target_f = fallen ? 1.0 : 0.0;
             fail_ema[static_cast<size_t>(clip_idx)] = 0.96 * fail_ema[static_cast<size_t>(clip_idx)] + 0.04 * target_f;
-            reset(api, clips, clip_lo, clip_hi, rsi, morph_rand, fail_ema, obs_out);
+            if (fallen) {
+                double& ffe = fail_frame_ema[static_cast<size_t>(clip_idx)];
+                ffe = (ffe < 0.0) ? static_cast<double>(frame_idx) : (0.85 * ffe + 0.15 * static_cast<double>(frame_idx));
+            }
+            reset(api, clips, clip_lo, clip_hi, rsi, morph_rand, fail_ema, fail_frame_ema, obs_out);
         } else {
             info4_out[0] = 0.0f; info4_out[1] = 0.0f; info4_out[2] = 0.0f; info4_out[3] = 0.0f;
             write_obs_and_priv(clips);
@@ -791,6 +807,7 @@ struct PhcContext {
     PersistentPool pool;
     std::vector<RefClip> clips;
     std::vector<double> fail_ema;
+    std::vector<double> fail_frame_ema;
     std::vector<PhcEnv> envs;
     int clip_lo = 0;
     int clip_hi = 0;
@@ -826,6 +843,7 @@ __declspec(dllexport) void* phc_create(
     if (!ctx->api.load(mujoco_dll_path)) { delete ctx; return nullptr; }
     if (!load_phc_clips(clips_bin_path, ctx->clips) || ctx->clips.empty()) { delete ctx; return nullptr; }
     ctx->fail_ema.assign(ctx->clips.size(), 1.0);
+    ctx->fail_frame_ema.assign(ctx->clips.size(), -1.0);
 
     const int max_c = static_cast<int>(ctx->clips.size()) - 1;
     ctx->clip_lo = std::clamp(clip_lo, 0, max_c);
@@ -853,7 +871,7 @@ __declspec(dllexport) void phc_reset_all(void* handle, float* obs_out) {
         const int beg = (n * tid) / nw, end = (n * (tid + 1)) / nw;
         for (int i = beg; i < end; ++i) {
             ctx->envs[static_cast<size_t>(i)].reset(
-                ctx->api, ctx->clips, ctx->clip_lo, ctx->clip_hi, ctx->rsi, ctx->morph_rand, ctx->fail_ema,
+                ctx->api, ctx->clips, ctx->clip_lo, ctx->clip_hi, ctx->rsi, ctx->morph_rand, ctx->fail_ema, ctx->fail_frame_ema,
                 obs_out ? (obs_out + static_cast<size_t>(i) * kObsDim) : nullptr);
         }
     });
@@ -887,7 +905,7 @@ __declspec(dllexport) void phc_collect_rollout(
         for (int i = beg; i < end; ++i) {
             auto& env = ctx->envs[static_cast<size_t>(i)];
             std::normal_distribution<float> normal01(0.0f, 1.0f);
-            if (!env.has_cur_obs) env.reset(ctx->api, ctx->clips, ctx->clip_lo, ctx->clip_hi, ctx->rsi, ctx->morph_rand, ctx->fail_ema, nullptr);
+            if (!env.has_cur_obs) env.reset(ctx->api, ctx->clips, ctx->clip_lo, ctx->clip_hi, ctx->rsi, ctx->morph_rand, ctx->fail_ema, ctx->fail_frame_ema, nullptr);
 
             for (int t = 0; t < rollout_steps; ++t) {
                 const size_t tn = static_cast<size_t>(t) * n + i;
@@ -908,7 +926,7 @@ __declspec(dllexport) void phc_collect_rollout(
                 }
                 logp_out[tn] = logp_const - 0.5f * quad;
 
-                env.step(ctx->api, ctx->clips, ctx->clip_lo, ctx->clip_hi, ctx->rsi, ctx->morph_rand, ctx->fail_ema,
+                env.step(ctx->api, ctx->clips, ctx->clip_lo, ctx->clip_hi, ctx->rsi, ctx->morph_rand, ctx->fail_ema, ctx->fail_frame_ema,
                          a_ptr, nullptr, rew_out[tn], done_out[tn], info4_out + tn * 4);
             }
             std::memcpy(next_raw_obs_out + static_cast<size_t>(i) * kObsDim, env.cur_obs.data(), kObsDim * sizeof(float));
