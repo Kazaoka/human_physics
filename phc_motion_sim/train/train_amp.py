@@ -167,7 +167,7 @@ def build_real_amp_transitions(clips_bin: Path, clip_lo: int, clip_hi: int) -> n
         off += nf * nv * 4
         kpts = np.frombuffer(buf, dtype="<f4", count=nf * kd, offset=off).reshape(nf, 10, 3).astype(np.float64)
         off += nf * kd * 4
-        if not (clip_lo <= cid <= hi) or nf < 3:
+        if not (clip_lo <= cid <= hi or (14 <= cid <= 18)) or nf < 3:
             continue
 
         ppos = qpos[:, 0:3]
@@ -186,14 +186,22 @@ def build_real_amp_transitions(clips_bin: Path, clip_lo: int, clip_hi: int) -> n
         lv = w2h(qvel[:, 0:3])
         av = w2h(_quat_rotate_batch(pquat, qvel[:, 3:6]))
         ees = np.concatenate([w2h(kpts[:, ki] - ppos) for ki in EE_IDX], axis=-1)
+        min_fz = np.minimum(kpts[:, 7, 2:3], kpts[:, 9, 2:3])
+        pz_rel = np.clip(ppos[:, 2:3] - min_fz, 0.0, 1.8)
 
         feats = np.concatenate([
-            ppos[:, 2:3], c0, c2, lv, av, qpos[:, 7:40], qvel[:, 6:39] * 0.1, ees
+            pz_rel, c0, c2, lv, av, qpos[:, 7:40], qvel[:, 6:39] * 0.1, ees
         ], axis=-1).astype(np.float32)
         assert feats.shape[1] == AMP_DIM
         clip_pairs = np.concatenate([feats[:-1], feats[1:]], axis=-1)
         spds = np.hypot(qvel[:-1, 0], qvel[:-1, 1])
-        pairs.append((clip_pairs, spds))
+        if 14 <= cid <= 18:
+            # Only keep quiet athletic standing-ready frames (<0.25 m/s) from sports clips for Bucket 0!
+            mask = spds < 0.25
+            if np.any(mask):
+                pairs.append((clip_pairs[mask], spds[mask]))
+        else:
+            pairs.append((clip_pairs, spds))
 
     # 4-Bucket Speed-Balanced AMP dataset: Stand (0-0.5), Walk (0.5-1.9), Run (1.9-3.5), Sprint (3.5+)
     all_p = np.concatenate([p for p, _ in pairs], axis=0)

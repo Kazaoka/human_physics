@@ -545,13 +545,16 @@ struct AmpEnv {
         quat_to_mat(data->qpos + 3, m);
         const double up_z = m[8];
 
-        // Multi-scale non-vanishing velocity reward (linear cone pulls from 4.5m/s error + Gaussian locks precision!)
+        // Multi-scale non-vanishing velocity reward + crisp stopping + strong anti-slip + head/neck stability
         const double v_err = std::sqrt(v_err2);
-        const double r_vel = 0.45 * std::max(0.0, 1.0 - 0.22 * v_err) + 0.55 * std::exp(-2.0 * v_err2);
-        const double r_yaw = 0.35 * std::max(0.0, 1.0 - yaw_err / kPi) + 0.65 * std::exp(-4.0 * yaw_err * yaw_err);
-        const double pen_slip   = 0.14 * std::min(2.0, slip2);
+        const double r_vel = 0.45 * std::max(0.0, 1.0 - 0.22 * v_err) + 0.55 * std::exp(-2.5 * v_err2);
+        const double r_yaw = 0.35 * std::max(0.0, 1.0 - yaw_err / kPi) + 0.65 * std::exp(-4.5 * yaw_err * yaw_err);
+        // Neck angular velocity penalty for steady athlete vision/head stability
+        const double neck_dq2 = data->qvel[6+6]*data->qvel[6+6] + data->qvel[6+7]*data->qvel[6+7] + data->qvel[6+8]*data->qvel[6+8];
+        const double pen_slip   = 0.26 * std::min(2.0, slip2);
+        const double pen_head   = 0.015 * std::min(2.0, neck_dq2 * 0.04);
         const double pen_smooth = 0.08 * (rate_sq / kJointDof) + 0.03 * effort_sq + 0.04 * std::min(1.0, qacc_sq / (120.0 * 120.0));
-        const double task_rew = std::max(0.0, 0.76 * r_vel + 0.24 * r_yaw - pen_slip - pen_smooth);
+        const double task_rew = std::max(0.0, 0.78 * r_vel + 0.22 * r_yaw - pen_slip - pen_head - pen_smooth);
 
         // Write s_{t+1} AMP feature BEFORE potential reset!
         write_obs_and_amp();

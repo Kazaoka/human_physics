@@ -619,7 +619,7 @@ struct PhcEnv {
         const double root_p_err = std::sqrt(root_p_err2);
         double rquat[4] = {rq[3], rq[4], rq[5], rq[6]};
         const double root_r_err = quat_angle_err(data->qpos + 3, rquat);
-        const double r_root_p = std::exp(-45.0 * root_p_err2);
+        const double r_root_p = 0.55 * std::exp(-45.0 * root_p_err2) + 0.45 * std::exp(-4.0 * root_p_err2);
         const double r_root_r = std::exp(-10.0 * root_r_err * root_r_err);
 
         // 3. Root linear & angular velocity matching
@@ -645,7 +645,8 @@ struct PhcEnv {
         }
         mpjpe_m /= kNumKpts;
         ep_mpjpe_sum += mpjpe_m;
-        const double r_kpt_w = std::exp(-75.0 * (kpt_world_err2 / kNumKpts));
+        const double r_kpt_w = 0.65 * std::exp(-75.0 * (kpt_world_err2 / kNumKpts))
+                             + 0.35 * std::exp(-8.0 * (kpt_world_err2 / kNumKpts));
         const double r_kpt_l = std::exp(-120.0 * (kpt_local_err2 / kNumKpts));
         const double r_kpt   = 0.45 * r_kpt_w + 0.55 * r_kpt_l;
 
