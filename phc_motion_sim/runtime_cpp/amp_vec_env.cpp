@@ -300,6 +300,16 @@ struct AmpEnv {
         api.setConst(model, data);
     }
 
+    void set_floor_slope(double pitch_rad, double roll_rad) {
+        // Set floor plane (geom 0) orientation quaternion: q = q_y(pitch) * q_x(roll)
+        const double cy = std::cos(0.5 * pitch_rad), sy = std::sin(0.5 * pitch_rad);
+        const double cx = std::cos(0.5 * roll_rad),  sx = std::sin(0.5 * roll_rad);
+        model->geom_quat[0] = cy * cx;
+        model->geom_quat[1] = cy * sx;
+        model->geom_quat[2] = sy * cx;
+        model->geom_quat[3] = -sy * sx;
+    }
+
     void sample_new_goal(double cur_yaw, bool initial) {
         if (initial) {
             target_yaw = cur_yaw + (rand01() * 0.6 - 0.3);
@@ -307,13 +317,13 @@ struct AmpEnv {
             // Smooth or sharp athletic cuts up to +/-135 deg
             target_yaw = cur_yaw + (rand01() * 4.7 - 2.35);
         }
-        // Full athletic speed spectrum: 12% stand/brake (0.0), 33% walk (1.1-1.8), 25% jog (2.0-3.0), 30% fast run/sprint (3.1-4.6)
+        // Full athletic speed spectrum: 16% stand/brake (0.0), 28% walk (1.0-1.8), 26% jog/run (2.0-3.3), 30% fast run/sprint (3.4-4.8)
         const double u = rand01();
         double base_spd = 0.0;
-        if (u < 0.12)      base_spd = 0.0;
-        else if (u < 0.45) base_spd = 1.1 + 0.7 * rand01();
-        else if (u < 0.70) base_spd = 2.0 + 1.0 * rand01();
-        else               base_spd = 3.1 + 1.5 * rand01();
+        if (u < 0.16)      base_spd = 0.0;
+        else if (u < 0.44) base_spd = 1.0 + 0.8 * rand01();
+        else if (u < 0.70) base_spd = 2.0 + 1.3 * rand01();
+        else               base_spd = 3.4 + 1.4 * rand01();
         target_speed = base_spd * h_scale;
         steps_to_retarget = rand_int(110, 220);  // 2.2s .. 4.4s
     }
@@ -326,7 +336,9 @@ struct AmpEnv {
         extract_heading(pquat, ch, sh);
 
         int oi = 0, ai = 0;
-        const float pz_n = static_cast<float>(ppos[2] * inv_h);
+        // Elevation-invariant pelvis height above lowest foot (works on flat ground, bumps, AND slopes!)
+        const double min_fz = std::min(data->site_xpos[site_ids[7] * 3 + 2], data->site_xpos[site_ids[9] * 3 + 2]);
+        const float pz_n = static_cast<float>(std::clamp((ppos[2] - min_fz) * inv_h, 0.0, 1.8));
         cur_obs[oi++] = pz_n;
         cur_amp[ai++] = pz_n;
 
@@ -390,8 +402,19 @@ struct AmpEnv {
     void reset(const MjApi& api, const std::vector<RefClip>& clips, int clip_lo, int clip_hi, bool morph_rand) {
         api.resetData(model, data);
         if (morph_rand) {
-            if (rand01() < 0.20) apply_morphology(api, 1.0, 1.0, 1.0, 1.0);
-            else apply_morphology(api, 0.88 + 0.24 * rand01(), 0.72 + 0.63 * rand01(), 0.75 + 0.55 * rand01(), 0.50 + 0.80 * rand01());
+            if (rand01() < 0.20) {
+                apply_morphology(api, 1.0, 1.0, 1.0, 1.0);
+                set_floor_slope(0.0, 0.0);
+            } else {
+                apply_morphology(api, 0.88 + 0.24 * rand01(), 0.72 + 0.63 * rand01(), 0.75 + 0.55 * rand01(), 0.50 + 0.80 * rand01());
+                if (rand01() < 0.45) {
+                    const double pitch = (rand01() * 10.0 - 5.0) * (kPi / 180.0);  // +/-5 deg slope
+                    const double roll  = (rand01() * 8.0 - 4.0)  * (kPi / 180.0);  // +/-4 deg cross-slope
+                    set_floor_slope(pitch, roll);
+                } else {
+                    set_floor_slope(0.0, 0.0);
+                }
+            }
         }
         // Initialize from a random locomotion mocap state (RSI) so the humanoid starts in realistic mid-stride/standing poses
         const int cid = rand_int(clip_lo, clip_hi);
@@ -486,15 +509,16 @@ struct AmpEnv {
         ep_qacc_sum += std::sqrt(qacc_sq);
         ++ep_steps;
 
-        // Measure stance-foot horizontal slip velocity (anti-skate biomechanics!)
+        // Measure stance-foot horizontal slip velocity relative to local ground contact
         double slip2 = 0.0;
         const double* rf = data->site_xpos + site_ids[7] * 3;
         const double* lf = data->site_xpos + site_ids[9] * 3;
-        if (rf[2] < 0.032 * h_scale) {
+        const double min_fz_step = std::min(rf[2], lf[2]);
+        if (rf[2] < min_fz_step + 0.025 * h_scale) {
             const double vx = (rf[0] - prev_rf[0]) * 50.0, vy = (rf[1] - prev_rf[1]) * 50.0;
             slip2 += vx * vx + vy * vy;
         }
-        if (lf[2] < 0.032 * h_scale) {
+        if (lf[2] < min_fz_step + 0.025 * h_scale) {
             const double vx = (lf[0] - prev_lf[0]) * 50.0, vy = (lf[1] - prev_lf[1]) * 50.0;
             slip2 += vx * vx + vy * vy;
         }
@@ -521,19 +545,20 @@ struct AmpEnv {
         quat_to_mat(data->qpos + 3, m);
         const double up_z = m[8];
 
-        // Multi-scale non-vanishing velocity reward (linear cone pulls from 4m/s error + Gaussian locks precision!)
+        // Multi-scale non-vanishing velocity reward (linear cone pulls from 4.5m/s error + Gaussian locks precision!)
         const double v_err = std::sqrt(v_err2);
-        const double r_vel = 0.45 * std::max(0.0, 1.0 - 0.25 * v_err) + 0.55 * std::exp(-1.8 * v_err2);
-        const double r_yaw = 0.40 * std::max(0.0, 1.0 - yaw_err / kPi) + 0.60 * std::exp(-4.0 * yaw_err * yaw_err);
-        const double pen_slip   = 0.08 * std::min(2.0, slip2);
+        const double r_vel = 0.45 * std::max(0.0, 1.0 - 0.22 * v_err) + 0.55 * std::exp(-2.0 * v_err2);
+        const double r_yaw = 0.35 * std::max(0.0, 1.0 - yaw_err / kPi) + 0.65 * std::exp(-4.0 * yaw_err * yaw_err);
+        const double pen_slip   = 0.14 * std::min(2.0, slip2);
         const double pen_smooth = 0.08 * (rate_sq / kJointDof) + 0.03 * effort_sq + 0.04 * std::min(1.0, qacc_sq / (120.0 * 120.0));
-        const double task_rew = std::max(0.0, 0.72 * r_vel + 0.28 * r_yaw - pen_slip - pen_smooth);
+        const double task_rew = std::max(0.0, 0.76 * r_vel + 0.24 * r_yaw - pen_slip - pen_smooth);
 
         // Write s_{t+1} AMP feature BEFORE potential reset!
         write_obs_and_amp();
         std::memcpy(amp_next_out, cur_amp.data(), kAmpDim * sizeof(float));
 
-        const bool fallen = !finite || (data->qpos[2] < 0.48 * h_scale) || (up_z < 0.45);
+        const double h_rel = data->qpos[2] - min_fz_step;
+        const bool fallen = !finite || (h_rel < 0.45 * h_scale) || (up_z < 0.45);
         const bool timeout = (ep_steps >= 600);  // 12 seconds continuous autonomous locomotion
         const bool done = fallen || timeout;
         ep_task_rew += task_rew;

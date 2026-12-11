@@ -192,12 +192,29 @@ def build_real_amp_transitions(clips_bin: Path, clip_lo: int, clip_hi: int) -> n
         ], axis=-1).astype(np.float32)
         assert feats.shape[1] == AMP_DIM
         clip_pairs = np.concatenate([feats[:-1], feats[1:]], axis=-1)
-        # Clip-balanced oversampling so short fast runs/sprints/stops get equal AMP representation as long walks!
-        reps = max(1, int(round(300.0 / max(len(clip_pairs), 1))))
-        pairs.append(np.repeat(clip_pairs, reps, axis=0))
+        spds = np.hypot(qvel[:-1, 0], qvel[:-1, 1])
+        pairs.append((clip_pairs, spds))
 
-    all_pairs = np.concatenate(pairs, axis=0)
-    print(f"Loaded {len(all_pairs)} clip-balanced real human AMP transitions ({all_pairs.shape[1]}D) from clips {clip_lo}..{hi}", flush=True)
+    # 4-Bucket Speed-Balanced AMP dataset: Stand (0-0.5), Walk (0.5-1.9), Run (1.9-3.5), Sprint (3.5+)
+    all_p = np.concatenate([p for p, _ in pairs], axis=0)
+    all_s = np.concatenate([s for _, s in pairs], axis=0)
+    buckets = [
+        all_p[all_s < 0.55],
+        all_p[(all_s >= 0.55) & (all_s < 1.95)],
+        all_p[(all_s >= 1.95) & (all_s < 3.50)],
+        all_p[all_s >= 3.50],
+    ]
+    balanced = []
+    target_per_bucket = 600
+    for bi, b in enumerate(buckets):
+        if len(b) == 0:
+            continue
+        reps = max(1, int(np.ceil(target_per_bucket / len(b))))
+        balanced.append(np.tile(b, (reps, 1))[:target_per_bucket])
+        print(f"  AMP speed bucket {bi}: {len(b)} raw -> {target_per_bucket} balanced transitions", flush=True)
+
+    all_pairs = np.concatenate(balanced, axis=0)
+    print(f"Loaded {len(all_pairs)} speed-balanced real human AMP transitions ({all_pairs.shape[1]}D) from clips {clip_lo}..{hi}", flush=True)
     return all_pairs
 
 

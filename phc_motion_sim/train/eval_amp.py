@@ -114,6 +114,8 @@ def apply_morphology(model, data, base, hs=1.0, ms=1.0, ss=1.0) -> np.ndarray:
 def build_obs(data, site_ids, prev_act, hs, ms, ss, tgt_yaw, tgt_spd) -> np.ndarray:
     ppos = data.qpos[0:3]; pquat = data.qpos[3:7]
     inv_h = 1.0 / hs
+    min_fz = min(float(data.site_xpos[site_ids[7]][2]), float(data.site_xpos[site_ids[9]][2]))
+    pz_n = float(np.clip((ppos[2] - min_fz) * inv_h, 0.0, 1.8))
     ch, sh = _heading(pquat)
     m = _quat_to_mat(pquat)
     r6 = np.concatenate([_w2h(ch, sh, m[:, 0]), _w2h(ch, sh, m[:, 2])])
@@ -124,7 +126,7 @@ def build_obs(data, site_ids, prev_act, hs, ms, ss, tgt_yaw, tgt_spd) -> np.ndar
     spd_n = tgt_spd * inv_h
     goal = np.array([np.cos(dyaw), np.sin(dyaw), spd_n, 1.0 if spd_n > 2.2 else 0.0], dtype=np.float64)
     return np.concatenate([
-        np.array([ppos[2] * inv_h]), r6, lv, av, data.qpos[7:40], data.qvel[6:39] * 0.1,
+        np.array([pz_n]), r6, lv, av, data.qpos[7:40], data.qvel[6:39] * 0.1,
         kpts, prev_act, np.array([hs - 1.0, ms - 1.0, ss - 1.0]), goal,
     ]).astype(np.float32)
 
@@ -181,9 +183,10 @@ def run_demo(model, data, site_ids, max_f, pol, hs=1.0, ms=1.0, ss=1.0, fric=1.0
 
         rf = data.site_xpos[site_ids[7]].copy()
         lf = data.site_xpos[site_ids[9]].copy()
-        if rf[2] < 0.035 * hs:
+        min_fz_step = min(float(rf[2]), float(lf[2]))
+        if rf[2] < min_fz_step + 0.025 * hs:
             slips.append(float(np.hypot(rf[0] - prev_rf[0], rf[1] - prev_rf[1]) / CONTROL_DT))
-        if lf[2] < 0.035 * hs:
+        if lf[2] < min_fz_step + 0.025 * hs:
             slips.append(float(np.hypot(lf[0] - prev_lf[0], lf[1] - prev_lf[1]) / CONTROL_DT))
         prev_rf, prev_lf = rf, lf
 
@@ -195,14 +198,14 @@ def run_demo(model, data, site_ids, max_f, pol, hs=1.0, ms=1.0, ss=1.0, fric=1.0
         if viewer is not None:
             if not viewer.is_running():
                 break
-            viewer.cam.lookat[:] = [float(data.qpos[0]), float(data.qpos[1]), 0.9 * hs]
+            viewer.cam.lookat[:] = [float(data.qpos[0]), float(data.qpos[1]), float(data.qpos[2])]
             viewer.sync()
             wait = CONTROL_DT - (time.perf_counter() - t0)
             if wait > 0:
                 time.sleep(wait)
 
         m = _quat_to_mat(data.qpos[3:7])
-        if data.qpos[2] < 0.48 * hs or m[2, 2] < 0.45:
+        if (data.qpos[2] - min_fz_step) < 0.45 * hs or m[2, 2] < 0.45:
             fell = True
             if viewer is None:
                 break
