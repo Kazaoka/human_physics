@@ -1,0 +1,149 @@
+[
+  {
+    "id": 0,
+    "name": "05_02_dance_ballet_1",
+    "category": "dance",
+    "num_frames": 467,
+    "seconds": 9.34
+  },
+  {
+    "id": 1,
+    "name": "05_06_dance_ballet_turn",
+    "category": "dance",
+    "num_frames": 368,
+    "seconds": 7.36
+  },
+  {
+    "id": 2,
+    "name": "60_01_dance_salsa_1",
+    "category": "dance",
+    "num_frames": 933,
+    "seconds": 18.66
+  },
+  {
+    "id": 3,
+    "name": "60_02_dance_salsa_2",
+    "category": "dance",
+    "num_frames": 875,
+    "seconds": 17.5
+  },
+  {
+    "id": 4,
+    "name": "61_01_dance_salsa_3",
+    "category": "dance",
+    "num_frames": 933,
+    "seconds": 18.66
+  },
+  {
+    "id": 5,
+    "name": "93_02_dance_modern_2",
+    "category": "dance",
+    "num_frames": 621,
+    "seconds": 12.42
+  },
+  {
+    "id": 6,
+    "name": "07_01_natural_walk_1",
+    "category": "locomotion",
+    "num_frames": 131,
+    "seconds": 2.62
+  },
+  {
+    "id": 7,
+    "name": "07_02_natural_walk_2",
+    "category": "locomotion",
+    "num_frames": 136,
+    "seconds": 2.72
+  },
+  {
+    "id": 8,
+    "name": "08_01_brisk_walk",
+    "category": "locomotion",
+    "num_frames": 115,
+    "seconds": 2.3
+  },
+  {
+    "id": 9,
+    "name": "09_01_athletic_run_1",
+    "category": "locomotion",
+    "num_frames": 61,
+    "seconds": 1.22
+  },
+  {
+    "id": 10,
+    "name": "09_02_athletic_run_2",
+    "category": "locomotion",
+    "num_frames": 53,
+    "seconds": 1.06
+  },
+  {
+    "id": 11,
+    "name": "143_01_sprint",
+    "category": "locomotion",
+    "num_frames": 41,
+    "seconds": 0.82
+  },
+  {
+    "id": 12,
+    "name": "143_02_run_to_stop",
+    "category": "locomotion",
+    "num_frames": 86,
+    "seconds": 1.72
+  },
+  {
+    "id": 13,
+    "name": "143_04_run_figure8",
+    "category": "locomotion",
+    "num_frames": 451,
+    "seconds": 9.02
+  },
+  {
+    "id": 14,
+    "name": "124_01_baseball_pitch_1",
+    "category": "sports",
+    "num_frames": 267,
+    "seconds": 5.34
+  },
+  {
+    "id": 15,
+    "name": "124_02_baseball_pitch_2",
+    "category": "sports",
+    "num_frames": 549,
+    "seconds": 10.98
+  },
+  {
+    "id": 16,
+    "name": "124_07_baseball_swing",
+    "category": "sports",
+    "num_frames": 540,
+    "seconds": 10.8
+  },
+  {
+    "id": 17,
+    "name": "124_12_underhand_toss",
+    "category": "sports",
+    "num_frames": 618,
+    "seconds": 12.36
+  },
+  {
+    "id": 18,
+    "name": "124_13_fast_pitch",
+    "category": "sports",
+    "num_frames": 361,
+    "seconds": 7.22
+  },
+  {
+    "id": 19,
+    "name": "83_01_lateral_sidestep_r",
+    "category": "sports",
+    "num_frames": 263,
+    "seconds": 5.26
+  },
+  {
+    "id": 20,
+    "name": "83_19_lateral_sidestep_l",
+    "category": "sports",
+    "num_frames": 211,
+    "seconds": 4.22
+  }
+]

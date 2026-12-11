@@ -1,0 +1,8 @@
+#pragma once
+
+namespace human_sim {
+
+// Generated from the top-level VERSION file by CMake. Do not edit the generated copy.
+inline constexpr const char* kAppVersion = "@PROJECT_VERSION@";
+
+} // namespace human_sim

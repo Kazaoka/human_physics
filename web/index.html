@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>左手で触りたいおじさん — 人間＆犬 物理シミュレーター</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <div class="title-block">
+      <h1>左手で触りたいおじさん</h1>
+      <span id="phase-badge" class="badge">人間＆犬 純粋物理エンジン</span>
+      <a href="/guide.html" target="_blank" rel="noopener" class="guide-link-btn">📖 しくみ解説ガイド（新しいタブで開く）</a>
+    </div>
+    <div class="connection-block">
+      <span class="label">通信状態:</span>
+      <span id="ws-status" class="status-pill disconnected">未接続</span>
+    </div>
+  </header>
+
+  <main class="layout-grid">
+    <section class="panel controls-panel">
+      <div class="form-row species-picker">
+        <label for="select-species">キャラクター切替</label>
+        <select id="select-species" disabled>
+          <option value="human">🧍 人間（おじさん）</option>
+          <option value="dog">🐕 犬（わんこ）</option>
+        </select>
+      </div>
+
+      <h2>1. 再生・ステップ操作</h2>
+      <div class="button-group">
+        <button id="btn-pause">一時停止</button>
+        <button id="btn-step">1コマ進む (1/120秒)</button>
+        <button id="btn-reset" class="danger">リセット</button>
+      </div>
+
+      <h2 id="heading-profile">2. 体格・性格プロファイル（個人差）</h2>
+      <div class="form-row">
+        <label id="label-human-profile" for="select-human-profile">個性タイプ</label>
+        <select id="select-human-profile">
+          <option value="AverageSymmetric">標準・バランス型 (168cm / 71kg)</option>
+          <option value="ExtremelyImpatient">極端にせっかちなタイプ (即ダッシュ)</option>
+          <option value="ExtremelyLaidBack">極端にのんびりしたタイプ (ゆったり常歩)</option>
+          <option value="StrongSymmetric">筋力つよめ型 (全身筋力 +30%)</option>
+          <option value="WeakSymmetric">筋力よわめ型 (全身筋力 -58%)</option>
+          <option value="SmallSymmetric">小柄タイプ (身長 0.84倍)</option>
+          <option value="LargeSymmetric">大柄タイプ (身長 1.16倍・195cm級)</option>
+          <option value="RightArmStrong">触る腕つよめ型 (腕筋力 1.45倍)</option>
+          <option value="LeftLegWeak">片脚よわめ型 (脚筋力 35%)</option>
+          <option value="RightArmLong">腕ながめ型 (リーチ 1.22倍)</option>
+          <option value="AsymmetricCombined">左右非対称ミックス型</option>
+        </select>
+      </div>
+      <div class="button-group">
+        <button id="btn-apply-profile" class="primary">プロファイルを適用</button>
+      </div>
+
+      <h2>3. シナリオ ＆ 目標プリセット</h2>
+      <div class="button-group">
+        <button id="btn-random-demo" class="demo-btn">&#9654; ランダム連続ターゲットデモ</button>
+        <button id="btn-final-scenario" class="primary">総合シナリオ（動く目標＋障害物迂回）</button>
+        <button id="btn-phase8-preset">歩いてタッチ (2.0, 0.4, 1.2)</button>
+        <button id="btn-jog-preset">小走り［ジョグ］でタッチ (3.6, 0.3, 1.2)</button>
+        <button id="btn-run-preset">全力走行［ラン］でタッチ (4.8, -0.3, 1.2)</button>
+        <button id="btn-low-preset">低い位置へしゃがみタッチ (1.35, 0.25, 0.45)</button>
+        <button id="btn-rear-preset">真後ろへ振り向きタッチ (-1.50, -0.30, 1.15)</button>
+        <button id="btn-reach-preset">その場で手伸ばしタッチ (0.50, 0.24, 1.15)</button>
+      </div>
+
+      <div class="coord-row">
+        <label title="前後方向の座標（メートル）">前後X <input id="input-target-x" type="number" step="0.05" value="2.00"></label>
+        <label title="左右方向の座標（メートル）">左右Y <input id="input-target-y" type="number" step="0.05" value="0.40"></label>
+        <label title="床からの高さ（メートル）">高さZ <input id="input-target-z" type="number" step="0.05" value="1.20"></label>
+      </div>
+      <div class="button-group">
+        <button id="btn-set-target" class="primary">指定座標にターゲット配置</button>
+        <button id="btn-clear-target" class="secondary">ターゲット消去</button>
+      </div>
+
+      <h2>4. 行動条件 ＆ 外乱テスト（横から押す）</h2>
+      <div class="form-row">
+        <label for="input-task-urgency">急ぎ度 [0〜1]</label>
+        <input id="input-task-urgency" type="number" step="0.1" min="0" max="1" value="0.75">
+      </div>
+      <div class="form-row">
+        <label for="input-task-safety">安全重視度 [0〜1]</label>
+        <input id="input-task-safety" type="number" step="0.1" min="0" max="1" value="0.90">
+      </div>
+      <div class="button-group">
+        <button id="btn-send-task" class="primary">条件つきで目標送信</button>
+        <button id="btn-fb-push-right" class="secondary">横から押す（＋Y方向）</button>
+        <button id="btn-fb-push-left" class="secondary">横から押す（−Y方向）</button>
+      </div>
+
+      <details class="advanced-section">
+        <summary>詳細パラメータ調整 ＆ 操作の記録・再生</summary>
+        <div class="details-body">
+          <div class="form-row">
+            <label for="input-param-approach">手を伸ばす速さ [m/s]</label>
+            <input id="input-param-approach" type="number" step="0.05" value="0.35">
+          </div>
+          <div class="form-row">
+            <label for="input-param-step-len">基準の歩幅 [m]</label>
+            <input id="input-param-step-len" type="number" step="0.02" value="0.28">
+          </div>
+          <div class="form-row">
+            <label for="input-param-timeout">あきらめ制限時間 [秒]</label>
+            <input id="input-param-timeout" type="number" step="1.0" value="22.0">
+          </div>
+          <div class="button-group">
+            <button id="btn-apply-params" class="secondary">パラメータ反映</button>
+            <button id="btn-rec-start" class="secondary">記録開始</button>
+            <button id="btn-rec-stop" class="secondary">記録停止</button>
+            <button id="btn-rec-replay" class="secondary">記録再生</button>
+          </div>
+        </div>
+      </details>
+
+      <div class="response-box">
+        <div id="last-command-status" class="response-status">準備完了</div>
+        <pre id="last-command-message" class="response-message">ターゲットやシナリオを選択すると、物理計算だけで動き出します。</pre>
+      </div>
+    </section>
+
+    <section class="panel state-panel">
+      <div class="viewport-header">
+        <h2>3D 物理ビュー（WebGL）</h2>
+        <div class="viewport-toolbar">
+          <label><input id="chk-floor" type="checkbox" checked> 床</label>
+          <label><input id="chk-grid" type="checkbox" checked> グリッド</label>
+          <label><input id="chk-axes" type="checkbox" checked> 座標軸</label>
+          <label><input id="chk-target" type="checkbox" checked> ターゲット</label>
+          <label><input id="chk-body" type="checkbox" checked> 身体</label>
+          <label><input id="chk-joints" type="checkbox" checked> 関節点</label>
+          <label><input id="chk-gaze" type="checkbox" checked> 視線・向き</label>
+          <label><input id="chk-reach-zone" type="checkbox" checked> リーチ範囲</label>
+          <label><input id="chk-interp" type="checkbox" checked> 滑らか補間</label>
+          <label class="hidden-toggle"><input id="chk-box" type="checkbox"> Box</label>
+          <label class="hidden-toggle"><input id="chk-pendulum" type="checkbox"> Pendulum</label>
+          <label class="hidden-toggle"><input id="chk-single-leg" type="checkbox"> 1-Leg</label>
+          <label class="hidden-toggle"><input id="chk-lower-body" type="checkbox"> LowerBody</label>
+          <button id="btn-reset-camera" class="secondary">視点をリセット</button>
+        </div>
+      </div>
+
+      <div class="viewport-container">
+        <canvas id="viewport-canvas"></canvas>
+        <div class="viewport-overlay">
+          <div id="camera-info">カメラ: -</div>
+          <div class="viewport-hint">左ドラッグ: 回転 ／ Shift＋ドラッグ・右ドラッグ: 平行移動 ／ ホイール: ズーム</div>
+          <div id="render-error" class="render-error"></div>
+        </div>
+      </div>
+
+      <h2>リアルタイム物理・行動ステータス</h2>
+      <div class="telemetry-grid">
+        <div class="telemetry-item">
+          <span class="telemetry-key">現在の動作フェーズ</span>
+          <span id="state-reach" class="telemetry-val highlight">待機中</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-key">選択中の作戦・姿勢</span>
+          <span id="state-agent-strategy" class="telemetry-val highlight">-</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-key">体格・個性プロファイル</span>
+          <span id="state-profile-summary" class="telemetry-val highlight">-</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-key">筋力負荷 ＆ 到達判定</span>
+          <span id="state-profile-capability" class="telemetry-val ok">-</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-key">重心バランス ＆ 支持余裕</span>
+          <span id="state-fb-margin" class="telemetry-val ok">-</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-key">足運び ＆ 目標立ち位置</span>
+          <span id="state-step-subphase" class="telemetry-val">-</span>
+        </div>
+        <div class="telemetry-item">
+          <span id="hand-telemetry-label" class="telemetry-key">左手までの距離・タッチ状態</span>
+          <span id="state-hand-dist" class="telemetry-val highlight">-</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-key">視覚認識 ＆ 予測迎撃</span>
+          <span id="state-agent-perception" class="telemetry-val ok">-</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-key">経過時間 ＆ 計算状態</span>
+          <span id="state-sim-time" class="telemetry-val">0.00 秒</span>
+        </div>
+      </div>
+
+      <details class="advanced-section">
+        <summary>通信・診断ログ</summary>
+        <pre id="event-log" class="event-log"></pre>
+      </details>
+    </section>
+  </main>
+
+  <script src="/debug_renderer.js"></script>
+  <script src="/app.js"></script>
+  <div id="server-ended-overlay" class="server-ended-overlay" hidden>
+    <div class="server-ended-card">
+      <h2>プログラムは終了しました</h2>
+      <p>このページを閉じてください。</p>
+    </div>
+  </div>
+</body>
+</html>

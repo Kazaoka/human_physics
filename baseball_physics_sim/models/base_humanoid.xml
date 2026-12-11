@@ -1,0 +1,209 @@
+<mujoco model="baseball_humanoid_v4_32dof">
+  <!-- Reference athletic humanoid: height = 1.80m, weight = 80.0kg, 32 DOF -->
+  <!-- v4 Upgrades: 2-stage spine (lumbar + thorax X-Factor), wrists (r/l_wrist_y), -->
+  <!--              articulated toes (r/l_toe_y), hip yaw (r/l_hip_z), visual eyes & cap -->
+  <!-- Coordinate frame: +X forward, +Y left, +Z up -->
+  <compiler angle="degree" inertiafromgeom="true"/>
+  <option timestep="0.005" iterations="6" solver="Newton" gravity="0 0 -9.81"/>
+
+  <default>
+    <joint armature="0.01" damping="1.2" limited="true"/>
+    <geom conaffinity="1" condim="3" friction="1.15 0.005 0.0002" rgba="0.22 0.36 0.62 1"/>
+    <motor ctrllimited="true" ctrlrange="-1 1"/>
+  </default>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.4 0.6 0.85" rgb2="0.85 0.92 0.98" width="512" height="512"/>
+    <texture name="turf_tex" type="2d" builtin="checker" rgb1="0.18 0.42 0.18" rgb2="0.22 0.48 0.22" width="512" height="512"/>
+    <material name="turf_mat" texture="turf_tex" texrepeat="20 20" reflectance="0.05"/>
+    <material name="skin_mat" rgba="0.86 0.70 0.56 1"/>
+    <material name="uniform_mat" rgba="0.92 0.93 0.96 1"/>
+    <material name="glove_mat" rgba="0.45 0.25 0.12 1"/>
+    <material name="cleat_mat" rgba="0.12 0.12 0.16 1"/>
+    <material name="toe_mat" rgba="0.20 0.20 0.26 1"/>
+    <material name="ball_mat" rgba="0.96 0.96 0.94 1"/>
+    <material name="eye_white" rgba="0.98 0.98 0.98 1"/>
+    <material name="eye_pupil" rgba="0.06 0.06 0.08 1"/>
+  </asset>
+
+  <worldbody>
+    <light directional="true" diffuse="0.85 0.85 0.85" specular="0.2 0.2 0.2" pos="0 -10 15" dir="0 0.5 -1"/>
+    <geom name="ground" type="plane" size="80 80 0.1" material="turf_mat" friction="1.25 0.01 0.001"/>
+
+    <site name="target_marker" pos="2.0 0.0 0.05" size="0.15" rgba="0.95 0.25 0.2 0.6"/>
+
+    <!-- Official baseball: radius 0.0365m, mass 0.145kg -->
+    <body name="ball" pos="3.0 0.4 0.8">
+      <freejoint name="ball_root"/>
+      <geom name="ball_geom" type="sphere" size="0.0365" mass="0.145" material="ball_mat"
+            friction="0.45 0.005 0.0001" solref="0.012 0.6"/>
+      <site name="ball_site" pos="0 0 0" size="0.038" rgba="1 0.2 0.2 0.25"/>
+    </body>
+
+    <!-- Humanoid root at pelvis (z = 0.96m for 1.80m standing height) -->
+    <body name="pelvis" pos="0 0 0.96">
+      <freejoint name="root"/>
+      <geom name="pelvis_geom" type="capsule" fromto="0 -0.10 0 0 0.10 0" size="0.095" mass="11.5" material="uniform_mat"/>
+      <site name="com_site" pos="0 0 0" size="0.03" rgba="0 1 0 0.4"/>
+
+      <!-- Stage 1 Spine: Lumbar / Abdomen (3 DOF) -->
+      <body name="torso" pos="0 0 0.10">
+        <joint name="abdomen_z" type="hinge" axis="0 0 1" range="-45 45" damping="4.0"/>
+        <joint name="abdomen_y" type="hinge" axis="0 1 0" range="-25 55" damping="5.0"/>
+        <joint name="abdomen_x" type="hinge" axis="1 0 0" range="-30 30" damping="4.0"/>
+        <geom name="torso_lower" type="capsule" fromto="0 0 0.02 0 0 0.22" size="0.108" mass="13.5" material="uniform_mat"/>
+
+        <!-- Stage 2 Spine: Thorax / Chest (3 DOF — enables true athletic X-Factor kinetic chain!) -->
+        <body name="chest" pos="0 0 0.24">
+          <joint name="chest_z" type="hinge" axis="0 0 1" range="-45 45" damping="3.5"/>
+          <joint name="chest_y" type="hinge" axis="0 1 0" range="-25 40" damping="4.0"/>
+          <joint name="chest_x" type="hinge" axis="1 0 0" range="-25 25" damping="3.5"/>
+          <geom name="torso_upper" type="capsule" fromto="0 -0.14 0.10 0 0.14 0.10" size="0.105" mass="14.5" material="uniform_mat"/>
+          <site name="chest_site" pos="0 0 0.10" size="0.025" rgba="0.2 0.6 1 0.3"/>
+
+          <!-- Head (2 DOF + visual cap & eyes) -->
+          <body name="head" pos="0 0 0.20">
+            <joint name="neck_yaw" type="hinge" axis="0 0 1" range="-75 75" damping="1.2"/>
+            <joint name="neck_pitch" type="hinge" axis="0 1 0" range="-35 40" damping="1.2"/>
+            <geom name="head_geom" type="sphere" pos="0 0 0.10" size="0.095" mass="4.8" material="skin_mat"/>
+            <geom name="cap_crown" type="sphere" pos="-0.005 0 0.125" size="0.092" mass="0.08" rgba="0.1 0.2 0.45 1" contype="0" conaffinity="0"/>
+            <geom name="cap_visor" type="box" pos="0.095 0 0.135" size="0.055 0.072 0.009" mass="0.05" rgba="0.1 0.2 0.45 1" contype="0" conaffinity="0"/>
+            <geom name="eye_l_white" type="sphere" pos="0.082 0.032 0.105" size="0.017" mass="0.001" material="eye_white" contype="0" conaffinity="0"/>
+            <geom name="eye_l_pupil" type="sphere" pos="0.095 0.032 0.105" size="0.008" mass="0.001" material="eye_pupil" contype="0" conaffinity="0"/>
+            <geom name="eye_r_white" type="sphere" pos="0.082 -0.032 0.105" size="0.017" mass="0.001" material="eye_white" contype="0" conaffinity="0"/>
+            <geom name="eye_r_pupil" type="sphere" pos="0.095 -0.032 0.105" size="0.008" mass="0.001" material="eye_pupil" contype="0" conaffinity="0"/>
+            <site name="gaze_site" pos="0.10 0 0.105" size="0.018" rgba="1 1 0 0.4"/>
+          </body>
+
+          <!-- Right Arm (5 DOF: shoulder 3 + elbow 1 + wrist 1) -->
+          <body name="r_upper_arm" pos="0 -0.20 0.11">
+            <joint name="r_shoulder_y" type="hinge" axis="0 1 0" range="-150 95" damping="2.0"/>
+            <joint name="r_shoulder_x" type="hinge" axis="1 0 0" range="-130 45" damping="2.0"/>
+            <joint name="r_shoulder_z" type="hinge" axis="0 0 1" range="-90 90" damping="1.5"/>
+            <geom name="r_upper_arm_geom" type="capsule" fromto="0 0 0 0 0 -0.30" size="0.046" mass="2.3" material="uniform_mat"/>
+            <body name="r_forearm" pos="0 0 -0.30">
+              <joint name="r_elbow" type="hinge" axis="0 1 0" range="-145 0" damping="1.2"/>
+              <geom name="r_forearm_geom" type="capsule" fromto="0 0 0 0 0 -0.27" size="0.038" mass="1.6" material="skin_mat"/>
+              <body name="r_hand" pos="0 0 -0.27">
+                <joint name="r_wrist_y" type="hinge" axis="0 1 0" range="-70 70" damping="0.8"/>
+                <geom name="r_hand_geom" type="sphere" pos="0 0 -0.03" size="0.045" mass="0.5" material="skin_mat"/>
+                <site name="r_hand_site" pos="0 0 -0.03" size="0.048" rgba="0.9 0.3 0.3 0.4"/>
+              </body>
+            </body>
+          </body>
+
+          <!-- Left Arm (5 DOF: shoulder 3 + elbow 1 + wrist 1) -->
+          <body name="l_upper_arm" pos="0 0.20 0.11">
+            <joint name="l_shoulder_y" type="hinge" axis="0 1 0" range="-150 95" damping="2.0"/>
+            <joint name="l_shoulder_x" type="hinge" axis="1 0 0" range="-45 130" damping="2.0"/>
+            <joint name="l_shoulder_z" type="hinge" axis="0 0 1" range="-90 90" damping="1.5"/>
+            <geom name="l_upper_arm_geom" type="capsule" fromto="0 0 0 0 0 -0.30" size="0.046" mass="2.3" material="uniform_mat"/>
+            <body name="l_forearm" pos="0 0 -0.30">
+              <joint name="l_elbow" type="hinge" axis="0 1 0" range="-145 0" damping="1.2"/>
+              <geom name="l_forearm_geom" type="capsule" fromto="0 0 0 0 0 -0.27" size="0.038" mass="1.6" material="skin_mat"/>
+              <body name="l_hand" pos="0 0 -0.27">
+                <joint name="l_wrist_y" type="hinge" axis="0 1 0" range="-70 70" damping="0.8"/>
+                <geom name="l_glove_geom" type="sphere" pos="0 0 -0.04" size="0.085" mass="0.9" material="glove_mat" solref="0.025 1.0"/>
+                <site name="glove_site" pos="0 0 -0.04" size="0.095" rgba="0.2 0.9 0.3 0.35"/>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+
+      <!-- Right Leg (7 DOF: hip_y, hip_x, hip_z, knee, ankle_y, ankle_x, toe_y) -->
+      <body name="r_thigh" pos="0 -0.10 -0.04">
+        <joint name="r_hip_y" type="hinge" axis="0 1 0" range="-120 40" damping="4.0"/>
+        <joint name="r_hip_x" type="hinge" axis="1 0 0" range="-45 25" damping="3.5"/>
+        <joint name="r_hip_z" type="hinge" axis="0 0 1" range="-35 35" damping="2.5"/>
+        <geom name="r_thigh_geom" type="capsule" fromto="0 0 0 0 0 -0.42" size="0.072" mass="7.8" material="uniform_mat"/>
+        <body name="r_shin" pos="0 0 -0.42">
+          <joint name="r_knee" type="hinge" axis="0 1 0" range="0 145" damping="3.0"/>
+          <geom name="r_shin_geom" type="capsule" fromto="0 0 0 0 0 -0.41" size="0.052" mass="4.0" material="uniform_mat"/>
+          <body name="r_foot" pos="0 0 -0.41">
+            <joint name="r_ankle_y" type="hinge" axis="0 1 0" range="-45 45" damping="2.0"/>
+            <joint name="r_ankle_x" type="hinge" axis="1 0 0" range="-25 25" damping="2.0"/>
+            <!-- Plantar soft-tissue compliant sole (solref=0.022 0.88 mimics heel/metatarsal fat pad!) -->
+            <geom name="r_foot_geom" type="box" pos="0.025 0 -0.040" size="0.095 0.056 0.032" mass="1.05"
+                  material="cleat_mat" solref="0.022 0.88" solimp="0.86 0.95 0.006"/>
+            <site name="r_foot_site" pos="0.025 0 -0.072" size="0.018" rgba="1 1 1 0.3"/>
+            <body name="r_toe" pos="0.122 0 -0.050">
+              <joint name="r_toe_y" type="hinge" axis="0 1 0" range="-45 20" damping="1.5" stiffness="8.0"/>
+              <geom name="r_toe_geom" type="box" pos="0.036 0 0.0" size="0.036 0.052 0.022" mass="0.25"
+                    material="toe_mat" solref="0.022 0.88" solimp="0.86 0.95 0.006"/>
+              <site name="r_toe_site" pos="0.052 0 -0.022" size="0.015" rgba="0.3 0.9 1.0 0.4"/>
+            </body>
+          </body>
+        </body>
+      </body>
+
+      <!-- Left Leg (7 DOF: hip_y, hip_x, hip_z, knee, ankle_y, ankle_x, toe_y) -->
+      <body name="l_thigh" pos="0 0.10 -0.04">
+        <joint name="l_hip_y" type="hinge" axis="0 1 0" range="-120 40" damping="4.0"/>
+        <joint name="l_hip_x" type="hinge" axis="1 0 0" range="-25 45" damping="3.5"/>
+        <joint name="l_hip_z" type="hinge" axis="0 0 1" range="-35 35" damping="2.5"/>
+        <geom name="l_thigh_geom" type="capsule" fromto="0 0 0 0 0 -0.42" size="0.072" mass="7.8" material="uniform_mat"/>
+        <body name="l_shin" pos="0 0 -0.42">
+          <joint name="l_knee" type="hinge" axis="0 1 0" range="0 145" damping="3.0"/>
+          <geom name="l_shin_geom" type="capsule" fromto="0 0 0 0 0 -0.41" size="0.052" mass="4.0" material="uniform_mat"/>
+          <body name="l_foot" pos="0 0 -0.41">
+            <joint name="l_ankle_y" type="hinge" axis="0 1 0" range="-45 45" damping="2.0"/>
+            <joint name="l_ankle_x" type="hinge" axis="1 0 0" range="-25 25" damping="2.0"/>
+            <geom name="l_foot_geom" type="box" pos="0.025 0 -0.040" size="0.095 0.056 0.032" mass="1.05"
+                  material="cleat_mat" solref="0.022 0.88" solimp="0.86 0.95 0.006"/>
+            <site name="l_foot_site" pos="0.025 0 -0.072" size="0.018" rgba="1 1 1 0.3"/>
+            <body name="l_toe" pos="0.122 0 -0.050">
+              <joint name="l_toe_y" type="hinge" axis="0 1 0" range="-45 20" damping="1.5" stiffness="8.0"/>
+              <geom name="l_toe_geom" type="box" pos="0.036 0 0.0" size="0.036 0.052 0.022" mass="0.25"
+                    material="toe_mat" solref="0.022 0.88" solimp="0.86 0.95 0.006"/>
+              <site name="l_toe_site" pos="0.052 0 -0.022" size="0.015" rgba="0.3 0.9 1.0 0.4"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <!-- 32 Motor Actuators -->
+  <actuator>
+    <!-- Lumbar (3): 0..2 -->
+    <motor name="act_abdomen_z" joint="abdomen_z" gear="140"/>
+    <motor name="act_abdomen_y" joint="abdomen_y" gear="180"/>
+    <motor name="act_abdomen_x" joint="abdomen_x" gear="140"/>
+    <!-- Thorax / Chest (3): 3..5 -->
+    <motor name="act_chest_z" joint="chest_z" gear="115"/>
+    <motor name="act_chest_y" joint="chest_y" gear="135"/>
+    <motor name="act_chest_x" joint="chest_x" gear="115"/>
+    <!-- Head (2): 6..7 -->
+    <motor name="act_neck_yaw" joint="neck_yaw" gear="25"/>
+    <motor name="act_neck_pitch" joint="neck_pitch" gear="25"/>
+    <!-- Right Arm (5): 8..12 -->
+    <motor name="act_r_shoulder_y" joint="r_shoulder_y" gear="95"/>
+    <motor name="act_r_shoulder_x" joint="r_shoulder_x" gear="85"/>
+    <motor name="act_r_shoulder_z" joint="r_shoulder_z" gear="60"/>
+    <motor name="act_r_elbow" joint="r_elbow" gear="75"/>
+    <motor name="act_r_wrist_y" joint="r_wrist_y" gear="32"/>
+    <!-- Left Arm (5): 13..17 -->
+    <motor name="act_l_shoulder_y" joint="l_shoulder_y" gear="85"/>
+    <motor name="act_l_shoulder_x" joint="l_shoulder_x" gear="75"/>
+    <motor name="act_l_shoulder_z" joint="l_shoulder_z" gear="55"/>
+    <motor name="act_l_elbow" joint="l_elbow" gear="65"/>
+    <motor name="act_l_wrist_y" joint="l_wrist_y" gear="32"/>
+    <!-- Right Leg (7): 18..24 -->
+    <motor name="act_r_hip_y" joint="r_hip_y" gear="220"/>
+    <motor name="act_r_hip_x" joint="r_hip_x" gear="140"/>
+    <motor name="act_r_hip_z" joint="r_hip_z" gear="90"/>
+    <motor name="act_r_knee" joint="r_knee" gear="200"/>
+    <motor name="act_r_ankle_y" joint="r_ankle_y" gear="135"/>
+    <motor name="act_r_ankle_x" joint="r_ankle_x" gear="80"/>
+    <motor name="act_r_toe_y" joint="r_toe_y" gear="85"/>
+    <!-- Left Leg (7): 25..31 -->
+    <motor name="act_l_hip_y" joint="l_hip_y" gear="220"/>
+    <motor name="act_l_hip_x" joint="l_hip_x" gear="140"/>
+    <motor name="act_l_hip_z" joint="l_hip_z" gear="90"/>
+    <motor name="act_l_knee" joint="l_knee" gear="200"/>
+    <motor name="act_l_ankle_y" joint="l_ankle_y" gear="135"/>
+    <motor name="act_l_ankle_x" joint="l_ankle_x" gear="80"/>
+    <motor name="act_l_toe_y" joint="l_toe_y" gear="85"/>
+  </actuator>
+</mujoco>

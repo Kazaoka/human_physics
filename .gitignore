@@ -1,0 +1,42 @@
+# Virtual environments & Python caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Build outputs, installers, backups, and native binaries
+build/
+dist/
+backups/
+*.obj
+*.lib
+*.exp
+*.dll
+*.exe
+*.pdb
+*.ilk
+*.zip
+*.log
+
+# IDE / OS artifacts
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+
+# Legacy baseball_physics_sim intermediate checkpoints, cached XMLs, and raw downloadable BVHs
+baseball_physics_sim/train/checkpoints/
+baseball_physics_sim/train/cache_xml/
+baseball_physics_sim/data/bvh/
+baseball_physics_sim/data/mocap/bvh/
+baseball_physics_sim/Stop)
+
+# PHC / AMP checkpoints: ignore old intermediate runs, keep ONLY latest verified champions (v6/v7/AMP v4)
+phc_motion_sim/train/checkpoints/*
+!phc_motion_sim/train/checkpoints/phc_locomotion_v7/
+!phc_motion_sim/train/checkpoints/phc_sports_v6/
+!phc_motion_sim/train/checkpoints/phc_dance_v6/
+!phc_motion_sim/train/checkpoints/phc_universal_v7/
+!phc_motion_sim/train/checkpoints/amp_locomotion_v4/

@@ -1,0 +1,1084 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>左手で触りたいおじさん ＆ わんこ — 純粋物理シミュレーターやさしい解説ガイド</title>
+  <style>
+    :root {
+      --bg-page: #f6f8fc;
+      --bg-card: #ffffff;
+      --bg-dark: #0f172a;
+      --bg-dark-soft: #1e293b;
+      --ink-main: #1e293b;
+      --ink-sub: #475569;
+      --ink-muted: #64748b;
+      --accent-orange: #ea580c;
+      --accent-orange-soft: #fff7ed;
+      --accent-blue: #2563eb;
+      --accent-blue-soft: #eff6ff;
+      --accent-pink: #db2777;
+      --accent-pink-soft: #fdf2f8;
+      --accent-green: #059669;
+      --accent-green-soft: #ecfdf5;
+      --border-light: #e2e8f0;
+      --shadow-card: 0 10px 28px rgba(15, 23, 42, 0.06);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-page);
+      color: var(--ink-main);
+      line-height: 1.85;
+      font-size: 16px;
+    }
+
+    /* Top navigation bar */
+    .top-nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(10px);
+      color: #f8fafc;
+      padding: 12px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .top-nav-brand {
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.03em;
+      color: #cbd5e1;
+    }
+
+    .back-sim-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: linear-gradient(135deg, #3b82f6, #2563eb);
+      color: #ffffff;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 13px;
+      padding: 7px 16px;
+      border-radius: 999px;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+      transition: transform 0.15s ease, filter 0.15s ease;
+    }
+
+    .back-sim-btn:hover {
+      transform: translateY(-1px);
+      filter: brightness(1.08);
+    }
+
+    /* Hero header */
+    .hero {
+      background: radial-gradient(circle at 80% 20%, #312e81 0%, #0f172a 58%, #090d16 100%);
+      color: #ffffff;
+      padding: 64px 24px 56px;
+      text-align: center;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .hero-badge {
+      display: inline-block;
+      background: rgba(244, 114, 182, 0.18);
+      border: 1px solid rgba(244, 114, 182, 0.55);
+      color: #fbcfe8;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 5px 16px;
+      border-radius: 999px;
+      margin-bottom: 18px;
+    }
+
+    .hero h1 {
+      margin: 0 auto 18px;
+      max-width: 840px;
+      font-size: clamp(28px, 4.5vw, 46px);
+      line-height: 1.3;
+      letter-spacing: 0.02em;
+    }
+
+    .hero h1 .hl-orange {
+      color: #fb923c;
+    }
+
+    .hero h1 .hl-pink {
+      color: #f472b6;
+    }
+
+    .hero-lead {
+      max-width: 720px;
+      margin: 0 auto 28px;
+      color: #cbd5e1;
+      font-size: 17px;
+      line-height: 1.85;
+    }
+
+    .hero-lead strong,
+    .figure-card.dark-shot .figure-caption strong,
+    .cta-box p strong {
+      color: #fde047;
+      font-weight: 800;
+    }
+
+    .hero-stats {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      max-width: 820px;
+      margin: 0 auto;
+    }
+
+    .stat-pill {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 12px;
+      padding: 10px 18px;
+      min-width: 165px;
+    }
+
+    .stat-pill .num {
+      display: block;
+      font-size: 22px;
+      font-weight: 800;
+      color: #fde047;
+      line-height: 1.2;
+    }
+
+    .stat-pill .lbl {
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+
+    /* Main container */
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 40px 20px 80px;
+    }
+
+    .chapter {
+      background: var(--bg-card);
+      border: 1px solid var(--border-light);
+      border-radius: 20px;
+      padding: 36px 36px;
+      margin-bottom: 36px;
+      box-shadow: var(--shadow-card);
+    }
+
+    @media (max-width: 680px) {
+      .chapter {
+        padding: 24px 20px;
+      }
+    }
+
+    .chapter-tag {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent-blue);
+      background: var(--accent-blue-soft);
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+
+    .chapter h2 {
+      margin: 0 0 18px;
+      font-size: clamp(22px, 3vw, 28px);
+      line-height: 1.4;
+      color: var(--ink-main);
+      border-bottom: 2px solid #f1f5f9;
+      padding-bottom: 12px;
+    }
+
+    .chapter h3 {
+      margin: 28px 0 10px;
+      font-size: 19px;
+      color: var(--ink-main);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    p {
+      margin: 0 0 16px;
+      color: var(--ink-sub);
+    }
+
+    strong {
+      color: var(--ink-main);
+    }
+
+    /* Comparison 2-col */
+    .compare-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      margin: 22px 0;
+    }
+
+    @media (max-width: 720px) {
+      .compare-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .compare-box {
+      border-radius: 14px;
+      padding: 20px 22px;
+      border: 1px solid var(--border-light);
+    }
+
+    .compare-box.game {
+      background: #f8fafc;
+    }
+
+    .compare-box.phys {
+      background: var(--accent-orange-soft);
+      border-color: #fed7aa;
+    }
+
+    .compare-box h4 {
+      margin: 0 0 8px;
+      font-size: 16px;
+    }
+
+    .compare-box p {
+      margin: 0;
+      font-size: 14.5px;
+    }
+
+    /* Diagram & Screenshot frames */
+    .figure-card {
+      margin: 24px 0;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid var(--border-light);
+      background: #f8fafc;
+    }
+
+    .figure-card.dark-shot {
+      background: #0b0f17;
+      border-color: #1e293b;
+    }
+
+    .figure-card img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .figure-card svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .figure-caption {
+      padding: 12px 18px;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+      background: #ffffff;
+      border-top: 1px solid var(--border-light);
+    }
+
+    .figure-card.dark-shot .figure-caption {
+      background: #131c2e;
+      color: #cbd5e1;
+      border-top-color: #26344d;
+    }
+
+    /* Trivia callout */
+    .callout {
+      border-radius: 14px;
+      padding: 20px 24px;
+      margin: 24px 0 8px;
+      background: var(--accent-pink-soft);
+      border-left: 5px solid var(--accent-pink);
+    }
+
+    .callout.green {
+      background: var(--accent-green-soft);
+      border-left-color: var(--accent-green);
+    }
+
+    .callout-title {
+      font-weight: 800;
+      color: var(--ink-main);
+      margin-bottom: 6px;
+      font-size: 15.5px;
+    }
+
+    .callout p {
+      margin: 0;
+      font-size: 14.5px;
+    }
+
+    /* Showcase 2-col with screenshot */
+    .story-split {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 24px;
+      align-items: center;
+      margin: 28px 0;
+    }
+
+    .story-split.reverse {
+      grid-template-columns: 1fr 1.15fr;
+    }
+
+    @media (max-width: 800px) {
+      .story-split,
+      .story-split.reverse {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Color legend pills */
+    .legend-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 14px 0 6px;
+    }
+
+    .legend-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      background: #f1f5f9;
+      padding: 4px 11px;
+      border-radius: 999px;
+      color: var(--ink-main);
+      font-weight: 600;
+    }
+
+    .dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    /* Profile cards */
+    .profile-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-top: 18px;
+    }
+
+    @media (max-width: 740px) {
+      .profile-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .profile-item {
+      background: #f8fafc;
+      border: 1px solid var(--border-light);
+      border-radius: 12px;
+      padding: 15px 16px;
+    }
+
+    .profile-item .p-name {
+      font-weight: 800;
+      font-size: 15px;
+      color: var(--ink-main);
+      margin-bottom: 4px;
+    }
+
+    .profile-item p {
+      font-size: 13.5px;
+      margin: 0;
+      line-height: 1.65;
+    }
+
+    /* Try-it CTA */
+    .cta-box {
+      background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+      color: #ffffff;
+      border-radius: 20px;
+      padding: 36px;
+      text-align: center;
+    }
+
+    .cta-box h2 {
+      margin: 0 0 12px;
+      font-size: 26px;
+    }
+
+    .cta-box p {
+      color: #cbd5e1;
+      max-width: 640px;
+      margin: 0 auto 24px;
+    }
+
+    .tips-list {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      text-align: left;
+      margin-bottom: 28px;
+    }
+
+    @media (max-width: 740px) {
+      .tips-list {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .tip-card {
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    .tip-card strong {
+      color: #fde047;
+      display: block;
+      margin-bottom: 6px;
+      font-size: 14.5px;
+    }
+
+    .tip-card span {
+      color: #e2e8f0;
+      font-size: 13.5px;
+      line-height: 1.6;
+      display: block;
+    }
+
+    .cta-big-btn {
+      display: inline-block;
+      background: linear-gradient(135deg, #f97316, #ea580c);
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 16px;
+      padding: 14px 32px;
+      border-radius: 999px;
+      text-decoration: none;
+      box-shadow: 0 8px 22px rgba(234, 88, 12, 0.45);
+    }
+
+    .cta-big-btn:hover {
+      filter: brightness(1.07);
+    }
+
+    footer {
+      text-align: center;
+      color: var(--ink-muted);
+      font-size: 13px;
+      margin-top: 36px;
+    }
+  </style>
+</head>
+<body>
+
+  <nav class="top-nav">
+    <div class="top-nav-brand">左手で触りたいおじさん ＆ わんこ — しくみ解説ガイド</div>
+    <a href="./index.html" class="back-sim-btn">← シミュレーター画面で遊ぶ</a>
+  </nav>
+
+  <header class="hero">
+    <span class="hero-badge">事前アニメーション 0コマ・外部物理ライブラリ不使用・純粋物理100%</span>
+    <h1><span class="hl-orange">左手で触りたいおじさん</span> ＆ <span class="hl-pink">わんこ</span>の作り方</h1>
+    <p class="hero-lead">
+      画面のどこかに<span class="hl-pink">ピンク色の光</span>が現れると、キョロッと目を向け、歩いたり走ったりして駆け寄り、<strong>おじさんならオレンジ色の左手</strong>で、<strong>わんこなら前足の肉球</strong>でそっと触りに行く——。<br>
+      実はこの2匹（1人と1匹）、「歩き方や座り方のアニメ」を1コマも持っていません。重力と床の反発力だけでどうバランスを取り、考え、動いているのかを覗いてみましょう！
+    </p>
+    <div class="hero-stats">
+      <div class="stat-pill">
+        <span class="num">0 コマ</span>
+        <span class="lbl">事前作成された動きアニメ</span>
+      </div>
+      <div class="stat-pill">
+        <span class="num">16 / 22 剛体</span>
+        <span class="lbl">人間16個・犬22個の身体パーツ</span>
+      </div>
+      <div class="stat-pill">
+        <span class="num">毎秒 120 回</span>
+        <span class="lbl">重力と戦う関節・床反力計算</span>
+      </div>
+      <div class="stat-pill">
+        <span class="num">11 タイプ</span>
+        <span class="lbl">せっかち・のんびり・体格・筋力差</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 第0章：そもそも何がすごいの？ -->
+    <section class="chapter">
+      <span class="chapter-tag">はじめに — Introduction</span>
+      <h2>普通の3Dゲームのキャラクターと、何が違うの？</h2>
+      <p>
+        普段私たちが目にする3Dゲームやアニメのキャラクターは、あらかじめアニメーターが作った<strong>「歩くポーズ集（モーションデータ）」</strong>をパラパラ漫画のように再生しながら、キャラクター全体の座標を前に滑らせています。そのため、どんな体勢でも絶対に転びません。
+      </p>
+      <p>
+        ところが、このプログラムの中にいる<strong>「おじさん（人間モード）」</strong>と<strong>「わんこ（犬モード）」</strong>には、お手本となるアニメーションデータが1つも入っていません。しかも外部の物理エンジンやWebライブラリも一切使わず、C++でゼロから書かれた<strong>剛体力学・関節モーター・床との接触摩擦・重心の支持多角形</strong>だけで毎秒120回バランスを取り続けています。
+      </p>
+
+      <div class="compare-grid">
+        <div class="compare-box game">
+          <h4>🎬 一般的なゲームキャラの仕組み</h4>
+          <p>
+            「歩くアニメ」「しゃがむアニメ」「お手アニメ」を状況に合わせて再生する方式。見た目は綺麗ですが、目標の高さや障害物の位置が数cm変わるだけで手が空振りしたり、足が床の上を滑ったりしがちです。
+          </p>
+        </div>
+        <div class="compare-box phys">
+          <h4>⚡ このシミュレーターの仕組み</h4>
+          <p>
+            本物の生き物と同じように、<strong>「足裏や肉球で床を押す摩擦と反発力」</strong>と<strong>「関節を曲げる力（トルク）」</strong>だけで立ち、目標の位置・高さ・動く速さに合わせて歩容や姿勢をリアルタイムに組み立てます。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第1章：カラダの仕組み -->
+    <section class="chapter">
+      <span class="chapter-tag">第1章 — 人間の身体とバランス</span>
+      <h2>おじさんのカラダ解剖図 〜16個の剛体と「緑の枠」の綱渡り〜</h2>
+      <p>
+        おじさんの身体は、頭・首・胸・お腹・骨盤・左右の腕（上腕・前腕・手）・左右の脚（太もも・すね・足）という<strong>合計16個の「重さのある箱（標準で約71kg）」</strong>を、15個のモーター付き関節でつないだ構造をしています。
+      </p>
+      <p>
+        人間が二本足で立つというのは、実はとても不安定な曲芸です。足の裏はたった25cmほどしかないのに、その上1メートルの高さに重い胴体や頭が乗っているからです。おじさんが転ばずに立っていられる秘密は、足元に描かれている<strong>緑色の枠線</strong>にあります。
+      </p>
+
+      <!-- オリジナル図解 SVG #1: 16パーツ身体構造とサポートポリゴン -->
+      <div class="figure-card">
+        <svg viewBox="0 0 860 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="16パーツの身体構造と重心のバランス図解">
+          <rect width="860" height="390" fill="#f8fafc"/>
+          <!-- Left panel: 16 rigid bodies -->
+          <rect x="24" y="20" width="390" height="350" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+          <text x="44" y="52" font-size="16" font-weight="bold" fill="#0f172a">① 16個の重さのあるパーツ ＋ 15個の関節</text>
+          <text x="44" y="74" font-size="12.5" fill="#64748b">すべてのパーツに本物の人間らしい重さ（質量）があります</text>
+
+          <!-- Floor line -->
+          <line x1="60" y1="335" x2="375" y2="335" stroke="#94a3b8" stroke-width="2" stroke-dasharray="5 4"/>
+
+          <!-- Character front illustration (viewer's perspective: orange arm on right = character's left side visually!) -->
+          <!-- Head & Neck -->
+          <rect x="197" y="92" width="36" height="38" rx="8" fill="#cbd5e1" stroke="#475569" stroke-width="2"/>
+          <circle cx="208" cy="108" r="3.5" fill="#06b6d4"/>
+          <circle cx="222" cy="108" r="3.5" fill="#06b6d4"/>
+          <rect x="208" y="130" width="14" height="10" rx="3" fill="#94a3b8"/>
+
+          <!-- Chest, Abdomen, Pelvis -->
+          <rect x="185" y="140" width="60" height="50" rx="8" fill="#cbd5e1" stroke="#475569" stroke-width="2"/>
+          <rect x="191" y="192" width="48" height="28" rx="6" fill="#cbd5e1" stroke="#475569" stroke-width="2"/>
+          <rect x="187" y="222" width="56" height="24" rx="6" fill="#94a3b8" stroke="#475569" stroke-width="2"/>
+
+          <!-- Blue side arm & leg -->
+          <rect x="158" y="145" width="22" height="44" rx="7" fill="#60a5fa" stroke="#1d4ed8" stroke-width="2"/>
+          <rect x="154" y="193" width="20" height="42" rx="7" fill="#60a5fa" stroke="#1d4ed8" stroke-width="2"/>
+          <circle cx="164" cy="243" r="8" fill="#93c5fd" stroke="#1d4ed8" stroke-width="2"/>
+
+          <rect x="189" y="248" width="22" height="40" rx="6" fill="#60a5fa" stroke="#1d4ed8" stroke-width="2"/>
+          <rect x="190" y="290" width="20" height="36" rx="6" fill="#60a5fa" stroke="#1d4ed8" stroke-width="2"/>
+          <rect x="182" y="325" width="30" height="10" rx="4" fill="#3b82f6" stroke="#1d4ed8" stroke-width="2"/>
+
+          <!-- Orange target-touching arm (reaching up-right!) & leg -->
+          <g transform="rotate(-38 248 152)">
+            <rect x="244" y="144" width="22" height="46" rx="7" fill="#fb923c" stroke="#c2410c" stroke-width="2"/>
+          </g>
+          <g transform="rotate(-65 276 175)">
+            <rect x="270" y="168" width="20" height="44" rx="7" fill="#fb923c" stroke="#c2410c" stroke-width="2"/>
+          </g>
+          <circle cx="316" cy="153" r="9" fill="#fdba74" stroke="#c2410c" stroke-width="2"/>
+          <!-- Pink target star -->
+          <circle cx="342" cy="142" r="10" fill="#f472b6" opacity="0.35"/>
+          <line x1="332" y1="142" x2="352" y2="142" stroke="#ec4899" stroke-width="3"/>
+          <line x1="342" y1="132" x2="342" y2="152" stroke="#ec4899" stroke-width="3"/>
+
+          <rect x="219" y="248" width="22" height="40" rx="6" fill="#fb923c" stroke="#c2410c" stroke-width="2"/>
+          <rect x="220" y="290" width="20" height="36" rx="6" fill="#fb923c" stroke="#c2410c" stroke-width="2"/>
+          <rect x="218" y="325" width="30" height="10" rx="4" fill="#f97316" stroke="#c2410c" stroke-width="2"/>
+
+          <!-- Yellow Joint Dots -->
+          <circle cx="215" cy="138" r="4" fill="#facc15" stroke="#854d0e"/>
+          <circle cx="215" cy="191" r="4" fill="#facc15" stroke="#854d0e"/>
+          <circle cx="215" cy="221" r="4" fill="#facc15" stroke="#854d0e"/>
+          <circle cx="176" cy="148" r="4" fill="#facc15" stroke="#854d0e"/>
+          <circle cx="250" cy="148" r="4" fill="#facc15" stroke="#854d0e"/>
+          <circle cx="200" cy="248" r="4" fill="#facc15" stroke="#854d0e"/>
+          <circle cx="230" cy="248" r="4" fill="#facc15" stroke="#854d0e"/>
+          <circle cx="200" cy="290" r="4" fill="#facc15" stroke="#854d0e"/>
+          <circle cx="230" cy="290" r="4" fill="#facc15" stroke="#854d0e"/>
+
+          <!-- Labels -->
+          <text x="64" y="114" font-size="12" fill="#0e7490" font-weight="bold">水色の点＝左右の目</text>
+          <line x1="172" y1="110" x2="202" y2="108" stroke="#06b6d4" stroke-width="1.5"/>
+          <text x="64" y="205" font-size="12" fill="#854d0e" font-weight="bold">黄色い点＝15個の関節</text>
+          <line x1="184" y1="202" x2="210" y2="192" stroke="#eab308" stroke-width="1.5"/>
+          <text x="272" y="208" font-size="12" fill="#c2410c" font-weight="bold">触りに行く左手！</text>
+          <text x="285" y="122" font-size="12" fill="#db2777" font-weight="bold">ターゲットの光</text>
+
+          <!-- Right panel: Top-down Support Polygon -->
+          <rect x="436" y="20" width="400" height="350" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+          <text x="456" y="52" font-size="16" font-weight="bold" fill="#0f172a">② 転ばない秘密：「緑の枠」に重心を収める</text>
+          <text x="456" y="74" font-size="12.5" fill="#64748b">真上から足元を見た図（サポートポリゴン）</text>
+
+          <!-- Safe Zone Box -->
+          <polygon points="515,125 755,125 765,265 505,265" fill="#ecfdf5" stroke="#10b981" stroke-width="3.5"/>
+          <!-- Two feet inside -->
+          <rect x="520" y="135" width="72" height="120" rx="12" fill="#dbeafe" stroke="#2563eb" stroke-width="2.5"/>
+          <text x="536" y="200" font-size="13" font-weight="bold" fill="#1e40af">右足裏</text>
+          <rect x="680" y="135" width="72" height="120" rx="12" fill="#ffedd5" stroke="#ea580c" stroke-width="2.5"/>
+          <text x="696" y="200" font-size="13" font-weight="bold" fill="#9a3412">左足裏</text>
+
+          <!-- Red contact points -->
+          <circle cx="525" cy="142" r="4.5" fill="#ef4444"/>
+          <circle cx="586" cy="142" r="4.5" fill="#ef4444"/>
+          <circle cx="525" cy="248" r="4.5" fill="#ef4444"/>
+          <circle cx="586" cy="248" r="4.5" fill="#ef4444"/>
+          <circle cx="686" cy="142" r="4.5" fill="#ef4444"/>
+          <circle cx="746" cy="142" r="4.5" fill="#ef4444"/>
+          <circle cx="686" cy="248" r="4.5" fill="#ef4444"/>
+          <circle cx="746" cy="248" r="4.5" fill="#ef4444"/>
+
+          <!-- Center of Mass dot -->
+          <circle cx="636" cy="195" r="14" fill="#fef08a" stroke="#ca8a04" stroke-width="3"/>
+          <circle cx="636" cy="195" r="4" fill="#ca8a04"/>
+          <text x="598" y="172" font-size="13" font-weight="bold" fill="#854d0e">★ 全身の重心</text>
+
+          <!-- Explanation bottom -->
+          <rect x="466" y="285" width="340" height="64" rx="10" fill="#f1f5f9"/>
+          <text x="480" y="309" font-size="12.5" fill="#1e293b">● <tspan font-weight="bold" fill="#059669">緑の枠の中</tspan>に★重心があれば安定して立てる！</text>
+          <text x="480" y="332" font-size="12.5" fill="#1e293b">● 枠の外へ★が飛び出しそうになったら足を踏み出す！</text>
+        </svg>
+        <div class="figure-caption">
+          図1：3D画面の色の意味。全身16パーツの重心の真下（黄色い縦線）が、両足裏をつないだ緑色の輪ゴム枠（支持多角形）の中に収まるよう、足首と腰の筋肉が毎秒120回バランスを取り続けています。
+        </div>
+      </div>
+
+      <div class="legend-row">
+        <span class="legend-chip"><span class="dot" style="background:#fb923c"></span>オレンジ色：触りに行く側の腕・脚</span>
+        <span class="legend-chip"><span class="dot" style="background:#60a5fa"></span>水色・青：反対側の腕・脚</span>
+        <span class="legend-chip"><span class="dot" style="background:#10b981"></span>緑の枠：転ばずに立てる安全エリア</span>
+        <span class="legend-chip"><span class="dot" style="background:#facc15"></span>黄色い線：全身の重心の位置</span>
+        <span class="legend-chip"><span class="dot" style="background:#f472b6"></span>ピンクの十字：触りたいターゲット</span>
+      </div>
+
+      <div class="callout">
+        <div class="callout-title">🤫 開発こぼれ話：なぜタイトルが「左手」で触りたいおじさんなの？</div>
+        <p>
+          実はプログラムの設計図の中では、このオレンジ色の腕には <code>RightHand</code>（右手）という名前がついています！<br>
+          ところが、物理計算で使っている3次元座標（前が＋X、上が＋Z、横が＋Y）をそのまま3D画面に映し出した結果、正面から見ると<strong>おじさんの「左腕」の位置にオレンジ色の腕が生える</strong>ことになりました。それ以来、画面の中で一生懸命オレンジ色の左手を伸ばす姿から、愛着を込めて<strong>「左手で触りたいおじさん」</strong>と呼ばれています。
+        </p>
+      </div>
+    </section>
+
+    <!-- 第2章：犬（わんこ）モードの指行性物理 -->
+    <section class="chapter">
+      <span class="chapter-tag">第2章 — 犬（わんこ）モードの解剖学と物理</span>
+      <h2>「🐕 犬（わんこ）」の秘密 〜かかとが浮く22パーツ指行性バネと3つのタッチ姿勢〜</h2>
+      <p>
+        操作パネル一番上の<strong>「キャラクター切替」</strong>で<strong>「🐕 犬（わんこ）」</strong>を選ぶと、二足歩行のおじさんとはまったく違う<strong>22個の剛体・21個の関節からなる四足歩行の犬モデル</strong>に切り替わります。
+      </p>
+      <p>
+        犬を本物の犬らしく見せる一番のポイントは、人間のような「かかと歩き（蹠行性）」ではなく、<strong>つま先の丸い肉球だけで立ち、人間でいう「かかと（飛節：Hock）」が床から約13.5cmも高い空中に浮いている「指行性（しこうせい：Digitigrade）」のZ字バネ脚</strong>を持っていることです。
+      </p>
+
+      <!-- オリジナル図解 SVG: 犬の4リンク指行性骨格と姿勢別接地 -->
+      <div class="figure-card">
+        <svg viewBox="0 0 860 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="犬の4リンク指行性骨格と姿勢による支持範囲の変化">
+          <rect width="860" height="340" fill="#f8fafc"/>
+
+          <!-- Left box: 4-link digitigrade Z-spring leg -->
+          <rect x="22" y="20" width="405" height="300" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+          <text x="42" y="50" font-size="15.5" font-weight="bold" fill="#0f172a">① 普段・走る時：かかと（飛節）が浮く「指行性」</text>
+          <text x="42" y="71" font-size="12" fill="#64748b">各脚4パーツ（大腿→下腿→中足骨・パスターン→肉球パッド）</text>
+
+          <!-- Floor -->
+          <line x1="45" y1="282" x2="405" y2="282" stroke="#94a3b8" stroke-width="2" stroke-dasharray="5 4"/>
+
+          <!-- Stylized Dog Hindlimb + Torso + Forelimb + Cranium/Muzzle/Nose/Ears/Eye side view -->
+          <line x1="125" y1="138" x2="295" y2="128" stroke="#b45309" stroke-width="18" stroke-linecap="round"/>
+          <line x1="295" y1="128" x2="332" y2="96" stroke="#b45309" stroke-width="13" stroke-linecap="round"/>
+          <!-- Ears, Cranium, Cream Muzzle, Nose, and Visible Eye -->
+          <polygon points="325,74 333,52 343,74" fill="#78350f"/>
+          <rect x="322" y="70" width="32" height="28" rx="9" fill="#d97706"/>
+          <rect x="350" y="81" width="24" height="15" rx="6" fill="#fde68a" stroke="#d97706" stroke-width="1.2"/>
+          <circle cx="374" cy="85" r="3.5" fill="#1e293b"/>
+          <circle cx="350" cy="78" r="4.5" fill="#ffffff" stroke="#475569" stroke-width="1"/>
+          <circle cx="351.5" cy="78" r="2.3" fill="#06b6d4"/>
+          <!-- Tail -->
+          <path d="M122,136 Q88,118 74,92" fill="none" stroke="#78350f" stroke-width="8" stroke-linecap="round"/>
+
+          <!-- Hindlimb 4-link Z-spring: Hip(130,140) -> Stifle forward(158,192) -> Hock backward & HIGH(102,228) -> Fetlock(116,274) -> Compact Paw(112..136,278) -->
+          <line x1="130" y1="140" x2="158" y2="192" stroke="#ea580c" stroke-width="11" stroke-linecap="round"/>
+          <line x1="158" y1="192" x2="102" y2="228" stroke="#ea580c" stroke-width="9" stroke-linecap="round"/>
+          <line x1="102" y1="228" x2="116" y2="274" stroke="#f59e0b" stroke-width="7" stroke-linecap="round"/>
+          <rect x="110" y="272" width="28" height="10" rx="5" fill="#78350f"/>
+
+          <!-- Forelimb 4-link: Shoulder(292,134) -> Elbow caudal(268,188) -> Carpus floating(276,244) -> Pastern sloped(292,274) -> Compact Paw(286..314,278) -->
+          <line x1="292" y1="134" x2="268" y2="188" stroke="#ea580c" stroke-width="10" stroke-linecap="round"/>
+          <line x1="268" y1="188" x2="276" y2="244" stroke="#ea580c" stroke-width="8" stroke-linecap="round"/>
+          <line x1="276" y1="244" x2="292" y2="274" stroke="#f59e0b" stroke-width="7" stroke-linecap="round"/>
+          <rect x="286" y="272" width="28" height="10" rx="5" fill="#78350f"/>
+
+          <!-- Joint markers & labels -->
+          <circle cx="158" cy="192" r="4.5" fill="#facc15" stroke="#78350f"/>
+          <circle cx="102" cy="228" r="5" fill="#ef4444" stroke="#ffffff" stroke-width="1.5"/>
+          <circle cx="268" cy="188" r="4.5" fill="#facc15" stroke="#78350f"/>
+          <circle cx="276" cy="244" r="4.5" fill="#06b6d4" stroke="#ffffff" stroke-width="1.5"/>
+
+          <!-- Height callout for floating Hock -->
+          <line x1="88" y1="228" x2="88" y2="282" stroke="#ef4444" stroke-width="2"/>
+          <text x="44" y="216" font-size="11.5" font-weight="bold" fill="#dc2626">かかと（飛節）が</text>
+          <text x="44" y="232" font-size="11.5" font-weight="bold" fill="#dc2626">約13.5cm 浮く！</text>
+          <text x="165" y="196" font-size="11.5" font-weight="bold" fill="#9a3412">膝は前向き</text>
+          <text x="200" y="185" font-size="11.5" font-weight="bold" fill="#9a3412">肘は後ろ向き</text>
+          <text x="148" y="302" font-size="12" font-weight="bold" fill="#78350f">床に着くのは小さな丸い肉球（約5.6cm）だけ！</text>
+
+          <!-- Right box: 3 Canine Reach Postures -->
+          <rect x="442" y="20" width="396" height="300" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+          <text x="462" y="50" font-size="15.5" font-weight="bold" fill="#0f172a">② ターゲットの高さで全身の使い方が変わる！</text>
+          <text x="462" y="71" font-size="12" fill="#64748b">前足を上げる前に、必ず残りの足の「緑の枠」へ重心を移動</text>
+
+          <!-- Card A: Low Play Bow -->
+          <rect x="460" y="88" width="360" height="64" rx="10" fill="#fff7ed" stroke="#fed7aa"/>
+          <text x="476" y="112" font-size="13.5" font-weight="bold" fill="#c2410c">🐾 低い位置（35cm未満）：プレイバウ</text>
+          <text x="476" y="134" font-size="12" fill="#475569">お尻と尻尾は高く保ったまま、胸と軸足を深く伏せて前足タッチ！</text>
+
+          <!-- Card B: Mid Sit & Paw Shake -->
+          <rect x="460" y="162" width="360" height="64" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/>
+          <text x="476" y="186" font-size="13.5" font-weight="bold" fill="#047857">🐾 中くらい（35〜72cm）：お座り ＆ お手</text>
+          <text x="476" y="208" font-size="12" fill="#475569">後脚を畳んで腰を落とし、胸を起こして手首を丸めながら弧を描いてお手！</text>
+
+          <!-- Card C: High Rear-Up -->
+          <rect x="460" y="236" width="360" height="68" rx="10" fill="#eff6ff" stroke="#bfdbfe"/>
+          <text x="476" y="260" font-size="13.5" font-weight="bold" fill="#1d4ed8">🐾 高い位置（72〜118cm）：後足立ち（チンチン）</text>
+          <text x="476" y="281" font-size="12" fill="#475569">この時だけ後足のかかと（中足骨）を床に着けて広い支えを作り、</text>
+          <text x="476" y="297" font-size="12" fill="#475569">反対の前足を胸の前に可愛く折りたたんでハイタッチ！</text>
+        </svg>
+        <div class="figure-caption">
+          図2：犬モードの4リンク指行性構造。普段はコンパクトな肉球だけで軽快に立ち・走り、お座りや後足2本立ちの時だけかかと（飛節）を床に下ろして支持多角形（緑の枠）を広げます。
+        </div>
+      </div>
+
+      <div class="compare-grid">
+        <div class="compare-box game">
+          <h4>🐕 3種類の四足歩容と背骨のC字しなり</h4>
+          <p>
+            距離や急ぎ度に応じて、4拍子で頭が軽くうなずく<strong>「常歩（ウォーク）」</strong>、対角ペアで弾む<strong>「速歩（トロット）」</strong>、背骨を大きく伸縮させて4足すべてが宙に浮く放物線飛行期を持つ<strong>「襲歩（ギャロップ）」</strong>を自動で使い分けます。カーブでは頭→首→胸→腰→骨盤がC字にしなります。
+          </p>
+        </div>
+        <div class="compare-box phys">
+          <h4>💛 首かしげ ＆ 感情連動のしっぽ</h4>
+          <p>
+            近くの光をじっと見つめるときは犬らしく<strong>首を約8°かしげ（Head Tilt）</strong>、しっぽは待機中のゆったり揺れ・発見時のピンと挙上・タッチ成功時の高速フリフリ・急旋回や後足立ち時のカウンターバランスまで物理で動きます。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第3章：脳みそから筋肉までの5段階リレー -->
+    <section class="chapter">
+      <span class="chapter-tag">第3章 — 認知・判断・制御のしくみ</span>
+      <h2>カンニングは一切禁止！脳みそから筋肉までの「5段階リレー」</h2>
+      <p>
+        コンピュータの中のプログラムなのだから、「ターゲットの座標を直接カンニングして手を伸ばせばいいのでは？」と思うかもしれません。しかし、それをやってしまうと<strong>人間らしい迷いや視線の動き</strong>が消えてしまいます。
+      </p>
+      <p>
+        そこでおじさんには、本物の人間と同じように<strong>「目で見る → 頭の中で予想する → 作戦を選ぶ → 足運びを決める → 筋肉に力を入れる」</strong>という5段階のリレー回路が組み込まれています。しかも、考えるスピードも人間らしく役割分担されています。
+      </p>
+
+      <!-- オリジナル図解 SVG #2: 5段階の思考〜筋肉リレー -->
+      <div class="figure-card">
+        <svg viewBox="0 0 860 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="脳から筋肉までの5段階リレー図">
+          <rect width="860" height="280" fill="#f8fafc"/>
+
+          <!-- Step 1 -->
+          <rect x="20" y="38" width="146" height="195" rx="14" fill="#ffffff" stroke="#06b6d4" stroke-width="2.5"/>
+          <rect x="20" y="38" width="146" height="36" rx="12" fill="#ecfeff"/>
+          <text x="93" y="61" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#0e7490">1. 目で見る（知覚）</text>
+          <text x="93" y="102" text-anchor="middle" font-size="26">👀</text>
+          <text x="32" y="134" font-size="12" fill="#334155">・視界に入っているか？</text>
+          <text x="32" y="154" font-size="12" fill="#334155">・箱の陰に隠れてないか</text>
+          <text x="32" y="174" font-size="12" fill="#334155">・後ろなら見えない！</text>
+          <text x="93" y="216" text-anchor="middle" font-size="11" font-weight="bold" fill="#0891b2">随時チェック</text>
+
+          <text x="173" y="138" font-size="20" font-weight="bold" fill="#94a3b8">➡</text>
+
+          <!-- Step 2 -->
+          <rect x="194" y="38" width="146" height="195" rx="14" fill="#ffffff" stroke="#6366f1" stroke-width="2.5"/>
+          <rect x="194" y="38" width="146" height="36" rx="12" fill="#eef2ff"/>
+          <text x="267" y="61" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#4338ca">2. 頭の中の地図</text>
+          <text x="267" y="102" text-anchor="middle" font-size="26">🧠</text>
+          <text x="206" y="134" font-size="12" fill="#334155">・光の動く速さを記憶</text>
+          <text x="206" y="154" font-size="12" fill="#334155">・目を離すと予想が</text>
+          <text x="206" y="172" font-size="12" fill="#334155">　だんだん曖昧になる</text>
+          <text x="267" y="216" text-anchor="middle" font-size="11" font-weight="bold" fill="#4f46e5">毎秒 30〜60回 予測</text>
+
+          <text x="347" y="138" font-size="20" font-weight="bold" fill="#94a3b8">➡</text>
+
+          <!-- Step 3 -->
+          <rect x="368" y="38" width="146" height="195" rx="14" fill="#ffffff" stroke="#f59e0b" stroke-width="2.5"/>
+          <rect x="368" y="38" width="146" height="36" rx="12" fill="#fffbeb"/>
+          <text x="441" y="61" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#b45309">3. 作戦会議</text>
+          <text x="441" y="102" text-anchor="middle" font-size="26">📋</text>
+          <text x="380" y="134" font-size="12" fill="#334155">・その場で手を伸ばす？</text>
+          <text x="380" y="154" font-size="12" fill="#334155">・歩いて近づく？</text>
+          <text x="380" y="174" font-size="12" fill="#334155">・右から箱を避ける？</text>
+          <text x="441" y="216" text-anchor="middle" font-size="11" font-weight="bold" fill="#d97706">毎秒 5〜10回 判断</text>
+
+          <text x="521" y="138" font-size="20" font-weight="bold" fill="#94a3b8">➡</text>
+
+          <!-- Step 4 -->
+          <rect x="542" y="38" width="146" height="195" rx="14" fill="#ffffff" stroke="#10b981" stroke-width="2.5"/>
+          <rect x="542" y="38" width="146" height="36" rx="12" fill="#ecfdf5"/>
+          <text x="615" y="61" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#047857">4. 歩幅と姿勢計画</text>
+          <text x="615" y="102" text-anchor="middle" font-size="26">👣</text>
+          <text x="554" y="134" font-size="12" fill="#334155">・次の足をどこに置くか</text>
+          <text x="554" y="154" font-size="12" fill="#334155">・何cmしゃがむか</text>
+          <text x="554" y="174" font-size="12" fill="#334155">・脇を締めた肘の通り道</text>
+          <text x="615" y="216" text-anchor="middle" font-size="11" font-weight="bold" fill="#059669">毎秒 20〜30回 調整</text>
+
+          <text x="695" y="138" font-size="20" font-weight="bold" fill="#94a3b8">➡</text>
+
+          <!-- Step 5 -->
+          <rect x="714" y="38" width="128" height="195" rx="14" fill="#ffffff" stroke="#ea580c" stroke-width="2.5"/>
+          <rect x="714" y="38" width="128" height="36" rx="12" fill="#fff7ed"/>
+          <text x="778" y="61" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#c2410c">5. 全身の筋肉</text>
+          <text x="778" y="102" text-anchor="middle" font-size="26">💪</text>
+          <text x="724" y="134" font-size="12" fill="#334155">・全身関節の力を出力</text>
+          <text x="724" y="154" font-size="12" fill="#334155">・床を蹴って立つ</text>
+          <text x="724" y="174" font-size="12" fill="#334155">・重力に負けず保持</text>
+          <text x="778" y="216" text-anchor="middle" font-size="11" font-weight="bold" fill="#ea580c">毎秒 120回 フル稼働</text>
+        </svg>
+        <div class="figure-caption">
+          図3：人間や動物が「あそこへ行こう」と毎秒120回考え直したりしないのと同じで、大きな作戦会議はゆっくり（毎秒10回）、転ばないように踏ん張る筋肉の反射は超高速（毎秒120回）で動いています。
+        </div>
+      </div>
+
+      <p>
+        面白いのは<strong>「3. 作戦会議」</strong>の仕組みです。「急いで触りたい（急ぎ度）」のか、「絶対に転びたくない・ぶつかりたくない（安全重視度）」のかによって、頭の中でいくつもの候補（その場で伸ばす／歩いて向かう／小走り・全力走行で向かう／障害物を左右から回り込む）に点数をつけ、一番無理のない作戦を自分で選んでいます。
+      </p>
+    </section>
+
+    <!-- 第4章：人間らしい動きを生む工夫 -->
+    <section class="chapter">
+      <span class="chapter-tag">第4章 — 全身協調モーションのひみつ</span>
+      <h2>「ロボットっぽさ」を消して生き物らしく見せる4つの工夫</h2>
+      <p>
+        ただ物理計算でターゲットへ向かわせるだけだと、最初は「膝がずっと曲がったまま小股で歩く」「その場で回ってからでないと歩き出せない」「肘が逆向きや真横に張る」といった不自然な動きになってしまいます。そこで生体力学にもとづく工夫を随所に盛り込みました。
+      </p>
+
+      <!-- 工夫1：歩き方・走り方 -->
+      <div class="story-split">
+        <div>
+          <h3>① 常歩・小走り（ジョグ）・全力走行（ラン）と放物線飛行</h3>
+          <p>
+            おじさんは目標までの距離や急ぎ度に応じて、両足支持のある<strong>歩行（ウォーク）</strong>、膝バネで弾む<strong>小走り（ジョグ）</strong>、深い前傾でストライドを伸ばす<strong>全力走行（ラン）</strong>を使い分けます。空中期（両足が床から離れた瞬間）は仮想的な支えを完全にゼロにし、純粋な放物線運動で宙を飛びます。
+          </p>
+          <p>
+            さらに脚の振り出しを助けるように<strong>骨盤が前後に回旋</strong>し、それを打ち消すように<strong>肩（胸郭）と腕が逆向きにカウンター回転</strong>します。カーブでは自転車のように内側へ傾き（向心バンク）、到着少し手前から左手をスッとターゲットへ伸ばし始めます。
+          </p>
+        </div>
+        <div class="figure-card dark-shot" style="margin:0">
+          <img src="./images/walk_stride.png" alt="大股で歩きながらターゲットを見つめるおじさんの3D画面">
+          <div class="figure-caption">
+            実際の3D画面：水色の長方形が「次に足を着く予定の場所」、黄色い星印が「立ち止まる予定のゴール地点」です。視線（水色の線）はすでにピンクの光をロックオン！
+          </div>
+        </div>
+      </div>
+
+      <!-- 工夫2：振り向きの順番（オリジナル図解 SVG #3） -->
+      <h3>② 後ろにターゲットが出たら「目 → 頭 → 肩 → 足」の順番で振り向く</h3>
+      <p>
+        もしあなたの真後ろで急にベルが鳴ったら、いきなり足から後ろへ歩き出したりしませんよね？<br>
+        まず<strong>目線</strong>がそちらを探し、目だけでは見えないとわかると<strong>首（頭）</strong>が回り、続いて<strong>肩や胸</strong>がひねられ、「あ、あんなに後ろにあるのか！」とわかってから初めて<strong>足を踏み替えて身体ごと向きを変える</strong>はずです。おじさんにも、この人間らしい時間差リレーがそっくり入っています。
+      </p>
+
+      <div class="figure-card">
+        <svg viewBox="0 0 860 195" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="振り向きの時間差リレー図">
+          <rect width="860" height="195" fill="#f8fafc"/>
+          <!-- Timeline bar -->
+          <line x1="70" y1="98" x2="790" y2="98" stroke="#cbd5e1" stroke-width="6" stroke-linecap="round"/>
+
+          <!-- Node 1 -->
+          <circle cx="120" cy="98" r="24" fill="#06b6d4"/>
+          <text x="120" y="105" text-anchor="middle" font-size="20">👁️</text>
+          <text x="120" y="46" text-anchor="middle" font-size="13" font-weight="bold" fill="#0e7490">0.00 秒〜</text>
+          <text x="120" y="145" text-anchor="middle" font-size="14" font-weight="bold" fill="#0f172a">まず「目」が動く</text>
+          <text x="120" y="166" text-anchor="middle" font-size="12" fill="#64748b">一番軽い眼球が即反応</text>
+
+          <!-- Node 2 -->
+          <circle cx="325" cy="98" r="24" fill="#3b82f6"/>
+          <text x="325" y="105" text-anchor="middle" font-size="20">🗣️</text>
+          <text x="325" y="46" text-anchor="middle" font-size="13" font-weight="bold" fill="#1d4ed8">0.10 秒〜</text>
+          <text x="325" y="145" text-anchor="middle" font-size="14" font-weight="bold" fill="#0f172a">「頭・首」が回る</text>
+          <text x="325" y="166" text-anchor="middle" font-size="12" fill="#64748b">視野の外なら首を使って探す</text>
+
+          <!-- Node 3 -->
+          <circle cx="535" cy="98" r="24" fill="#8b5cf6"/>
+          <text x="535" y="105" text-anchor="middle" font-size="20">🧥</text>
+          <text x="535" y="46" text-anchor="middle" font-size="13" font-weight="bold" fill="#6d28d9">0.20 秒〜</text>
+          <text x="535" y="145" text-anchor="middle" font-size="14" font-weight="bold" fill="#0f172a">「肩・胸・腰」をひねる</text>
+          <text x="535" y="166" text-anchor="middle" font-size="12" fill="#64748b">上半身のひねりで視界を確保</text>
+
+          <!-- Node 4 -->
+          <circle cx="740" cy="98" r="24" fill="#ea580c"/>
+          <text x="740" y="105" text-anchor="middle" font-size="20">👟</text>
+          <text x="740" y="46" text-anchor="middle" font-size="13" font-weight="bold" fill="#c2410c">0.25 秒〜</text>
+          <text x="740" y="145" text-anchor="middle" font-size="14" font-weight="bold" fill="#0f172a">旋回しながら1歩目発進！</text>
+          <text x="740" y="166" text-anchor="middle" font-size="12" fill="#64748b">停止せず目的地へ踏み出す</text>
+        </svg>
+        <div class="figure-caption">
+          図4：目→頭→肩→足の順の時間差リレーに加え、最新の頭の位置に対して瞬時に視線角を補正する「前庭動眼反射（VOR）」により、走って頭が揺れても至近距離でもピタッと光を見失いません。さらに振り向き1歩目から目的地方向へ重心を乗せて発進します。
+        </div>
+      </div>
+
+      <!-- 工夫3：しゃがみと肘 -->
+      <div class="story-split reverse">
+        <div class="figure-card dark-shot" style="margin:0">
+          <img src="./images/crouch_reach.png" alt="膝の高さの低いターゲットにしゃがみ込んで左手で触れるおじさん">
+          <div class="figure-caption">
+            実際の3D画面：床から45cmの低い位置にあるピンクの光に対し、しゃがみ込みながら同時に左手を伸ばしてピタッとタッチ保持している瞬間！
+          </div>
+        </div>
+        <div>
+          <h3>③ 予備動作（APA）付きのしゃがみ ＆ 逆折れゼロの自然な腕運び</h3>
+          <p>
+            低い位置にターゲットがあるときは、しゃがみ込む際に両肘を軽く曲げて前後のバランスを取り、立ち上がるときは腕を後ろへ引いて反動をつける<strong>予備的姿勢制御（APA）</strong>が働きます。さらに到着する少し手前（残り85cm）から手を引き戻さずにスーッと形を作り始めます。
+          </p>
+          <p>
+            また高い位置へ手を伸ばすときも、肩の前方を通るクリアランス弧と解剖学的な肘の向き制御により、<strong>肘が不自然に逆折れしたり背中側へ食い込んだりせず、前腕から指先まで滑らかに伸びる</strong>よう設計されています。
+          </p>
+        </div>
+      </div>
+
+      <!-- 工夫4：障害物回避と先読みキャッチ -->
+      <div class="story-split">
+        <div>
+          <h3>④ 赤い障害物を避けながら、動く光の「未来の位置」を先読み！（人間・犬共通）</h3>
+          <p>
+            目の前に赤い箱（障害物）が置かれていて、その向こう側をピンクの光が横切っていく<strong>「総合シナリオ（動く目標＋障害物迂回）」</strong>は、おじさんでもわんこでも実行できます。
+          </p>
+          <p>
+            どちらも「今の光の場所」をただ追いかけるのではなく、<strong>「自分が障害物の横をぐるっと回り込んで手を伸ばし終える〇秒後には、光はこの場所に来ているはずだ！」</strong>という迎撃地点を予測し、緑色の迂回ルートを通ってピタリと先回りタッチします。
+          </p>
+        </div>
+        <div class="figure-card dark-shot" style="margin:0">
+          <img src="./images/final_detour.png" alt="赤い障害物を右から迂回しながら動くターゲットへ向かう3D画面">
+          <div class="figure-caption">
+            実際の3D画面（総合シナリオ）：赤い箱（障害物）にぶつからないよう横へ回り込む緑のルートを引き、移動するピンクの光を先回りして捉える場面。
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第5章：人間11タイプ・犬9タイプの個性と「あきらめる知性」 -->
+    <section class="chapter">
+      <span class="chapter-tag">第5章 — 個性・犬種プロファイルと限界判断</span>
+      <h2>人間11タイプ ＆ 犬9タイプ（犬種・体型差）と、潔くあきらめる知性</h2>
+      <p>
+        人間モードでは背の高さ・筋力・性格が異なる<strong>11種類のプロファイル</strong>を、犬モードでは骨格寸法・各部位の重さ・筋力がまったく異なる<strong>9種類の犬種・体型・性格プロファイル</strong>をワンクリックで切り替えられます。見た目が変わるだけでなく、<strong>物理計算そのもの（慣性・重心位置・フルード数・支持多角形・関節トルク）が変化して動きに現れる</strong>のが最大の見どころです！
+      </p>
+
+      <div class="story-split reverse">
+        <div class="figure-card dark-shot" style="margin:0">
+          <img src="./images/profile_reach.png" alt="腕が長いプロファイルで立ったままターゲットに触れる3D画面">
+          <div class="figure-caption">
+            実際の3D画面：腕が1.22倍長い個性（腕ながめ型）に切り替えると、普通の人なら一歩踏み出さないと届かない距離でも、その場に立ったまま余裕でタッチ！
+          </div>
+        </div>
+        <div>
+          <h3>性格のペースや「犬種ごとの体型・重さ・筋力」で動きが激変！</h3>
+          <p>
+            <strong>「極端にせっかち」</strong>を選ぶと0.03秒で即ダッシュ・高速タッチし、<strong>「極端にのんびり」</strong>を選ぶと一呼吸おいてゆったり歩き、そっと優しくタッチします。
+          </p>
+          <p>
+            さらに犬モードでは、<strong>大型犬・小型犬・ダックスフント・ブルドッグ</strong>で脚の長さ、胴の長さ、胸や頭の重さ、スタンス幅、筋力がすべて独立に設定されており、走る速さやピッチ、横押しへの強さ、後足立ちで届く高さまで本物の犬種差さながらに変化します。
+          </p>
+        </div>
+      </div>
+
+      <h3>🐕 犬モードで比べられる代表的な5つの体型</h3>
+      <div class="profile-grid">
+        <div class="profile-item">
+          <div class="p-name">🐕 中型犬・柴犬タイプ（標準）</div>
+          <p>体高45cm・体長85cm・25.7kg。ピンと立った耳とバランスの良い四肢を持ち、高さ1.18mまで後足立ちタッチが可能。</p>
+        </div>
+        <div class="profile-item">
+          <div class="p-name">🦮 大型犬・レトリバー型</div>
+          <p>体高59cm・51.8kg・垂れ耳。長い脚でゆったり大きなストライドで速く走り、高さ1.55m近い高所まで軽々届きます。</p>
+        </div>
+        <div class="profile-item">
+          <div class="p-name">🐩 小型犬・トイ犬型</div>
+          <p>体高28cm・6.6kg。短い脚をシャカシャカ高回転で動かす小刻みな足運びが特徴。軽いぶん横から押されると素早く踏み替えて耐えます。</p>
+        </div>
+        <div class="profile-item">
+          <div class="p-name">🌭 ダックスフント（胴長短足）</div>
+          <p>体高25cmと一番脚が短いのに、体長は109cm！普段はトコトコ歩きますが、長い胴体を真っ直ぐ立てる「ミーアキャット立ち」で小型犬より高い約1.05mまで届きます。</p>
+        </div>
+        <div class="profile-item">
+          <div class="p-name">🐾 ブルドッグ（重厚・短吻）</div>
+          <p>体高34cm・30.4kg。分厚い胸と大きな頭で前重心、さらに広い足幅のおかげで横押し外乱には抜群の安定感！一方、前が重いため高い後足立ちは苦手（上限約0.57m）です。</p>
+        </div>
+        <div class="profile-item">
+          <div class="p-name">⚡ せっかち犬 / 🍵 のんびり犬 / 🦴 シニア犬</div>
+          <p>即ギャロップするせっかち犬、垂れ耳で常歩のみののんびり犬、筋力に応じた無理のない動きを選ぶシニア犬も搭載。</p>
+        </div>
+      </div>
+
+      <div class="callout green">
+        <div class="callout-title">💡 実はとっても賢い！「その体格では届かない高さの光」は潔く見送る</div>
+        <p>
+          大型犬なら余裕で届く「高さ0.98m」の光も、小型犬（上限約0.73m）や前重心のブルドッグ（上限約0.57m）に切り替えて同じ座標へ出してみると、自分の骨格・重さ・筋力から<strong>「この体型では物理的に届かない！」と即座に判断して無理なジャンプをせず潔く見送り（到達不能）</strong>にします。ぜひ同じ高さのターゲットで犬種を切り替えて実験してみてください！
+        </p>
+      </div>
+    </section>
+
+    <!-- おわりに：遊んでみよう -->
+    <section class="cta-box">
+      <h2>さあ、おじさんとわんこを動かしてみよう！</h2>
+      <p>
+        仕組みがわかると、3D画面の一つひとつの線や足の運びが「いま重心を移してから前足を上げた！」「後足立ちでかかとが着いた！」と何倍も面白く見えてきます。
+      </p>
+
+      <div class="tips-list">
+        <div class="tip-card">
+          <strong>🐕 1.「キャラクター切替」で犬にする</strong>
+          <span>パネル先頭で「人間（おじさん）⇄ 犬（わんこ）」をいつでも切り替え可能！プレイバウ・お座りお手・後足立ちを見比べてみてください。</span>
+        </div>
+        <div class="tip-card">
+          <strong>🎲 2.「ランダム連続ターゲットデモ」を押す</strong>
+          <span>ランダムな高さ・方向に次々と光が現れ、触るか見送るたびに次の光へ！せっかち型やのんびり型に変えて眺めるのもおすすめです。</span>
+        </div>
+        <div class="tip-card">
+          <strong>✋ 3.「横から押す」ボタンでバランス試し</strong>
+          <span>立っているおじさんやわんこを横からドンッ！と押せます。足裏や肉球の緑の枠の中で必死に踏ん張る反射神経に注目！</span>
+        </div>
+      </div>
+
+      <a href="./index.html" class="cta-big-btn">シミュレーター画面を開いて遊ぶ →</a>
+    </section>
+
+    <footer>
+      左手で触りたいおじさん ＆ わんこ — 純粋物理シミュレーター解説ガイド
+    </footer>
+
+  </main>
+</body>
+</html>
