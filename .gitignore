@@ -35,10 +35,11 @@ baseball_physics_sim/Stop)
 
 # PHC / AMP checkpoints: ignore old intermediate runs, keep ONLY latest verified champions
 phc_motion_sim/train/checkpoints/*
-!phc_motion_sim/train/checkpoints/phc_locomotion_v10/
+!phc_motion_sim/train/checkpoints/phc_locomotion_v11/
 !phc_motion_sim/train/checkpoints/phc_sports_v6/
-!phc_motion_sim/train/checkpoints/phc_dance_v10/
+!phc_motion_sim/train/checkpoints/phc_dance_v11/
 !phc_motion_sim/train/checkpoints/phc_universal_v11/
-!phc_motion_sim/train/checkpoints/amp_pro_v9/
+!phc_motion_sim/train/checkpoints/phc_universal_v12/
+!phc_motion_sim/train/checkpoints/amp_pro_v10/
 !phc_motion_sim/train/checkpoints/amp_terrain_v6/
 !phc_motion_sim/train/checkpoints/amp_athletic_v7/

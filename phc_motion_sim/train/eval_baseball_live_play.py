@@ -319,8 +319,8 @@ def main() -> None:
 
     root = Path(__file__).resolve().parents[1]
     if args.amp_bin is None:
-        v9 = root / "train" / "checkpoints" / "amp_pro_v9" / "amp_policy.bin"
-        args.amp_bin = v9 if v9.exists() else (root / "train" / "checkpoints" / "amp_pro_v8" / "amp_policy.bin")
+        v10 = root / "train" / "checkpoints" / "amp_pro_v10" / "amp_policy.bin"
+        args.amp_bin = v10 if v10.exists() else (root / "train" / "checkpoints" / "amp_pro_v8" / "amp_policy.bin")
     if args.phc_bin is None:
         v11 = root / "train" / "checkpoints" / "phc_universal_v11" / "phc_policy.bin"
         args.phc_bin = v11 if v11.exists() else (root / "train" / "checkpoints" / "phc_sports_v6" / "phc_policy.bin")

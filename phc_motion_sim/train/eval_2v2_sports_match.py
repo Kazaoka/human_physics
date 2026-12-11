@@ -431,8 +431,8 @@ def main() -> None:
 
     root = Path(__file__).resolve().parents[1]
     if args.bin is None:
-        v9 = root / "train" / "checkpoints" / "amp_pro_v9" / "amp_policy.bin"
-        args.bin = v9 if v9.exists() else (root / "train" / "checkpoints" / "amp_terrain_v6" / "amp_policy.bin")
+        v10 = root / "train" / "checkpoints" / "amp_pro_v10" / "amp_policy.bin"
+        args.bin = v10 if v10.exists() else (root / "train" / "checkpoints" / "amp_terrain_v6" / "amp_policy.bin")
 
     pol = load_ampw(args.bin)
     model = mujoco.MjModel.from_xml_string(build_2v2_match_xml(root / "models" / "phc_humanoid.xml"))

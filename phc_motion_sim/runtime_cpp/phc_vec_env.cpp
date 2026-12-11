@@ -660,11 +660,12 @@ struct PhcEnv {
         const double r_kpt_w = 0.65 * std::exp(-75.0 * (kpt_world_err2 / kNumKpts))
                              + 0.35 * std::exp(-8.0 * (kpt_world_err2 / kNumKpts));
         const double r_kpt_l = std::exp(-120.0 * (kpt_local_err2 / kNumKpts));
-        const double r_kpt   = 0.45 * r_kpt_w + 0.55 * r_kpt_l;
+        const double r_kpt_max = std::exp(-6.0 * max_kpt_err * max_kpt_err);
+        const double r_kpt   = 0.40 * r_kpt_w + 0.45 * r_kpt_l + 0.15 * r_kpt_max;
 
-        // Pure DeepMimic / PHC composite reward + biomechanical smoothness & relaxed energy regularization
-        const double r_add = 0.25 * r_pose + 0.08 * r_vel + 0.37 * r_kpt
-                           + 0.15 * r_root_p + 0.10 * r_root_r + 0.05 * r_root_v;
+        // Pure DeepMimic / PHC composite reward + sharper root trajectory/velocity & worst-keypoint tracking
+        const double r_add = 0.20 * r_pose + 0.08 * r_vel + 0.32 * r_kpt
+                           + 0.22 * r_root_p + 0.10 * r_root_r + 0.08 * r_root_v;
         const double r_mul = r_pose * r_kpt_l * r_root_p;
         const double pen_rate   = 0.06 * (rate_sq / kJointDof);
         const double pen_effort = 0.03 * effort_sq;

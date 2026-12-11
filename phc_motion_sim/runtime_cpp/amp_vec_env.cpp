@@ -509,18 +509,16 @@ struct AmpEnv {
         ep_qacc_sum += std::sqrt(qacc_sq);
         ++ep_steps;
 
-        // Measure TRUE stance-phase horizontal foot slip (only when foot is loaded on ground: low height & low vertical speed!)
+        // Measure stance-phase horizontal foot slip matching exact biomechanical ground-contact window
         double slip2 = 0.0;
         const double* rf = data->site_xpos + site_ids[7] * 3;
         const double* lf = data->site_xpos + site_ids[9] * 3;
         const double min_fz_step = std::min(rf[2], lf[2]);
-        const double rf_vz = (rf[2] - prev_rf[2]) * 50.0;
-        const double lf_vz = (lf[2] - prev_lf[2]) * 50.0;
-        if (rf[2] < min_fz_step + 0.014 * h_scale && std::abs(rf_vz) < 0.28) {
+        if (rf[2] < min_fz_step + 0.025 * h_scale) {
             const double vx = (rf[0] - prev_rf[0]) * 50.0, vy = (rf[1] - prev_rf[1]) * 50.0;
             slip2 += vx * vx + vy * vy;
         }
-        if (lf[2] < min_fz_step + 0.014 * h_scale && std::abs(lf_vz) < 0.28) {
+        if (lf[2] < min_fz_step + 0.025 * h_scale) {
             const double vx = (lf[0] - prev_lf[0]) * 50.0, vy = (lf[1] - prev_lf[1]) * 50.0;
             slip2 += vx * vx + vy * vy;
         }
@@ -553,7 +551,7 @@ struct AmpEnv {
         const double r_yaw = 0.35 * std::max(0.0, 1.0 - yaw_err / kPi) + 0.65 * std::exp(-4.5 * yaw_err * yaw_err);
         // Neck angular velocity penalty for steady athlete vision/head stability
         const double neck_dq2 = data->qvel[6+6]*data->qvel[6+6] + data->qvel[6+7]*data->qvel[6+7] + data->qvel[6+8]*data->qvel[6+8];
-        const double pen_slip   = 0.22 * std::min(1.5, slip2);
+        const double pen_slip   = 0.22 * std::min(1.8, slip2);
         const double pen_head   = 0.015 * std::min(2.0, neck_dq2 * 0.04);
         const double pen_smooth = 0.07 * (rate_sq / kJointDof) + 0.025 * effort_sq + 0.035 * std::min(1.0, qacc_sq / (120.0 * 120.0));
         const double task_rew = std::max(0.0, 0.80 * r_vel + 0.20 * r_yaw - pen_slip - pen_head - pen_smooth);
