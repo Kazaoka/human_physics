@@ -129,7 +129,7 @@ def build_amp_obs(data, site_ids, prev_act, tgt_yaw, tgt_spd, hs, ms, ss) -> np.
 
 
 def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll: float, z0: float,
-                    hs: float = 1.0, ms: float = 1.0, ss: float = 1.0, amp_pol=None, viewer=None) -> dict:
+                    hs: float = 1.0, ms: float = 1.0, ss: float = 1.0, amp_pol=None, roll_pol=None, viewer=None) -> dict:
     mujoco.mj_resetData(model, data)
     data.qpos[0:3] = [0.0, 0.0, z0 * hs]
     data.qpos[3:7] = _euler_zyx_quat(0.0, pitch, roll)
@@ -143,6 +143,10 @@ def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll:
     stand_streak = 0
     stood_time = None
     used_hands = False
+    m0 = _quat_to_mat(data.qpos[3:7])
+    rolling = (roll_pol is not None) and (float(m0[2, 0]) > 0.45) and (float(data.qpos[2]) / hs < 0.40)
+    roll_streak = 0
+    max_bridge_pz = 0.0
     mode = "GETUP"
     qaccs, sats = [], []
 
@@ -151,7 +155,7 @@ def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll:
         t0 = time.perf_counter()
         if mode == "GETUP":
             obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss)
-            act = np.clip(infer_getw(getup_pol, obs), -1.0, 1.0)
+            act = np.clip(infer_getw(roll_pol if rolling else getup_pol, obs), -1.0, 1.0)
         else:
             # Resume autonomous running forward after standing up!
             obs = build_amp_obs(data, site_ids, prev_act, 0.0, 1.8 * hs, hs, ms, ss)
@@ -172,7 +176,14 @@ def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll:
             used_hands = True
 
         m = _quat_to_mat(data.qpos[3:7])
+        fwd_z = float(m[2, 0])
         up_z = float(m[2, 2])
+        if fwd_z > 0.40 and up_z < 0.70:
+            max_bridge_pz = max(max_bridge_pz, pz)
+        if rolling:
+            roll_streak = (roll_streak + 1) if (fwd_z < -0.45) else 0
+            if roll_streak >= 10 or st >= 90:
+                rolling = False
         if pz > 0.76 and up_z > 0.85:
             stand_streak += 1
             if stand_streak == 20 and stood_time is None:
@@ -183,6 +194,8 @@ def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll:
             stand_streak = 0
             if mode == "RUN" and (pz < 0.42 or up_z < 0.45):
                 mode = "GETUP"
+                rolling = (roll_pol is not None) and (fwd_z > 0.45) and (pz < 0.40)
+                roll_streak = 0
 
         if viewer is not None:
             if not viewer.is_running():
@@ -199,12 +212,13 @@ def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll:
         "end_pz": float(data.qpos[2]) / hs,
         "end_up": float(_quat_to_mat(data.qpos[3:7])[2, 2]),
         "used_hands": used_hands,
+        "bridge_pz": max_bridge_pz,
         "qacc_rms": float(np.sqrt(np.mean(qaccs))) if qaccs else 999.0,
         "sat_pct": float(100.0 * np.mean(sats)) if sats else 100.0,
     }
 
 
-def eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, hs: float = 1.0, ms: float = 1.0, ss: float = 1.0, viewer=None) -> dict:
+def eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, hs: float = 1.0, ms: float = 1.0, ss: float = 1.0, roll_pol=None, viewer=None) -> dict:
     """18s live athletic resilience showcase:
     t=2.5s: 150N mid-stride swing-foot trip -> athlete stumbles & catches balance!
     t=6.0s: 280N heavy lateral torso shove -> athlete recovers WITHOUT falling!
@@ -223,6 +237,8 @@ def eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 
     prev_act = np.zeros(ACT_DIM, dtype=np.float64)
     filt_act = np.zeros(ACT_DIM, dtype=np.float64)
     mode = "RUN"
+    rolling = False
+    roll_streak = 0
     up_streak = 0
     survived_trip = True
     survived_shove = True
@@ -239,7 +255,7 @@ def eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 
             act = np.clip(infer_ampw(amp_pol, obs), -1.0, 1.0)
         else:
             obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss)
-            act = np.clip(infer_getw(getup_pol, obs), -1.0, 1.0)
+            act = np.clip(infer_getw(roll_pol if rolling else getup_pol, obs), -1.0, 1.0)
         prev_act = act
 
         data.xfrc_applied[:] = 0.0
@@ -276,8 +292,14 @@ def eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 
             else:
                 knocked_down = True
             mode = "GETUP"
+            rolling = (roll_pol is not None) and (float(m[2, 0]) > 0.45) and (pz < 0.42)
+            roll_streak = 0
             up_streak = 0
         elif mode == "GETUP":
+            if rolling:
+                roll_streak = (roll_streak + 1) if (float(m[2, 0]) < -0.45) else 0
+                if roll_streak >= 10:
+                    rolling = False
             rh_z = float(data.site_xpos[site_ids[3]][2]) / hs
             lh_z = float(data.site_xpos[site_ids[5]][2]) / hs
             if pz < 0.65 and min(rh_z, lh_z) < 0.14:
@@ -317,6 +339,7 @@ def eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 
 def main() -> None:
     p = argparse.ArgumentParser(description="Universal Whole-Body Get-Up & Knockdown Recovery Audit / 3D Viewer.")
     p.add_argument("--getup-bin", type=Path, default=None)
+    p.add_argument("--roll-bin", type=Path, default=None)
     p.add_argument("--amp-bin", type=Path, default=None)
     p.add_argument("--morph-suite", action="store_true")
     p.add_argument("--tackle-test", action="store_true")
@@ -325,19 +348,24 @@ def main() -> None:
 
     root = Path(__file__).resolve().parents[1]
     if args.getup_bin is None:
-        for name in ("getup_natural_v7", "getup_pure_v6", "getup_pure_v5"):
+        for name in ("getup_prone_v2", "getup_natural_v7", "getup_pure_v6", "getup_pure_v5"):
             cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
             if cand.exists():
                 args.getup_bin = cand
                 break
+    if args.roll_bin is None:
+        cand = root / "train" / "checkpoints" / "roll_to_prone_v2" / "getup_policy.bin"
+        if cand.exists():
+            args.roll_bin = cand
     if args.amp_bin is None:
-        for name in ("amp_resilient_v13", "amp_resilient_v12", "amp_resilient_v11"):
+        for name in ("amp_upright_v15", "amp_resilient_v13", "amp_resilient_v12", "amp_resilient_v11"):
             cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
             if cand.exists():
                 args.amp_bin = cand
                 break
 
     getup_pol = load_getw(args.getup_bin)
+    roll_pol = load_getw(args.roll_bin) if (args.roll_bin and args.roll_bin.exists()) else None
     amp_pol = load_ampw(args.amp_bin) if (args.amp_bin and args.amp_bin.exists()) else None
 
     model = mujoco.MjModel.from_xml_path(str(root / "models" / "phc_humanoid.xml"))
@@ -369,17 +397,17 @@ def main() -> None:
             while viewer.is_running():
                 if amp_pol is not None:
                     print("  [Viewer] LIVE SEQUENCE: Sprint -> 150N Foot-Trip -> 280N Shove -> 520N Tackle Knockdown -> Hand-Assisted Get-Up -> Resume Sprint!", flush=True)
-                    eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 1.0, 1.0, 1.0, viewer=viewer)
+                    eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 1.0, 1.0, 1.0, roll_pol=roll_pol, viewer=viewer)
                 for pname, pit, rol, z0 in poses:
                     if not viewer.is_running():
                         break
                     print(f"  [Viewer] {pname} -> Get-Up -> Resume Run...", flush=True)
-                    eval_getup_pose(model, data, site_ids, max_f, getup_pol, pit, rol, z0, 1.0, 1.0, 1.0, amp_pol=amp_pol, viewer=viewer)
+                    eval_getup_pose(model, data, site_ids, max_f, getup_pol, pit, rol, z0, 1.0, 1.0, 1.0, amp_pol=amp_pol, roll_pol=roll_pol, viewer=viewer)
         return
 
     if args.tackle_test and amp_pol is not None:
         max_f = apply_morphology(model, data, base, 1.0, 1.0, 1.0)
-        r = eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 1.0, 1.0, 1.0, viewer=None)
+        r = eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 1.0, 1.0, 1.0, roll_pol=roll_pol, viewer=None)
         print(
             f"=== Live 18s Resilience Sequence ({args.amp_bin.parent.name} + {args.getup_bin.parent.name}) ===\n"
             f"  150N Foot-Trip StayedUp={r['survived_trip']} | 280N Shove StayedUp={r['survived_shove']} | "
@@ -406,7 +434,7 @@ def main() -> None:
         b_pass = 0
         print(f"-- Body: {bname} (H={hs:.2f} M={ms:.2f} S={ss:.2f}) --")
         for pname, pit, rol, z0 in poses:
-            r = eval_getup_pose(model, data, site_ids, max_f, getup_pol, pit, rol, z0, hs, ms, ss, amp_pol=None)
+            r = eval_getup_pose(model, data, site_ids, max_f, getup_pol, pit, rol, z0, hs, ms, ss, amp_pol=None, roll_pol=roll_pol)
             total_tests += 1
             if r["stood"]:
                 total_pass += 1
@@ -416,7 +444,7 @@ def main() -> None:
             h_s = "YES" if r["used_hands"] else "no "
             print(
                 f"  {pname:14s} | {st} (t={t_s}) | end_pz={r['end_pz']:.2f}m | up={r['end_up']:.2f} "
-                f"| hands={h_s} | qacc={r['qacc_rms']:5.1f} | sat={r['sat_pct']:4.1f}%"
+                f"| hands={h_s} | bridge={r['bridge_pz']:.2f}m | qacc={r['qacc_rms']:5.1f} | sat={r['sat_pct']:4.1f}%"
             )
         print(f"  => {bname}: {b_pass}/{len(poses)} stood up cleanly")
     print(f"==> OVERALL GET-UP SUCCESS: {total_pass}/{total_tests} ({100.0 * total_pass / max(total_tests, 1):.1f}%)")

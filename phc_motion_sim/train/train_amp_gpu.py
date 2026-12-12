@@ -87,7 +87,7 @@ class GpuAmpEnv:
 
         self.m = mjw.put_model(self.mjm)
         self.m.opt.warn_overflow = 0
-        self.d = mjw.put_data(self.mjm, self.mjd, nworld=self.N, nconmax=32, njmax=128)
+        self.d = mjw.put_data(self.mjm, self.mjd, nworld=self.N, nconmax=64, njmax=256)
 
         self.qpos = wp.to_torch(self.d.qpos)
         self.qvel = wp.to_torch(self.d.qvel)
@@ -332,11 +332,23 @@ class GpuAmpEnv:
 
         r_vel = 0.45 * torch.clamp(1.0 - 0.22 * v_err, min=0.0) + 0.55 * torch.exp(-2.5 * v_err2)
         r_yaw = 0.35 * torch.clamp(1.0 - yaw_err / np.pi, min=0.0) + 0.65 * torch.exp(-4.5 * yaw_err * yaw_err)
+
+        # Natural upright human torso posture (pelvis->chest verticality + zero chronic side-lean when not actively shoved)
+        torso_vec = self.site_xpos[:, self.site_ids[1]] - self.qpos[:, 0:3]
+        torso_up = torso_vec[:, 2] / torch.linalg.norm(torso_vec, dim=-1).clamp(min=1e-4)
+        r_upright = (
+            0.55 * torch.exp(-14.0 * torch.clamp(0.985 - torso_up, min=0.0) ** 2)
+            + 0.45 * torch.exp(-12.0 * torch.clamp(0.975 - up_z, min=0.0) ** 2)
+        )
+        not_shoved = (self.push_rem == 0).float()
+        lat_bend2 = self.qpos[:, 7 + 2] ** 2 + self.qpos[:, 7 + 5] ** 2  # abdomen_x + spine_x lateral tilt
+        pen_lean = not_shoved * 0.28 * torch.clamp(lat_bend2, max=1.0)
+
         neck_dq2 = (self.qvel[:, 12:15] ** 2).sum(dim=-1)
         pen_slip = 0.26 * torch.clamp(slip2, max=1.8)
         pen_head = 0.020 * torch.clamp(neck_dq2 * 0.04, max=2.0)
         pen_sm = 0.08 * rate_sq + 0.03 * effort_sq + 0.055 * torch.clamp(qacc_sq / (110.0 * 110.0), max=1.0)
-        task_rew = torch.clamp(0.80 * r_vel + 0.20 * r_yaw - pen_slip - pen_head - pen_sm, min=0.0)
+        task_rew = torch.clamp(0.66 * r_vel + 0.16 * r_yaw + 0.18 * r_upright - pen_lean - pen_slip - pen_head - pen_sm, min=0.0)
         task_rew = torch.where(finite, task_rew, torch.zeros_like(task_rew))
         self.ep_task_rew += task_rew
 

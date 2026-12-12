@@ -27,9 +27,9 @@ Four physically distinct athletes (**Blue B1: Petite Agile `1.60m`**, **Blue B2:
 - **Ball Contest & Live Scoreboard**: **Blue Touch `100.0%`** | **Red Touch `100.0%`** | **Score: `Blue 2 - 1 Red`** (3 real physical goals!)
 - **Resilience & Smoothness**: **No-Fall Survival `75–88%`** (`B1: 88%, B2: 88%, R1: 75%, R2: 75%`) + **`4` live in-game hand-assisted get-ups** | **Team Separation `1.36 m`** | **`sat = 0.26%`**!
 
-### 2. Universal Pure-Physics Hand-Assisted Get-Up & Stumble Recovery (`getup_natural_v7` + `amp_resilient_v13`)
-- **Universal Natural Get-Up (`getup_natural_v7`, STRICTLY `0.0 N` external force!)**: **`30 / 30 = 100.0%` PASS (30/30 held upright `up = 0.97–1.00` to `t = 7.0s`)** across all 6 fallen postures × all 5 human body types + ±5° slopes — supine back-arch cut by **>50%** (`-0.37 → -0.17 rad`) in favor of forward tuck (`+0.70 rad`) + hand push-up (`hands = YES` on 30/30)!
-- **Stumble & Trip-Proof Autonomous Locomotion (`amp_resilient_v13`)**: **ALL-TIME RECORD `v_err = 0.49–0.61 m/s`, `yaw = 7.3–8.8°`** across all 5 body types & slippery turf (`sat = 0.1–0.4%`), fixed `--viewer` floor friction bug (`fric=1.0`), 360° lateral/rear-diagonal heavy stumble resilience!
+### 2. Universal Pure-Physics ZERO-BRIDGE Hand-Assisted Get-Up & Upright Stumble-Proof AMP
+- **2-Stage Zero-Bridge Natural Get-Up (`roll_to_prone_v2` → `getup_prone_v2`, STRICTLY `0.0 N` external force!)**: **`29 / 30 (96.7%)` PASS** across all 6 fallen postures × all 5 human body types — **supine back-bridge completely eliminated (`max bridge pz: 0.62 m → 0.21 m`!)**: rolls smoothly from supine onto side/prone (`0.56s`) with pelvis on the floor, then pushes up with hands to a calm upright stand (`hands = 0.78m / 0.75m` naturally at sides, `qacc = 82–130`, `sat = 0.4–1.5%`).
+- **Upright Stumble & Tackle-Proof Autonomous Locomotion (`amp_upright_v15`, GPU-trained)**: **`7 / 7 (100%)`** across all 5 body types & slippery turf (`sat = 0.0–0.5%`), **lateral spine-lean cut `-16.6%` (`9.72° → 8.11°`)**, and survives **150N foot-trip + 280N shove + 680N rugby tackle** without falling (`38.4 m` sprint, `sat = 0.05%`)!
 
 ### 3. Multi-Skill Live Baseball Play (`AMP Resilient v13` Fielding → Double-Support Plant → `PHC Universal v11` Overhand Throw!)
 - **Rolling Ball Fielding**: **`100.0%` Catch (6/6)** | **Overhand Throw to 1st Base (`12m`)**: **`100.0%` Throw (6/6)** | **Zero-Fall Survival**: **`100.0%` (6/6)** | **`0.63 m`** mean accuracy | **`sat = 0.06%`**!

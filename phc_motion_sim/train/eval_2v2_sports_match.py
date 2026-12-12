@@ -236,7 +236,7 @@ def plan_layer2(self_xy, cur_yaw, target_xy, desired_spd, hs, avoid_pts):
     return raw_yaw, float(np.clip(desired_spd * np.clip(np.cos(0.45 * dyaw), 0.60, 1.0), 0.0, 3.1 * hs))
 
 
-def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, getup_pol=None, viewer=None) -> dict:
+def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, getup_pol=None, roll_pol=None, viewer=None) -> dict:
     """Run an 8-possession 2v2 pure-physics match (132 active DOF) with automatic Fall->GetUp->Resume recovery!"""
     b1, b2, r1, r2 = athletes
     ball_jnt = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "ball_root")
@@ -282,6 +282,8 @@ def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, getup_pol=N
         fas = [np.zeros(ACT_DIM) for _ in range(4)]
         fell = [False, False, False, False]
         in_getup = [False, False, False, False]
+        in_roll = [False, False, False, False]
+        roll_streak = [0, 0, 0, 0]
         up_streak = [0, 0, 0, 0]
         prim_blue = 0
         prim_red = 0
@@ -366,11 +368,19 @@ def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, getup_pol=N
             for idx, a in enumerate(athletes):
                 if getup_pol is not None and in_getup[idx]:
                     g_obs = a.build_getup_obs(data, pas[idx])
-                    act = np.clip(infer_getw(getup_pol, g_obs), -1.0, 1.0)
+                    if in_roll[idx] and roll_pol is not None:
+                        act = np.clip(infer_getw(roll_pol, g_obs), -1.0, 1.0)
+                        m_g = _quat_to_mat(data.qpos[a.qpos_adr + 3 : a.qpos_adr + 7])
+                        roll_streak[idx] = (roll_streak[idx] + 1) if (float(m_g[2, 0]) < -0.45) else 0
+                        if roll_streak[idx] >= 10:
+                            in_roll[idx] = False
+                    else:
+                        act = np.clip(infer_getw(getup_pol, g_obs), -1.0, 1.0)
                     if a.is_upright_stable(data):
                         up_streak[idx] += 1
                         if up_streak[idx] >= 12:  # 0.24s solid upright -> hand back to AMP sprint!
                             in_getup[idx] = False
+                            in_roll[idx] = False
                             up_streak[idx] = 0
                             getup_recoveries += 1
                     else:
@@ -409,6 +419,9 @@ def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, getup_pol=N
                     fell[idx] = True
                     if getup_pol is not None and not in_getup[idx]:
                         in_getup[idx] = True
+                        m_f = _quat_to_mat(data.qpos[a.qpos_adr + 3 : a.qpos_adr + 7])
+                        in_roll[idx] = (roll_pol is not None) and (float(m_f[2, 0]) > 0.45)
+                        roll_streak[idx] = 0
                         up_streak[idx] = 0
                 if any(float(np.linalg.norm(data.site_xpos[a.site_ids[k]][:2] - bxy)) < 0.42 for k in (7, 9, 4, 5)):
                     if a.team == "BLUE":
@@ -470,25 +483,31 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Phase 5+: Full 5-Layer 2v2 Pure-Physics Sports Match (132 Active DOF + Live Get-Up).")
     p.add_argument("--bin", type=Path, default=None)
     p.add_argument("--getup-bin", type=Path, default=None)
+    p.add_argument("--roll-bin", type=Path, default=None)
     p.add_argument("--viewer", action="store_true")
     args = p.parse_args()
 
     root = Path(__file__).resolve().parents[1]
     if args.bin is None:
-        for name in ("amp_resilient_v13", "amp_resilient_v12", "amp_resilient_v11", "amp_pro_v10"):
+        for name in ("amp_upright_v15", "amp_resilient_v13", "amp_resilient_v12", "amp_resilient_v11", "amp_pro_v10"):
             cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
             if cand.exists():
                 args.bin = cand
                 break
     if args.getup_bin is None:
-        for name in ("getup_natural_v7", "getup_pure_v6", "getup_pure_v5"):
+        for name in ("getup_prone_v2", "getup_natural_v7", "getup_pure_v6", "getup_pure_v5"):
             cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
             if cand.exists():
                 args.getup_bin = cand
                 break
+    if args.roll_bin is None:
+        cand = root / "train" / "checkpoints" / "roll_to_prone_v2" / "getup_policy.bin"
+        if cand.exists():
+            args.roll_bin = cand
 
     pol = load_ampw(args.bin)
     getup_pol = load_getw(args.getup_bin) if (args.getup_bin and args.getup_bin.exists()) else None
+    roll_pol = load_getw(args.roll_bin) if (args.roll_bin and args.roll_bin.exists()) else None
     model = mujoco.MjModel.from_xml_string(build_2v2_match_xml(root / "models" / "phc_humanoid.xml"))
     data = mujoco.MjData(model)
 
@@ -518,9 +537,9 @@ def main() -> None:
             viewer.cam.elevation = -26.0
             viewer.cam.azimuth = 90.0
             while viewer.is_running():
-                run_2v2_match(model, data, athletes, pol, getup_pol=getup_pol, viewer=viewer)
+                run_2v2_match(model, data, athletes, pol, getup_pol=getup_pol, roll_pol=roll_pol, viewer=viewer)
     else:
-        r = run_2v2_match(model, data, athletes, pol, getup_pol=getup_pol, viewer=None)
+        r = run_2v2_match(model, data, athletes, pol, getup_pol=getup_pol, roll_pol=roll_pol, viewer=None)
         s = r["surv_pct"]
         print(
             f"--> 2v2 Match Summary (132 Active Joints!): "

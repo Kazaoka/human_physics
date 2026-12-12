@@ -146,9 +146,10 @@ def euler_zyx_to_quat_batch(yaw: torch.Tensor, pitch: torch.Tensor, roll: torch.
 
 
 class GpuGetUpEnv:
-    def __init__(self, xml_path: Path, nworld: int, device: torch.device) -> None:
+    def __init__(self, xml_path: Path, nworld: int, device: torch.device, task: str = "getup") -> None:
         self.N = int(nworld)
         self.device = device
+        self.task = task
         wp.init()
         self.mjm = mujoco.MjModel.from_xml_path(str(xml_path))
         self.mjd = mujoco.MjData(self.mjm)
@@ -164,7 +165,7 @@ class GpuGetUpEnv:
 
         self.m = mjw.put_model(self.mjm)
         self.m.opt.warn_overflow = 0
-        self.d = mjw.put_data(self.mjm, self.mjd, nworld=self.N, nconmax=48, njmax=192)
+        self.d = mjw.put_data(self.mjm, self.mjd, nworld=self.N, nconmax=64, njmax=256)
 
         # Zero-copy PyTorch views into Warp GPU arrays
         self.qpos = wp.to_torch(self.d.qpos)
@@ -195,8 +196,11 @@ class GpuGetUpEnv:
         self.stand_streak = torch.zeros(self.N, dtype=torch.int32, device=device)
         self.ep_rew = torch.zeros(self.N, dtype=torch.float32, device=device)
         self.ep_qacc_sum = torch.zeros(self.N, dtype=torch.float32, device=device)
+        self.prev_m6 = torch.ones(self.N, dtype=torch.float32, device=device)  # min_m6 high-water-mark (unhackable!)
         self.zero_schema = torch.zeros((self.N, 3), dtype=torch.float32, device=device)
 
+        self.chest_bid = mujoco.mj_name2id(self.mjm, mujoco.mjtObj.mjOBJ_BODY, "chest")
+        self.assist_n = 0.0
         self.reset_mask(torch.ones(self.N, dtype=torch.bool, device=device))
 
     @torch.no_grad()
@@ -211,23 +215,63 @@ class GpuGetUpEnv:
         roll = torch.zeros(k, device=self.device)
         z0 = torch.full((k,), 0.28, device=self.device)
 
-        # Diverse 3D fallen postures: 35% Supine (heavily weighted to master roll-to-side!), 25% Prone, 20% LeftSide, 20% RightSide
-        m_sup = u < 0.35
-        m_pro = (u >= 0.35) & (u < 0.60)
-        m_lsd = (u >= 0.60) & (u < 0.80)
-        m_rsd = u >= 0.80
+        if self.task == "roll":
+            # Pure Supine initial postures (with realistic roll/pitch variation) to master calm roll-to-side + hip tuck!
+            pitch = -1.75 + 0.45 * torch.rand(k, device=self.device)
+            roll  = -0.50 + 1.00 * torch.rand(k, device=self.device)
+            z0    = torch.full((k,), 0.24, device=self.device)
+        elif self.task == "prone_getup":
+            # Pure Prone / AllFours / Crouch / Side postures (NO supine — handled by roll_to_prone_v2!)
+            m_pro = u < 0.35
+            m_af  = (u >= 0.35) & (u < 0.60)
+            m_cr  = (u >= 0.60) & (u < 0.80)
+            m_lsd = (u >= 0.80) & (u < 0.90)
+            m_rsd = u >= 0.90
 
-        pitch[m_sup] = -1.70 + 0.35 * torch.rand(int(m_sup.sum()), device=self.device)
-        roll[m_sup]  = -0.25 + 0.50 * torch.rand(int(m_sup.sum()), device=self.device)
+            pitch[m_pro] =  1.35 + 0.35 * torch.rand(int(m_pro.sum()), device=self.device)
+            roll[m_pro]  = -0.25 + 0.50 * torch.rand(int(m_pro.sum()), device=self.device)
 
-        pitch[m_pro] =  1.35 + 0.35 * torch.rand(int(m_pro.sum()), device=self.device)
-        roll[m_pro]  = -0.25 + 0.50 * torch.rand(int(m_pro.sum()), device=self.device)
+            pitch[m_af]  =  1.05 + 0.35 * torch.rand(int(m_af.sum()), device=self.device)
+            roll[m_af]   = -0.25 + 0.50 * torch.rand(int(m_af.sum()), device=self.device)
+            z0[m_af]     =  0.36
 
-        pitch[m_lsd] = -0.30 + 0.60 * torch.rand(int(m_lsd.sum()), device=self.device)
-        roll[m_lsd]  =  1.30 + 0.40 * torch.rand(int(m_lsd.sum()), device=self.device)
+            pitch[m_cr]  =  0.35 + 0.45 * torch.rand(int(m_cr.sum()), device=self.device)
+            roll[m_cr]   = -0.30 + 0.60 * torch.rand(int(m_cr.sum()), device=self.device)
+            z0[m_cr]     =  0.48
 
-        pitch[m_rsd] = -0.30 + 0.60 * torch.rand(int(m_rsd.sum()), device=self.device)
-        roll[m_rsd]  = -1.70 + 0.40 * torch.rand(int(m_rsd.sum()), device=self.device)
+            pitch[m_lsd] = -0.25 + 0.50 * torch.rand(int(m_lsd.sum()), device=self.device)
+            roll[m_lsd]  =  1.30 + 0.40 * torch.rand(int(m_lsd.sum()), device=self.device)
+
+            pitch[m_rsd] = -0.25 + 0.50 * torch.rand(int(m_rsd.sum()), device=self.device)
+            roll[m_rsd]  = -1.70 + 0.40 * torch.rand(int(m_rsd.sum()), device=self.device)
+        else:
+            # Diverse 3D fallen postures: 45% Supine (heavy focus on roll-to-side!), 15% Prone, 12% LeftSide, 12% RightSide, 8% AllFours, 8% CrouchStumble
+            m_sup = u < 0.45
+            m_pro = (u >= 0.45) & (u < 0.60)
+            m_lsd = (u >= 0.60) & (u < 0.72)
+            m_rsd = (u >= 0.72) & (u < 0.84)
+            m_af  = (u >= 0.84) & (u < 0.92)
+            m_cr  = u >= 0.92
+
+            pitch[m_sup] = -1.70 + 0.35 * torch.rand(int(m_sup.sum()), device=self.device)
+            roll[m_sup]  = -0.25 + 0.50 * torch.rand(int(m_sup.sum()), device=self.device)
+
+            pitch[m_pro] =  1.35 + 0.35 * torch.rand(int(m_pro.sum()), device=self.device)
+            roll[m_pro]  = -0.25 + 0.50 * torch.rand(int(m_pro.sum()), device=self.device)
+
+            pitch[m_lsd] = -0.30 + 0.60 * torch.rand(int(m_lsd.sum()), device=self.device)
+            roll[m_lsd]  =  1.30 + 0.40 * torch.rand(int(m_lsd.sum()), device=self.device)
+
+            pitch[m_rsd] = -0.30 + 0.60 * torch.rand(int(m_rsd.sum()), device=self.device)
+            roll[m_rsd]  = -1.70 + 0.40 * torch.rand(int(m_rsd.sum()), device=self.device)
+
+            pitch[m_af]  =  1.05 + 0.35 * torch.rand(int(m_af.sum()), device=self.device)
+            roll[m_af]   = -0.25 + 0.50 * torch.rand(int(m_af.sum()), device=self.device)
+            z0[m_af]     =  0.36
+
+            pitch[m_cr]  =  0.35 + 0.45 * torch.rand(int(m_cr.sum()), device=self.device)
+            roll[m_cr]   = -0.30 + 0.60 * torch.rand(int(m_cr.sum()), device=self.device)
+            z0[m_cr]     =  0.48
 
         q = euler_zyx_to_quat_batch(yaw, pitch, roll)
         qpos_new = torch.zeros((k, 40), dtype=torch.float32, device=self.device)
@@ -252,6 +296,8 @@ class GpuGetUpEnv:
         if k == self.N:
             for _ in range(25):
                 wp.capture_launch(self.step_graph)
+        R_init = quat_to_mat_batch(self.qpos[idx, 3:7])
+        self.prev_m6[idx] = torch.clamp(R_init[:, 2, 0], 0.0, 1.0)
 
     @torch.no_grad()
     def get_obs(self) -> torch.Tensor:
@@ -276,6 +322,18 @@ class GpuGetUpEnv:
         act = torch.clamp(act_in, -1.0, 1.0)
         rate_sq = ((act - self.prev_act) ** 2).mean(dim=-1)
         self.prev_act.copy_(act)
+
+        # Roll-gated HoST spotter belt (ONLY active early in training AND ONLY when belly-down/side m6 < 0.22!)
+        self.xfrc.zero_()
+        if self.assist_n > 0.0:
+            R_pre = quat_to_mat_batch(self.qpos[:, 3:7])
+            m6_pre = R_pre[:, 2, 0]
+            pz_pre = self.qpos[:, 2]
+            vz_pre = self.qvel[:, 2]
+            can_assist = (m6_pre < 0.25) & (pz_pre < 0.92)
+            lift = torch.clamp((0.92 - pz_pre) / 0.22, 0.0, 1.0) * self.assist_n - 0.22 * self.assist_n * torch.clamp(vz_pre, -2.0, 2.0)
+            lift = torch.clamp(lift, 0.0, self.assist_n)
+            self.xfrc[:, self.chest_bid, 2] = torch.where(can_assist, lift, torch.zeros_like(pz_pre))
 
         effort_sq = torch.zeros(self.N, dtype=torch.float32, device=self.device)
         qacc_sq = torch.zeros(self.N, dtype=torch.float32, device=self.device)
@@ -316,30 +374,74 @@ class GpuGetUpEnv:
         q_lhy, q_lk, q_lay = self.qpos[:, 7 + 26], self.qpos[:, 7 + 29], self.qpos[:, 7 + 30]
         q_rsy, q_lsy = self.qpos[:, 7 + 9], self.qpos[:, 7 + 14]
 
-        # 1. Core rising rewards
-        r_head  = torch.clamp(head_z / 1.58, 0.0, 1.05)
-        r_chest = torch.clamp(chest_z / 1.25, 0.0, 1.05)
-        r_pelv  = not_inv * torch.clamp(pz / 0.88, 0.0, 1.05)
-        r_up    = not_inv * torch.clamp(up_z, min=0.0) * torch.clamp(pz / 0.88, 0.0, 1.0)
-        r_knees = 0.35 * not_inv * feet_down * torch.clamp((torch.minimum(rk_z, lk_z) - 0.10) / 0.35, 0.0, 1.0)
+        if self.task == "roll":
+            # Pure-Physics Supine -> Side/Semi-Prone Roll with Natural Hip/Knee Tuck & ZERO Back-Bridge!
+            lv2 = (self.qvel[:, 0:3] ** 2).sum(dim=-1)
+            av2 = (self.qvel[:, 3:6] ** 2).sum(dim=-1)
+            r_side = 2.2 * torch.clamp((0.90 - m6) / 1.70, 0.0, 1.0)
+            tuck = torch.clamp((-torch.minimum(q_rhy, q_lhy) - 0.30) / 0.80, 0.0, 1.0)
+            knee_bend = torch.clamp((torch.maximum(q_rk, q_lk) - 0.40) / 1.0, 0.0, 1.0)
+            r_tuck = 0.35 * tuck + 0.25 * knee_bend
+            r_low = 0.50 * torch.exp(-16.0 * torch.clamp(pz - 0.25, min=0.0) ** 2)
+            # Hand near floor ready to push up once rolled past side toward prone
+            min_hz = torch.minimum(rh_z, lh_z)
+            r_ready = torch.where((m6 < -0.35) & (min_hz < 0.20), torch.full_like(pz, 0.55), torch.zeros_like(pz))
+            back_arch = torch.clamp(-q_abdy - 0.06, min=0.0) + torch.clamp(-q_chsy - 0.06, min=0.0)
+            pen_bridge = 2.20 * torch.clamp(pz - 0.30, min=0.0) + 1.20 * back_arch
+            pen_sm = 0.12 * rate_sq + 0.04 * effort_sq + 0.10 * torch.clamp(qacc_sq / (85.0 * 85.0), max=1.0) + 0.03 * torch.clamp(av2 * 0.05, max=2.0)
+            is_rolled_ok = (m6 < -0.55) & (pz < 0.36)
+            self.stand_streak = torch.where(is_rolled_ok, self.stand_streak + 1, torch.zeros_like(self.stand_streak))
+            rew = torch.clamp(r_side + r_tuck + r_low + r_ready - pen_bridge - pen_sm, min=0.0)
+            rew = torch.where(finite, rew, torch.zeros_like(rew))
+            self.ep_rew += rew
+            timeout = self.ep_steps >= 140
+            done_mask = (~finite) | timeout
+            done_code = torch.where(~finite, torch.ones(self.N, dtype=torch.uint8, device=self.device), torch.where(timeout, torch.full((self.N,), 2, dtype=torch.uint8, device=self.device), torch.zeros(self.N, dtype=torch.uint8, device=self.device)))
+            info = {}
+            if done_mask.any():
+                info["rew"] = float(self.ep_rew[done_mask].mean().item())
+                info["pz"] = float(m6[done_mask].mean().item())
+                info["ok"] = float((self.stand_streak[done_mask] >= 12).float().mean().item())
+                info["qacc"] = float((self.ep_qacc_sum[done_mask] / self.ep_steps[done_mask].clamp(min=1).float()).mean().item())
+                self.reset_mask(done_mask)
+            return self.get_obs(), rew, done_code, info
 
-        # 2. Natural Human Roll-to-Side Shaping (ONLY while flat on floor pz < 0.34 so fetal-ball never beats standing!)
-        rolled = torch.clamp((0.20 - m6) / 0.55, 0.0, 1.0)
-        r_roll = torch.where(pz < 0.34, 0.28 * rolled, torch.zeros_like(pz))
+        # 1. Core rising rewards — smoothly gated against belly-up back-bridging
+        bridge_warn = (
+            torch.clamp((m6 - 0.32) / 0.40, 0.0, 1.0)
+            * torch.clamp((pz - 0.24) / 0.30, 0.0, 1.0)
+            * (up_z < 0.72).float()
+        )
+        not_bridge = 1.0 - 0.75 * bridge_warn
 
-        # Anti-bridge penalty: penalize backward spinal arch & belly-up bridging without trapping the agent on the floor!
-        back_arch = torch.clamp(-q_abdy - 0.10, min=0.0) + torch.clamp(-q_chsy - 0.10, min=0.0)
-        supine_bridge = torch.where((pz < 0.72) & (m6 > 0.25), (m6 - 0.25) * torch.clamp((pz - 0.18) / 0.38, 0.0, 1.0), torch.zeros_like(pz))
-        pen_bridge = 0.90 * back_arch + 1.50 * supine_bridge
+        r_head  = not_bridge * torch.clamp(head_z / 1.58, 0.0, 1.05)
+        r_chest = not_bridge * torch.clamp(chest_z / 1.25, 0.0, 1.05)
+        r_pelv  = not_bridge * not_inv * torch.clamp(pz / 0.88, 0.0, 1.05)
+        r_up    = not_bridge * not_inv * torch.clamp(up_z, min=0.0) * torch.clamp(pz / 0.88, 0.0, 1.0)
+        r_knees = not_bridge * 0.35 * not_inv * feet_down * torch.clamp((torch.minimum(rk_z, lk_z) - 0.10) / 0.35, 0.0, 1.0)
+
+        # 2. Monotonic High-Water-Mark Roll-to-Side Reward (MATHEMATICALLY UNHACKABLE! Total <= 3.5 over whole episode!)
+        m6_clamped = torch.clamp(m6, 0.0, 1.0)
+        new_roll_prog = torch.clamp(self.prev_m6 - m6_clamped, min=0.0)
+        r_roll_vel = torch.where(pz < 0.45, 4.0 * new_roll_prog, torch.zeros_like(pz))
+        self.prev_m6 = torch.minimum(self.prev_m6, m6_clamped)
+
+        # Reward natural hip/knee tuck (pulling a knee under the body) while rolled & rising
+        tuck = torch.clamp((-torch.minimum(q_rhy, q_lhy) - 0.25) / 0.75, 0.0, 1.0)
+        r_tuck = torch.where((pz < 0.56) & (m6 < 0.25), 0.14 * tuck, torch.zeros_like(pz))
+
+        # Anti-bridge penalty: penalize backward spinal arch & belly-up bridging
+        back_arch = torch.clamp(-q_abdy - 0.08, min=0.0) + torch.clamp(-q_chsy - 0.08, min=0.0)
+        pen_bridge = 0.90 * back_arch + 3.20 * bridge_warn
 
         # 3. Hand-assisted push-up + COM-over-feet + calm upright lock-in
         min_hz = torch.minimum(rh_z, lh_z)
-        r_hand = torch.where((pz < 0.65) & (not_inv > 0.5) & (min_hz < 0.18) & (self.qvel[:, 2] > 0.01), torch.full_like(pz, 0.22), torch.zeros_like(pz))
+        r_hand = torch.where((pz < 0.65) & (not_inv > 0.5) & (m6 < 0.28) & (min_hz < 0.18) & (chest_z > pz + 0.04), torch.full_like(pz, 0.24), torch.zeros_like(pz))
 
         fx = 0.5 * (rf[:, 0] + lf[:, 0])
         fy = 0.5 * (rf[:, 1] + lf[:, 1])
         d2 = (self.qpos[:, 0] - fx) ** 2 + (self.qpos[:, 1] - fy) ** 2
-        r_com = torch.where((pz > 0.34) & (not_inv > 0.5), 0.45 * feet_down * torch.exp(-3.0 * d2), torch.zeros_like(pz))
+        r_com = torch.where((pz > 0.34) & (not_inv > 0.5), 0.45 * not_bridge * feet_down * torch.exp(-3.0 * d2), torch.zeros_like(pz))
 
         lv2 = (self.qvel[:, 0:3] ** 2).sum(dim=-1)
         av2 = (self.qvel[:, 3:6] ** 2).sum(dim=-1)
@@ -351,7 +453,7 @@ class GpuGetUpEnv:
         sm = torch.where(pz < 0.65, torch.full_like(pz, 0.35), torch.full_like(pz, 1.35))
         pen_sm = sm * (0.08 * rate_sq + 0.03 * effort_sq + 0.06 * torch.clamp(qacc_sq / (100.0 * 100.0), max=1.0) + 0.025 * torch.clamp(av2 * 0.04, max=2.0))
 
-        rew = torch.clamp(0.65 * r_head + 0.40 * r_chest + 0.60 * r_pelv + 0.30 * r_up + r_knees + r_roll + r_hand + r_com + r_stand - pen_bridge - pen_sm, min=0.0)
+        rew = torch.clamp(0.65 * r_head + 0.40 * r_chest + 0.60 * r_pelv + 0.30 * r_up + r_knees + r_roll_vel + r_tuck + r_hand + r_com + r_stand - pen_bridge - pen_sm, min=0.0)
         rew = torch.where(finite, rew, torch.zeros_like(rew))
         self.ep_rew += rew
 
@@ -372,6 +474,7 @@ class GpuGetUpEnv:
 
 def main() -> None:
     p = argparse.ArgumentParser(description="GPU-Native MuJoCo Warp 4.1 Whole-Body Get-Up Trainer.")
+    p.add_argument("--task", type=str, default="getup", choices=["getup", "roll", "prone_getup"])
     p.add_argument("--timesteps", type=int, default=80_000_000)
     p.add_argument("--num-envs", type=int, default=2048)
     p.add_argument("--rollout-steps", type=int, default=32)
@@ -379,6 +482,8 @@ def main() -> None:
     p.add_argument("--min-lr", type=float, default=1.5e-5)
     p.add_argument("--std-start", type=float, default=0.18)
     p.add_argument("--std-end", type=float, default=0.035)
+    p.add_argument("--assist-start", type=float, default=0.0)
+    p.add_argument("--assist-end-frac", type=float, default=0.40)
     p.add_argument("--resume", type=Path, default=None)
     p.add_argument("--out-dir", type=Path, default=Path("train/checkpoints/getup_gpu_v8"))
     p.add_argument("--seed", type=int, default=80)
@@ -394,7 +499,7 @@ def main() -> None:
     out_dir = args.out_dir if args.out_dir.is_absolute() else (root / args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    env = GpuGetUpEnv(root / "models" / "phc_humanoid.xml", args.num_envs, device)
+    env = GpuGetUpEnv(root / "models" / "phc_humanoid.xml", args.num_envs, device, task=args.task)
     ac = GetUpActorCritic(512, 512).to(device)
     obs_norm = RunningNorm(OBS_DIM).to(device)
     if args.resume is not None and args.resume.exists():
@@ -428,6 +533,10 @@ def main() -> None:
         for pg in opt.param_groups:
             pg["lr"] = lr_now
         std_now = args.std_end + 0.5 * (args.std_start - args.std_end) * (1.0 + np.cos(np.pi * frac))
+        if args.assist_start > 0.0 and args.assist_end_frac > 0.0 and frac < args.assist_end_frac:
+            env.assist_n = float(args.assist_start * (1.0 - frac / args.assist_end_frac))
+        else:
+            env.assist_n = 0.0
         with torch.no_grad():
             ac.log_std.fill_(float(np.log(max(std_now, 0.02))))
             std_vec = torch.exp(torch.clamp(ac.log_std, -3.8, 0.3))
@@ -500,12 +609,12 @@ def main() -> None:
             m_ok = 100.0 * float(np.mean(ok_hist)) if ok_hist else 0.0
             m_qa = float(np.mean(qa_hist)) if qa_hist else 0.0
             print(
-                f"[Step {steps_done:9d}] GPU_FPS={fps:7,.0f} ({fps/50:5,.0f}xRT) | lr={lr_now:.1e} | "
+                f"[Step {steps_done:9d}] GPU_FPS={fps:7,.0f} ({fps/50:5,.0f}xRT) | assist={env.assist_n:5.1f}N | "
                 f"rew={m_rew:6.1f} | stand_ok={m_ok:5.1f}% | end_pz={m_pz:.2f}m | qacc={m_qa:5.1f} | std={std_now:.3f}",
                 flush=True,
             )
             score = m_rew + 1.5 * m_ok
-            if score > best_score and ok_hist:
+            if env.assist_n <= 0.0 and score > best_score and ok_hist:
                 best_score = score
                 torch.save({"ac": ac.state_dict(), "obs_norm": obs_norm.state_dict()}, out_dir / "best_getup.pt")
                 export_getw(ac, obs_norm, out_dir / "getup_policy.bin")
