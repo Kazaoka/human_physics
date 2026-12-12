@@ -102,6 +102,8 @@ class GpuGoalGetUpEnv:
         )
         self.chest_sid = int(self.site_ids[1].item())
         self.chest_bid = mujoco.mj_name2id(self.mjm, mujoco.mjtObj.mjOBJ_BODY, "chest")
+        self.rf_bid = mujoco.mj_name2id(self.mjm, mujoco.mjtObj.mjOBJ_BODY, "r_foot")
+        self.lf_bid = mujoco.mj_name2id(self.mjm, mujoco.mjtObj.mjOBJ_BODY, "l_foot")
         self.max_force = torch.tensor(self.mjm.actuator_forcerange[:, 1], dtype=torch.float32, device=device).clamp(min=1.0)
         self.act_scale = torch.tensor(ACT_SCALE_NP, dtype=torch.float32, device=device)
 
@@ -113,6 +115,7 @@ class GpuGoalGetUpEnv:
         self.qvel = wp.to_torch(self.d.qvel)
         self.ctrl = wp.to_torch(self.d.ctrl)
         self.site_xpos = wp.to_torch(self.d.site_xpos)
+        self.xquat = wp.to_torch(self.d.xquat)
         self.qacc = wp.to_torch(self.d.qacc)
         self.act_force = wp.to_torch(self.d.actuator_force)
         self.xfrc = wp.to_torch(self.d.xfrc_applied)
@@ -132,6 +135,8 @@ class GpuGoalGetUpEnv:
         self.filt_act = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
         self.prev_rf = torch.zeros((self.N, 3), dtype=torch.float32, device=device)
         self.prev_lf = torch.zeros((self.N, 3), dtype=torch.float32, device=device)
+        self.prev_r_down = torch.zeros(self.N, dtype=torch.bool, device=device)
+        self.prev_l_down = torch.zeros(self.N, dtype=torch.bool, device=device)
         self.rf_sid = int(self.site_ids[7].item())
         self.lf_sid = int(self.site_ids[9].item())
         self.goal_yaw = torch.zeros(self.N, dtype=torch.float32, device=device)
@@ -158,13 +163,13 @@ class GpuGoalGetUpEnv:
         roll = torch.zeros(k, device=self.device)
         z0 = torch.full((k,), 0.28, device=self.device)
 
-        # ALL 6 fallen postures in ONE unified run: 35% Supine, 20% Prone, 15% LeftSide, 15% RightSide, 8% AllFours, 7% Crouch
-        m_sup = u < 0.35
-        m_pro = (u >= 0.35) & (u < 0.55)
-        m_lsd = (u >= 0.55) & (u < 0.70)
-        m_rsd = (u >= 0.70) & (u < 0.85)
-        m_af  = (u >= 0.85) & (u < 0.93)
-        m_cr  = u >= 0.93
+        # ALL 6 fallen postures in ONE unified run: 28% Supine, 18% Prone, 15% LeftSide, 15% RightSide, 8% AllFours, 16% Crouch
+        m_sup = u < 0.28
+        m_pro = (u >= 0.28) & (u < 0.46)
+        m_lsd = (u >= 0.46) & (u < 0.61)
+        m_rsd = (u >= 0.61) & (u < 0.76)
+        m_af  = (u >= 0.76) & (u < 0.84)
+        m_cr  = u >= 0.84
 
         pitch[m_sup] = -1.70 + 0.35 * torch.rand(int(m_sup.sum()), device=self.device)
         roll[m_sup]  = -0.25 + 0.50 * torch.rand(int(m_sup.sum()), device=self.device)
@@ -217,6 +222,8 @@ class GpuGoalGetUpEnv:
                 wp.capture_launch(self.step_graph)
         self.prev_rf[idx] = self.site_xpos[idx, self.rf_sid]
         self.prev_lf[idx] = self.site_xpos[idx, self.lf_sid]
+        self.prev_r_down[idx] = self.site_xpos[idx, self.rf_sid, 2] < 0.08
+        self.prev_l_down[idx] = self.site_xpos[idx, self.lf_sid, 2] < 0.08
 
     @torch.no_grad()
     def get_obs(self) -> torch.Tensor:
@@ -287,23 +294,58 @@ class GpuGoalGetUpEnv:
         up_z = R[:, 2, 2]
 
         not_inv = (head_z >= pz - 0.05).float()
-        feet_down = torch.exp(-5.0 * torch.clamp(rf[:, 2] - 0.16, min=0.0) ** 2) * torch.exp(-5.0 * torch.clamp(lf[:, 2] - 0.16, min=0.0) ** 2)
+        feet_down = torch.exp(-12.0 * torch.clamp(rf[:, 2] - 0.05, min=0.0) ** 2) * torch.exp(-12.0 * torch.clamp(lf[:, 2] - 0.05, min=0.0) ** 2)
 
         q_abdy = self.qpos[:, 7 + 1]
         q_chsy = self.qpos[:, 7 + 4]
         q_rk   = self.qpos[:, 7 + 22]
+        q_ray  = self.qpos[:, 7 + 23]
         q_lk   = self.qpos[:, 7 + 29]
+        q_lay  = self.qpos[:, 7 + 30]
 
-        # Grounded foot-slip penalty (eliminates straight-leg sliding across the floor!)
-        r_ground = (rf[:, 2] < 0.13).float()
-        l_ground = (lf[:, 2] < 0.13).float()
+        # Grounded foot-slip ONLY when sole is actually on the floor (z < 0.08m) so feet can freely lift & tuck under hips!
+        r_down_b = rf[:, 2] < 0.08
+        l_down_b = lf[:, 2] < 0.08
+        r_ground = (rf[:, 2] < 0.08).float()
+        l_ground = (lf[:, 2] < 0.08).float()
+        r_near = (rf[:, 2] < 0.22).float()
+        l_near = (lf[:, 2] < 0.22).float()
+
+        r_imp = (r_down_b & (~self.prev_r_down)).float()
+        l_imp = (l_down_b & (~self.prev_l_down)).float()
+        vz_r_imp = torch.clamp((self.prev_rf[:, 2] - rf[:, 2]) * 50.0, 0.0, 3.0)
+        vz_l_imp = torch.clamp((self.prev_lf[:, 2] - lf[:, 2]) * 50.0, 0.0, 3.0)
+        pen_bang = 0.65 * (r_imp * (0.30 + vz_r_imp) + l_imp * (0.30 + vz_l_imp))
+        self.prev_r_down.copy_(r_down_b)
+        self.prev_l_down.copy_(l_down_b)
+
         slip2 = (
             r_ground * (((rf[:, 0] - self.prev_rf[:, 0]) * 50.0) ** 2 + ((rf[:, 1] - self.prev_rf[:, 1]) * 50.0) ** 2)
             + l_ground * (((lf[:, 0] - self.prev_lf[:, 0]) * 50.0) ** 2 + ((lf[:, 1] - self.prev_lf[:, 1]) * 50.0) ** 2)
         )
         self.prev_rf.copy_(rf)
         self.prev_lf.copy_(lf)
-        pen_slip = 0.42 * torch.clamp(slip2, max=4.0)
+        pen_slip = 0.45 * torch.clamp(slip2, max=4.0)
+
+        R_rf = quat_to_mat_batch(self.xquat[:, self.rf_bid])
+        R_lf = quat_to_mat_batch(self.xquat[:, self.lf_bid])
+        rf_flat = R_rf[:, 2, 2]
+        lf_flat = R_lf[:, 2, 2]
+        rf_toe_dn = torch.clamp(-R_rf[:, 2, 0] - 0.15, min=0.0)
+        lf_toe_dn = torch.clamp(-R_lf[:, 2, 0] - 0.15, min=0.0)
+        # Smooth, continuous flat-sole score (0..1): rewards bringing heel down (z -> 0.005m) AND sole flat (rf_flat -> 1.0)!
+        rf_sole_ok = torch.exp(-16.0 * torch.clamp(rf[:, 2] - 0.03, min=0.0) ** 2) * torch.clamp((rf_flat + 0.15) / 1.12, 0.0, 1.0)
+        lf_sole_ok = torch.exp(-16.0 * torch.clamp(lf[:, 2] - 0.03, min=0.0) ** 2) * torch.clamp((lf_flat + 0.15) / 1.12, 0.0, 1.0)
+        rise_ramp = torch.clamp((pz - 0.55) / 0.22, 0.0, 1.0)
+        r_sole = rise_ramp * 1.10 * (rf_sole_ok + lf_sole_ok)
+        rf_tilt_pen = torch.clamp(0.90 - rf_flat, min=0.0)
+        lf_tilt_pen = torch.clamp(0.90 - lf_flat, min=0.0)
+        # Gentle anti-tiptoe penalty ONLY once upright (pz > 0.68m) so rising/push-off is 100% undisturbed!
+        stand_ramp = torch.clamp((pz - 0.64) / 0.16, 0.0, 1.0)
+        pen_toe = stand_ramp * (
+            0.65 * (r_near * rf_toe_dn + l_near * lf_toe_dn)
+            + 0.40 * (r_near * rf_tilt_pen + l_near * lf_tilt_pen)
+        )
 
         # Surgical Anti-Bridge Detector:
         #   - Sit-up + knee tuck (chest_z > pz + 0.16): is_bridge = 0.0 (100% ALLOWED!)
@@ -346,7 +388,7 @@ class GpuGoalGetUpEnv:
         fwd_y = R[:, 1, 0]
         fn = torch.hypot(fwd_x, fwd_y).clamp(min=1e-5)
         dot_goal = (fwd_x / fn) * self.goal_dir_w[:, 0] + (fwd_y / fn) * self.goal_dir_w[:, 1]
-        r_goal_yaw = 0.70 * torch.clamp((pz - 0.45) / 0.40, 0.0, 1.0) * (0.5 + 0.5 * dot_goal)
+        r_goal_yaw = 1.55 * torch.clamp((pz - 0.48) / 0.36, 0.0, 1.0) * (0.5 + 0.5 * dot_goal)
 
         # 4. COM-over-feet weight shift + calm upright lock-in
         fx = 0.5 * (rf[:, 0] + lf[:, 0])
@@ -356,17 +398,30 @@ class GpuGoalGetUpEnv:
 
         lv2 = (self.qvel[:, 0:3] ** 2).sum(dim=-1)
         av2 = (self.qvel[:, 3:6] ** 2).sum(dim=-1)
-        is_standing = (pz > 0.76) & (up_z > 0.85) & (head_z > 1.40) & (feet_down > 0.5)
+        knee_straight = torch.exp(-3.0 * ((q_rk - 0.10) ** 2 + (q_lk - 0.10) ** 2))
+        sole_both = 0.5 * (rf_sole_ok + lf_sole_ok)
+        # Cliff-free standing reward: standing ALWAYS beats lying down, and flat-sole straight-knee standing earns +3.5x MORE!
+        is_standing = (pz > 0.76) & (up_z > 0.85) & (head_z > 1.40)
+        is_tall_stand = (pz > 0.85) & (up_z > 0.90) & (head_z > 1.50) & (q_rk < 0.40) & (q_lk < 0.40) & (rf_flat > 0.88) & (lf_flat > 0.88) & (rf[:, 2] < 0.05) & (lf[:, 2] < 0.05)
         self.stand_streak = torch.where(is_standing, self.stand_streak + 1, torch.zeros_like(self.stand_streak))
-        r_stand = torch.where(is_standing, 2.60 * torch.exp(-0.8 * lv2) * torch.exp(-0.15 * av2), torch.zeros_like(pz))
+        r_stand = (
+            torch.where(is_standing, (1.35 + 1.85 * sole_both + 1.35 * knee_straight * (0.25 + 0.75 * sole_both)) * torch.exp(-0.8 * lv2) * torch.exp(-0.15 * av2), torch.zeros_like(pz))
+            + torch.where(is_tall_stand, 1.60 * torch.exp(-1.2 * lv2) * torch.exp(-0.20 * av2), torch.zeros_like(pz))
+        )
 
-        # 5. Smoothness & natural human effort
-        sm = torch.where(pz < 0.65, torch.full_like(pz, 0.35), torch.full_like(pz, 1.35))
-        pen_sm = sm * (0.08 * rate_sq + 0.03 * effort_sq + 0.06 * torch.clamp(qacc_sq / (100.0 * 100.0), max=1.0) + 0.025 * torch.clamp(av2 * 0.04, max=2.0))
+        # 5. Phase-Aware Smoothness: light while rising (pz < 0.72m) so 98%+ stand_ok, strong once upright (pz >= 0.72m) for calm stillness!
+        qacc_rms = torch.sqrt(qacc_sq + 1e-8)
+        sm = torch.where(pz < 0.72, torch.full_like(pz, 0.35), torch.full_like(pz, 1.65))
+        pen_sm = sm * (
+            0.16 * rate_sq + 0.04 * effort_sq
+            + 0.22 * torch.clamp(qacc_rms / 75.0, max=4.0)
+            + 0.05 * torch.clamp((qacc_rms / 75.0) ** 2, max=8.0)
+            + 0.03 * torch.clamp(av2 * 0.04, max=2.0)
+        )
 
         rew = torch.clamp(
-            0.65 * r_head + 0.45 * r_chest + 0.55 * r_pelv + 0.30 * r_up + r_squat
-            + r_hand + r_goal_yaw + r_com + r_stand - pen_bridge - pen_compass - pen_slip - pen_sm,
+            0.65 * r_head + 0.45 * r_chest + 0.55 * r_pelv + 0.30 * r_up + r_squat + r_sole * not_bridge
+            + r_hand + r_goal_yaw + r_com + r_stand - pen_bridge - pen_compass - pen_toe - pen_bang - pen_slip - pen_sm,
             min=0.0,
         )
         rew = torch.where(finite, rew, torch.zeros_like(rew))

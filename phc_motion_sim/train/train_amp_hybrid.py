@@ -32,6 +32,7 @@ from train_amp import (
     export_ampw,
 )
 from train_amp_gpu import GpuAmpEnv
+from train_amp_sym_gpu import build_act_mirror_maps, build_amp_mirror_maps, build_obs_mirror_maps
 
 
 def pack_cpu_weights(ac: AmpActorCritic, obs_norm: RunningNorm) -> dict[str, np.ndarray]:
@@ -92,6 +93,10 @@ def main() -> None:
     p.add_argument("--std-start", type=float, default=0.085)
     p.add_argument("--std-end", type=float, default=0.035)
     p.add_argument("--style-weight", type=float, default=0.42)
+    p.add_argument("--sym-weight", type=float, default=16.0)
+    p.add_argument("--l2c2-weight", type=float, default=0.10)
+    p.add_argument("--slip-weight", type=float, default=0.18)
+    p.add_argument("--qacc-target", type=float, default=65.0)
     p.add_argument("--resume", type=Path, default=None)
     p.add_argument("--out-dir", type=Path, default=Path("train/checkpoints/amp_hybrid_v17"))
     p.add_argument("--seed", type=int, default=160)
@@ -111,9 +116,15 @@ def main() -> None:
     clips_bin = root / "data" / "phc_clips.bin"
     dll_path = root / "runtime_cpp" / "amp_vec_env.dll"
 
-    # Real human mocap transitions on GPU
+    act_p, act_s = build_act_mirror_maps(device)
+    obs_p, obs_s = build_obs_mirror_maps(device)
+    amp_p, amp_s_tbl = build_amp_mirror_maps(device)
+
+    # Mirror-augmented real human mocap transitions on GPU
     real_np = build_real_amp_transitions(clips_bin, 6, 13)
-    real_trans = torch.from_numpy(real_np).to(device)
+    real_orig = torch.from_numpy(real_np).to(device)
+    real_mirr = torch.cat([real_orig[:, :AMP_DIM][:, amp_p] * amp_s_tbl, real_orig[:, AMP_DIM:][:, amp_p] * amp_s_tbl], dim=-1)
+    real_trans = torch.cat([real_orig, real_mirr], dim=0)
     amp_norm = RunningNorm(AMP_DIM * 2, device)
     amp_norm.update(real_trans)
 
@@ -140,7 +151,9 @@ def main() -> None:
             obs_norm.mean.copy_(m.mean(dim=0) if m.ndim == 2 else m)
             obs_norm.var.copy_(v.mean(dim=0) if v.ndim == 2 else v)
             obs_norm.count = float(ck.get("obs_count", 1e6))
-        print(f"Resumed Hybrid CPU+GPU AMP from {args.resume}", flush=True)
+            obs_norm.mean.copy_(0.5 * (obs_norm.mean + obs_norm.mean[obs_p] * obs_s))
+            obs_norm.var.copy_(0.5 * (obs_norm.var + obs_norm.var[obs_p]))
+        print(f"Resumed & symmetrized Hybrid CPU+GPU AMP from {args.resume}", flush=True)
 
     opt = torch.optim.Adam(ac.parameters(), lr=args.lr, eps=1e-5, fused=True)
     disc_opt = torch.optim.Adam(disc.parameters(), lr=args.disc_lr, eps=1e-5, fused=True)
@@ -206,6 +219,20 @@ def main() -> None:
                     g_act[t].copy_(act)
                     g_logp[t].copy_(logp_const - 0.5 * (z * z).sum(dim=-1))
                     obs_g, amp_s_g, amp_sn_g, trew_g, done_g, info_g = gpu_env.step(act)
+                    qacc_rms_g = torch.sqrt((gpu_env.qacc[:, 6:39] ** 2).mean(dim=-1) + 1e-8)
+                    pen_qa_g = 0.20 * torch.clamp((qacc_rms_g - args.qacc_target) / 100.0, 0.0, 3.0)
+                    rf_g = gpu_env.site_xpos[:, int(gpu_env.site_ids[7].item()), :]
+                    lf_g = gpu_env.site_xpos[:, int(gpu_env.site_ids[9].item()), :]
+                    if t == 0:
+                        prev_rf_g, prev_lf_g = rf_g.clone(), lf_g.clone()
+                        pen_sl_g = torch.zeros_like(pen_qa_g)
+                    else:
+                        rv = torch.sqrt(((rf_g[:, 0] - prev_rf_g[:, 0]) * 50.0) ** 2 + ((rf_g[:, 1] - prev_rf_g[:, 1]) * 50.0) ** 2 + 1e-8)
+                        lv = torch.sqrt(((lf_g[:, 0] - prev_lf_g[:, 0]) * 50.0) ** 2 + ((lf_g[:, 1] - prev_lf_g[:, 1]) * 50.0) ** 2 + 1e-8)
+                        nr = (done_g == 0).float()
+                        pen_sl_g = args.slip_weight * nr * ((rf_g[:, 2] < 0.085).float() * torch.clamp(rv - 0.15, 0.0, 2.0) + (lf_g[:, 2] < 0.085).float() * torch.clamp(lv - 0.15, 0.0, 2.0))
+                        prev_rf_g, prev_lf_g = rf_g.clone(), lf_g.clone()
+                    trew_g = torch.clamp(trew_g - pen_qa_g - pen_sl_g, min=0.0)
                     g_amp_sn[t].copy_(amp_sn_g)
                     g_trew[t].copy_(trew_g)
                     g_done[t].copy_(done_g)
@@ -282,25 +309,36 @@ def main() -> None:
             b_ret = torch.cat([ret_g.reshape(batch_g), ret_c.reshape(batch_c)], dim=0)
 
             mb = 4096
+            sym_val = 0.0
             for _ in range(4):
                 idx = torch.randperm(batch_tot, device=device)
                 for s0 in range(0, batch_tot, mb):
                     sl = idx[s0 : s0 + mb]
+                    ob_sl = b_obs[sl]
+                    ob_mir = ob_sl[:, obs_p] * obs_s
                     with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16):
-                        mu = ac.actor_mean(b_obs[sl])
-                        std = torch.exp(torch.clamp(ac.log_std, -3.8, 0.3))
-                        lp = -0.5 * (((b_act[sl] - mu) / std) ** 2 + 2.0 * torch.log(std) + np.log(2.0 * np.pi)).sum(dim=-1)
-                        ratio = torch.exp(torch.clamp(lp - b_olp[sl], -10.0, 10.0))
-                        p_loss = torch.max(-b_adv[sl] * ratio, -b_adv[sl] * torch.clamp(ratio, 0.8, 1.2)).mean()
-                        v_pred = ac.critic(b_obs[sl]).squeeze(-1)
-                        v_loss = 0.5 * ((v_pred - b_ret[sl]) ** 2).mean()
-                        loss = p_loss + 0.5 * v_loss
+                        mu_bf = ac.actor_mean(ob_sl)
+                        mu_mir_bf = ac.actor_mean(ob_mir)
+                        mu_jit_bf = ac.actor_mean(ob_sl + 0.025 * torch.randn_like(ob_sl))
+                        v_pred = ac.critic(ob_sl).squeeze(-1).float()
+                        v_pred_m = ac.critic(ob_mir).squeeze(-1).float()
+                    mu = mu_bf.float()
+                    sym_loss = ((mu_mir_bf.float() - (mu[:, act_p] * act_s)) ** 2).mean()
+                    l2c2_loss = ((mu_jit_bf.float() - mu) ** 2).mean()
+                    std = torch.exp(torch.clamp(ac.log_std, -3.8, 0.3))
+                    lp = -0.5 * (((b_act[sl] - mu) / std) ** 2 + 2.0 * torch.log(std) + np.log(2.0 * np.pi)).sum(dim=-1)
+                    ratio = torch.exp(torch.clamp(lp - b_olp[sl], -10.0, 10.0))
+                    p_loss = torch.max(-b_adv[sl] * ratio, -b_adv[sl] * torch.clamp(ratio, 0.8, 1.2)).mean()
+                    v_loss = 0.5 * ((v_pred - b_ret[sl]) ** 2).mean() + 0.25 * ((v_pred - v_pred_m) ** 2).mean()
+                    loss = p_loss + v_loss + args.sym_weight * sym_loss + args.l2c2_weight * l2c2_loss
                     opt.zero_grad(set_to_none=True)
                     loss.backward()
                     nn.utils.clip_grad_norm_(ac.parameters(), 0.5)
                     opt.step()
+                    sym_val = float(sym_loss.detach().item())
 
-            obs_norm.update(torch.cat([g_raw_obs.reshape(batch_g, OBS_DIM), c_raw_obs.reshape(batch_c, OBS_DIM)], dim=0))
+            flat_raw = torch.cat([g_raw_obs.reshape(batch_g, OBS_DIM), c_raw_obs.reshape(batch_c, OBS_DIM)], dim=0)
+            obs_norm.update(torch.cat([flat_raw, flat_raw[:, obs_p] * obs_s], dim=0))
 
             if it % 50 == 0 or it == n_iters:
                 fps = steps_done / max(time.perf_counter() - t_start, 1e-3)

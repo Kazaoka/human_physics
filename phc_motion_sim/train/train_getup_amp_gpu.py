@@ -23,6 +23,7 @@ import torch
 import torch.nn as nn
 
 from train_amp import AmpDiscriminator, RunningNorm as AmpRunningNorm
+from train_amp_sym_gpu import build_act_mirror_maps
 from train_getup import RunningNorm
 from train_getup_goal_gpu import (
     ACT_DIM,
@@ -115,6 +116,53 @@ def extract_gpu_amp_feat(env: GpuGoalGetUpEnv) -> torch.Tensor:
     return torch.cat([pz, local_up, local_lv, local_av, jq, jdq, ee_loc], dim=-1)
 
 
+def build_getup_mirror_tables(device: torch.device):
+    """Exact L/R sagittal mirror tables for 160D GETW obs, 33D action, and 88D GetUp AMP feature."""
+    act_p, act_s = build_act_mirror_maps(device)
+    jp = act_p.cpu().tolist()
+    js = act_s.cpu().tolist()
+
+    op = list(range(OBS_DIM_GOAL))
+    os_ = [1.0] * OBS_DIM_GOAL
+    # [0] pz, [1:4] local_up (x,-y,z), [4:7] local_lv (x,-y,z), [7:10] local_av (-x,y,-z)
+    os_[2] = -1.0; os_[5] = -1.0; os_[7] = -1.0; os_[9] = -1.0
+    for i in range(33):
+        op[10 + i] = 10 + jp[i]; os_[10 + i] = js[i]
+        op[43 + i] = 43 + jp[i]; os_[43 + i] = js[i]
+        op[116 + i] = 116 + jp[i]; os_[116 + i] = js[i]
+    site_swap = [0, 1, 4, 5, 2, 3, 8, 9, 6, 7]
+    for si in range(10):
+        sj = site_swap[si]
+        for k in range(3):
+            op[76 + si * 3 + k] = 76 + sj * 3 + k
+            os_[76 + si * 3 + k] = -1.0 if k == 1 else 1.0
+        op[106 + si] = 106 + sj
+    # [152:155] goal_loc (x, -y, z)
+    os_[153] = -1.0
+
+    # 88D GetUp AMP feature: [0] pz, [1:4] up, [4:7] lv, [7:10] av, [10:43] jq, [43:76] jdq, [76:88] 4 EE (rh,lh,rf,lf)
+    ap = list(range(GETUP_AMP_DIM))
+    as_ = [1.0] * GETUP_AMP_DIM
+    as_[2] = -1.0; as_[5] = -1.0; as_[7] = -1.0; as_[9] = -1.0
+    for i in range(33):
+        ap[10 + i] = 10 + jp[i]; as_[10 + i] = js[i]
+        ap[43 + i] = 43 + jp[i]; as_[43 + i] = js[i]
+    ee_swap = [1, 0, 3, 2]
+    for ei in range(4):
+        ej = ee_swap[ei]
+        for k in range(3):
+            ap[76 + ei * 3 + k] = 76 + ej * 3 + k
+            as_[76 + ei * 3 + k] = -1.0 if k == 1 else 1.0
+
+    return (
+        torch.tensor(op, dtype=torch.long, device=device),
+        torch.tensor(os_, dtype=torch.float32, device=device),
+        act_p, act_s,
+        torch.tensor(ap, dtype=torch.long, device=device),
+        torch.tensor(as_, dtype=torch.float32, device=device),
+    )
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="AMP-HoST Real-Human-Style Goal-Directed Get-Up Trainer (GPU).")
     p.add_argument("--timesteps", type=int, default=45_000_000)
@@ -127,6 +175,7 @@ def main() -> None:
     p.add_argument("--std-end", type=float, default=0.035)
     p.add_argument("--style-weight", type=float, default=0.42)
     p.add_argument("--l2c2-weight", type=float, default=0.08)
+    p.add_argument("--sym-weight", type=float, default=0.0)
     p.add_argument("--resume", type=Path, default=None)
     p.add_argument("--out-dir", type=Path, default=Path("train/checkpoints/getup_amp_v1"))
     p.add_argument("--seed", type=int, default=170)
@@ -142,8 +191,11 @@ def main() -> None:
     out_dir = args.out_dir if args.out_dir.is_absolute() else (root / args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    obs_p, obs_s, act_p, act_s, amp_p, amp_s_tbl = build_getup_mirror_tables(device)
     real_np = load_real_getup_amp_transitions(root / "data" / "getup_clips.bin")
-    real_trans = torch.from_numpy(real_np).to(device)
+    real_orig = torch.from_numpy(real_np).to(device)
+    real_mirr = torch.cat([real_orig[:, :GETUP_AMP_DIM][:, amp_p] * amp_s_tbl, real_orig[:, GETUP_AMP_DIM:][:, amp_p] * amp_s_tbl], dim=-1)
+    real_trans = torch.cat([real_orig, real_mirr], dim=0)
     amp_norm = AmpRunningNorm(GETUP_AMP_DIM * 2, device)
     amp_norm.update(real_trans)
 
@@ -157,6 +209,9 @@ def main() -> None:
         ck = torch.load(args.resume, map_location=device, weights_only=False)
         ac.load_state_dict(ck["ac"])
         obs_norm.load_state_dict(ck["obs_norm"])
+        if args.sym_weight > 0.0:
+            obs_norm.mean.copy_(0.5 * (obs_norm.mean + obs_norm.mean[obs_p] * obs_s))
+            obs_norm.var.copy_(0.5 * (obs_norm.var + obs_norm.var[obs_p]))
         if "disc" in ck:
             disc.load_state_dict(ck["disc"])
         print(f"Resumed AMP-HoST GetUp from {args.resume}", flush=True)
@@ -267,24 +322,31 @@ def main() -> None:
             idx = torch.randperm(batch_size, device=device)
             for s0 in range(0, batch_size, mb):
                 sl = idx[s0 : s0 + mb]
+                ob_sl = b_obs[sl]
                 with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16):
-                    ob_sl = b_obs[sl]
-                    mu = ac.actor_mean(ob_sl)
-                    mu_pert = ac.actor_mean(ob_sl + 0.03 * torch.randn_like(ob_sl))
-                    l2c2 = ((mu_pert - mu) ** 2).mean()
-                    std = torch.exp(torch.clamp(ac.log_std, -3.8, 0.3))
-                    lp = -0.5 * (((b_act[sl] - mu) / std) ** 2 + 2.0 * torch.log(std) + np.log(2.0 * np.pi)).sum(dim=-1)
-                    ratio = torch.exp(torch.clamp(lp - b_olp[sl], -10.0, 10.0))
-                    p_loss = torch.max(-b_adv[sl] * ratio, -b_adv[sl] * torch.clamp(ratio, 0.8, 1.2)).mean()
-                    v_pred = ac.critic(ob_sl).squeeze(-1)
-                    v_loss = 0.5 * ((v_pred - b_ret[sl]) ** 2).mean()
-                    loss = p_loss + 0.5 * v_loss + args.l2c2_weight * l2c2
+                    mu_bf = ac.actor_mean(ob_sl)
+                    mu_pert_bf = ac.actor_mean(ob_sl + 0.03 * torch.randn_like(ob_sl))
+                    v_pred = ac.critic(ob_sl).squeeze(-1).float()
+                    mu_mir_bf = ac.actor_mean(ob_sl[:, obs_p] * obs_s) if args.sym_weight > 0.0 else None
+                mu = mu_bf.float()
+                l2c2 = ((mu_pert_bf.float() - mu) ** 2).mean()
+                sym_l = ((mu_mir_bf.float() - (mu[:, act_p] * act_s)) ** 2).mean() if args.sym_weight > 0.0 else 0.0
+                std = torch.exp(torch.clamp(ac.log_std, -3.8, 0.3))
+                lp = -0.5 * (((b_act[sl] - mu) / std) ** 2 + 2.0 * torch.log(std) + np.log(2.0 * np.pi)).sum(dim=-1)
+                ratio = torch.exp(torch.clamp(lp - b_olp[sl], -10.0, 10.0))
+                p_loss = torch.max(-b_adv[sl] * ratio, -b_adv[sl] * torch.clamp(ratio, 0.8, 1.2)).mean()
+                v_loss = 0.5 * ((v_pred - b_ret[sl]) ** 2).mean()
+                loss = p_loss + 0.5 * v_loss + args.l2c2_weight * l2c2 + args.sym_weight * sym_l
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(ac.parameters(), 0.5)
                 opt.step()
 
-        obs_norm.update(raw_obs_b)
+        if args.sym_weight > 0.0:
+            flat_ro = raw_obs_b.reshape(-1, OBS_DIM_GOAL)
+            obs_norm.update(torch.cat([flat_ro, flat_ro[:, obs_p] * obs_s], dim=0))
+        else:
+            obs_norm.update(raw_obs_b)
 
         if it % 50 == 0 or it == n_iters:
             fps = steps_done / max(time.perf_counter() - t_start, 1e-3)
