@@ -220,7 +220,8 @@ def main() -> None:
                     g_logp[t].copy_(logp_const - 0.5 * (z * z).sum(dim=-1))
                     obs_g, amp_s_g, amp_sn_g, trew_g, done_g, info_g = gpu_env.step(act)
                     qacc_rms_g = torch.sqrt((gpu_env.qacc[:, 6:39] ** 2).mean(dim=-1) + 1e-8)
-                    pen_qa_g = 0.20 * torch.clamp((qacc_rms_g - args.qacc_target) / 100.0, 0.0, 3.0)
+                    qacc_tgt_g = args.qacc_target + 24.0 * gpu_env.target_speed
+                    pen_qa_g = 0.20 * torch.clamp((qacc_rms_g - qacc_tgt_g) / 100.0, 0.0, 3.0)
                     rf_g = gpu_env.site_xpos[:, int(gpu_env.site_ids[7].item()), :]
                     lf_g = gpu_env.site_xpos[:, int(gpu_env.site_ids[9].item()), :]
                     if t == 0:

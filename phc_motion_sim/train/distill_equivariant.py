@@ -100,12 +100,15 @@ def distill_amp(ckpt_path: Path, out_dir: Path, epochs: int = 35, lr: float = 3e
         if ep % 7 == 0 or ep == epochs:
             print(f"  [AMP ep {ep:2d}/{epochs}] fit_mse={tot_l/nb:.6f} | sym_mse={tot_sym/nb:.6f}", flush=True)
 
-    torch.save({
+    save_d = {
         "ac": student.state_dict(),
         "obs_mean": obs_norm.mean.detach().cpu(),
         "obs_var": obs_norm.var.detach().cpu(),
         "obs_count": obs_norm.count,
-    }, out_dir / "best_amp.pt")
+    }
+    if "disc" in ck:
+        save_d["disc"] = ck["disc"]
+    torch.save(save_d, out_dir / "best_amp.pt")
     export_ampw(student, obs_norm, out_dir / "amp_policy.bin")
     print(f"Saved equivariant AMP -> {out_dir / 'amp_policy.bin'}", flush=True)
 
@@ -176,7 +179,10 @@ def distill_getup(ckpt_path: Path, out_dir: Path, epochs: int = 35, lr: float = 
         if ep % 7 == 0 or ep == epochs:
             print(f"  [GetUp ep {ep:2d}/{epochs}] fit_mse={tot_l/nb:.6f} | sym_mse={tot_sym/nb:.6f}", flush=True)
 
-    torch.save({"ac": student.state_dict(), "obs_norm": obs_norm.state_dict()}, out_dir / "best_getup.pt")
+    save_g = {"ac": student.state_dict(), "obs_norm": obs_norm.state_dict()}
+    if "disc" in ck:
+        save_g["disc"] = ck["disc"]
+    torch.save(save_g, out_dir / "best_getup.pt")
     export_goal_getw(student, obs_norm, out_dir / "getup_policy.bin")
     print(f"Saved equivariant GetUp -> {out_dir / 'getup_policy.bin'}", flush=True)
 

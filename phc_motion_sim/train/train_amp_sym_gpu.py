@@ -223,7 +223,10 @@ def main() -> None:
                 if t == 0:
                     prev_rf_s = rf_cur.clone()
                     prev_lf_s = lf_cur.clone()
+                    prev_a1_s = act.clone()
+                    prev_a2_s = act.clone()
                     pen_sl = torch.zeros_like(pen_qa)
+                    pen_jk = torch.zeros_like(pen_qa)
                 else:
                     r_vxy = torch.sqrt(((rf_cur[:, 0] - prev_rf_s[:, 0]) * 50.0) ** 2 + ((rf_cur[:, 1] - prev_rf_s[:, 1]) * 50.0) ** 2 + 1e-8)
                     l_vxy = torch.sqrt(((lf_cur[:, 0] - prev_lf_s[:, 0]) * 50.0) ** 2 + ((lf_cur[:, 1] - prev_lf_s[:, 1]) * 50.0) ** 2 + 1e-8)
@@ -231,9 +234,14 @@ def main() -> None:
                     pen_sl = args.slip_weight * not_rst * (
                         r_g * torch.clamp(r_vxy - 0.15, 0.0, 2.0) + l_g * torch.clamp(l_vxy - 0.15, 0.0, 2.0)
                     )
+                    # Flash & Hogan (1985) Minimum-Jerk second-order smoothness (eliminates chatter without damping speed!)
+                    jerk_sq = ((act - 2.0 * prev_a1_s + prev_a2_s) ** 2).mean(dim=-1)
+                    pen_jk = 0.25 * not_rst * torch.clamp(jerk_sq, 0.0, 2.0) if t >= 2 else torch.zeros_like(pen_qa)
                     prev_rf_s = rf_cur.clone()
                     prev_lf_s = lf_cur.clone()
-                trew = torch.clamp(trew - pen_qa - pen_sl, min=0.0)
+                    prev_a2_s = prev_a1_s
+                    prev_a1_s = act.clone()
+                trew = torch.clamp(trew - pen_qa - pen_sl - pen_jk, min=0.0)
                 amp_sn_b[t].copy_(amp_sn)
                 trew_b[t].copy_(trew)
                 done_b[t].copy_(done_c)

@@ -27,9 +27,12 @@ Four physically distinct athletes (**Blue B1: Petite Agile `1.60m`**, **Blue B2:
 - **Ball Contest & Live Scoreboard**: **Blue Touch `100.0%`** | **Red Touch `100.0%`** | **Score: `Blue 2 - 1 Red`** (3 real physical goals!)
 - **Resilience & Smoothness**: **No-Fall Survival `75–88%`** (`B1: 88%, B2: 88%, R1: 75%, R2: 75%`) + **`4` live in-game hand-assisted get-ups** | **Team Separation `1.36 m`** | **`sat = 0.26%`**!
 
-### 2. Universal Pure-Physics AMP-HoST Goal-Directed Get-Up & Tall Upright AMP
-- **AMP-HoST Real-Human-Style Goal-Directed Get-Up (`getup_amp_v1`, `160D` single network, STRICTLY `0.0 N` external force!)**: **`30 / 30 = 100.0%` PASS** (`Standard 6/6`, `Petite 6/6`, `TallLean 6/6`, `HeavyPow 6/6`, `LowStr 6/6`, `sat = 0.6–2.3%`) — combines **real human CMU Subject #140 & #77 get-up AMP style discriminator (3,256 frames, zero mocap playback!)** + **HoST (RSS 2025) $L_2C_2$ smoothness** + **360° target facing direction (`yaw_err = 22°–29°` across all 4 cardinal directions, deep `144°–152°` human knee flexion, zero compass-fold, zero back-bridge)**!
-- **Tall Upright Autonomous Locomotion (`amp_upright_v16`, GPU-trained)**: **`7 / 7 (100%)`** across all 5 body types & slippery turf (`sat = 0.1–0.5%`) — **slow-walk max torso pitch cut `3.7×` (`18.1° → 4.9°`, mean `+0.3°`, tall `pz = 0.91 m`)**, normal-walk max pitch cut `2.4×` (`15.0° → 6.2°`) & roll `-42%` (`12.4° → 7.2°`), sprint max roll cut `2.5×` (`9.3° → 3.7°`)!
+### 2. Exact L/R Equivariant Flat-Sole Get-Up (`getup_amp_v10_eq`) & Mirror-Symmetric Autonomous Locomotion (`amp_sym_v24_eq`)
+- **Flat-Sole L/R Equivariant AMP-HoST Get-Up (`getup_amp_v10_eq`, `160D` single network, STRICTLY `0.0 N` external force!)**: **`30 / 30 = 100.0%` PASS** (`Standard 6/6`, `Petite 6/6`, `TallLean 6/6`, `HeavyPow 6/6`, `LowStr 6/6`, `sat = 0.2–0.6%`) — verified by `train/audit_naturalness.py`: **flat sole planting `86.7%` (up `5×` from `17.5%` — LeftSide `90.6%` / RightSide `89.8%` exact L/R symmetry!), mean sole tilt `14.5°` (down from `53.8°`), calm relaxed upright finish (`end_pz = 0.91 m`, `end_knee = 5.2°`), zero back-bridge (`0.00 m` on 24/30 trials, `<= 0.30 m` on Supine), rise time `1.14–2.14s`**, and **18s Live Tackle Sequence PASS (`150N trip` + `280N shove` + `520N knockdown -> hand-assisted get-up -> sprint 31.9m`)**!
+- **Exact L/R Equivariant Autonomous Walk & Run (`amp_sym_v24_eq`, Mirror-Symmetric PPO + Exact Equivariant Self-Distillation `distill_equivariant.py`)**: **`7 / 7 (100%)`** across all 5 body types, slippery turf & 180N pushes (`sat = 0.2–0.5%`), **`8 / 8 (100%)`** on 8-direction 220N compass push resilience! Verified by `train/audit_naturalness.py`:
+  - **Walk 1.4 m/s**: L/R asymmetry **`hip = 0.4%`, `knee = 1.3%`, `arm = 4.9%`**, **`stanceRatio = 1.02`** (zero limp!), **`HeadPitch = +3.5°`**, **`HeadRoll = -0.0° (max 2.9°)`**, **`sole_flat = 93.8%`**, **`slip = 0.18 m/s`** (`-78%`), **`qacc = 77.3 rad/s²`** (`-55%`)!
+  - **Run 2.8 m/s**: L/R asymmetry **`hip = 0.5%`, `knee = 0.3%`, `arm = 0.2%`**, **`stanceRatio = 1.01`**, **`HeadPitch = +4.8°`**, **`HeadRoll = -0.0° (max 1.6°)`**, **`slip = 0.27 m/s`**!
+  - **2v2 132-DOF Arena Match (`amp_sym_v24_eq` + `getup_amp_v10_eq`)**: **`Blue 1 - 1 Red`**, `BlueTouch 100%`, `LiveGetUps = 7`, **`qacc = 139.6`**, **`sat = 0.27%`**!
 
 ### 3. Multi-Skill Live Baseball Play (`AMP Resilient v13` Fielding → Double-Support Plant → `PHC Universal v11` Overhand Throw!)
 - **Rolling Ball Fielding**: **`100.0%` Catch (6/6)** | **Overhand Throw to 1st Base (`12m`)**: **`100.0%` Throw (6/6)** | **Zero-Fall Survival**: **`100.0%` (6/6)** | **`0.63 m`** mean accuracy | **`sat = 0.06%`**!
@@ -56,7 +59,7 @@ Four physically distinct athletes (**Blue B1: Petite Agile `1.60m`**, **Blue B2:
 - **`view_5layer_sports_match.bat`** — **Phase 5 Full 5-Layer 2v1 Pure-Physics Sports Match** (3 Athletes = 99 Active Joints, Live Rules & Goals!)
 - **`view_team_sports.bat`** — **Phase 4 Multi-Player Cooperative Team Arena** (2 Athletes = 66 Active Joints, Obstacles & Role Coordination)
 - **`view_sports_hierarchy.bat`** — **Phase 3 Single-Player Hierarchical Sports Athlete** (Ball Prediction + Obstacle Avoidance)
-- **`view_amp_autonomous.bat`** — **Phase 2+ Autonomous AMP Pro v10** (10/10 Terrain+Slope+180N Push PASS, `v_err = 0.53–0.68 m/s`, `0.0% sat` on 180N Push!)
+- **`view_amp_autonomous.bat`** — **Phase 2+ Autonomous AMP Equivariant v24** (Walk L/R Asym `0.4%`, `stanceRatio 1.02`, `slip 0.18 m/s`, `qacc 77.3`, **8/8 220N Push + 7/7 Morph PASS!**)
 - **`view_phc_universal.bat`** — **Universal v11** (Single `768×512` network: **16/21 PASS**, `47.5 mm lMPJPE`, `0.0% sat` on all Sports & Dance!)
 - **`view_phc_sports.bat`** — **Sports v6** (7/7 100% PASS, `sat = 0.0%`)
 - **`view_phc_locomotion.bat`** — **Locomotion v11** (**`71.2 mm` gMPJPE**, 10.8mm/0.5° Natural Walk, **92.7mm 6.6m/s Sprint**)

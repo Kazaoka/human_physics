@@ -132,6 +132,7 @@ class GpuGoalGetUpEnv:
         wp.synchronize()
 
         self.prev_act = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
+        self.prev2_act = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
         self.filt_act = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
         self.prev_rf = torch.zeros((self.N, 3), dtype=torch.float32, device=device)
         self.prev_lf = torch.zeros((self.N, 3), dtype=torch.float32, device=device)
@@ -210,6 +211,7 @@ class GpuGoalGetUpEnv:
         self.xfrc[idx] = 0.0
         a0 = torch.clamp(qpos_new[:, 7:40] / self.act_scale, -1.0, 1.0)
         self.prev_act[idx] = a0
+        self.prev2_act[idx] = a0
         self.filt_act[idx] = a0
         self.ep_steps[idx] = 0
         self.stand_streak[idx] = 0
@@ -250,6 +252,8 @@ class GpuGoalGetUpEnv:
     def step(self, act_in: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict]:
         act = torch.clamp(act_in, -1.0, 1.0)
         rate_sq = ((act - self.prev_act) ** 2).mean(dim=-1)
+        jerk_sq = ((act - 2.0 * self.prev_act + self.prev2_act) ** 2).mean(dim=-1)
+        self.prev2_act.copy_(self.prev_act)
         self.prev_act.copy_(act)
 
         # HoST chest-lift spotter belt (ONLY early in training, strictly 0.0N for final 55%!).
@@ -315,7 +319,7 @@ class GpuGoalGetUpEnv:
         l_imp = (l_down_b & (~self.prev_l_down)).float()
         vz_r_imp = torch.clamp((self.prev_rf[:, 2] - rf[:, 2]) * 50.0, 0.0, 3.0)
         vz_l_imp = torch.clamp((self.prev_lf[:, 2] - lf[:, 2]) * 50.0, 0.0, 3.0)
-        pen_bang = 0.65 * (r_imp * (0.30 + vz_r_imp) + l_imp * (0.30 + vz_l_imp))
+        pen_bang = 0.75 * (r_imp * (0.32 + vz_r_imp) + l_imp * (0.32 + vz_l_imp))
         self.prev_r_down.copy_(r_down_b)
         self.prev_l_down.copy_(l_down_b)
 
@@ -325,7 +329,7 @@ class GpuGoalGetUpEnv:
         )
         self.prev_rf.copy_(rf)
         self.prev_lf.copy_(lf)
-        pen_slip = 0.45 * torch.clamp(slip2, max=4.0)
+        pen_slip = 0.55 * torch.clamp(slip2, max=4.0)
 
         R_rf = quat_to_mat_batch(self.xquat[:, self.rf_bid])
         R_lf = quat_to_mat_batch(self.xquat[:, self.lf_bid])
@@ -411,9 +415,9 @@ class GpuGoalGetUpEnv:
 
         # 5. Phase-Aware Smoothness: light while rising (pz < 0.72m) so 98%+ stand_ok, strong once upright (pz >= 0.72m) for calm stillness!
         qacc_rms = torch.sqrt(qacc_sq + 1e-8)
-        sm = torch.where(pz < 0.72, torch.full_like(pz, 0.35), torch.full_like(pz, 1.65))
+        sm = torch.where(pz < 0.72, torch.full_like(pz, 0.35), torch.full_like(pz, 1.80))
         pen_sm = sm * (
-            0.16 * rate_sq + 0.04 * effort_sq
+            0.16 * rate_sq + 0.32 * jerk_sq + 0.04 * effort_sq
             + 0.22 * torch.clamp(qacc_rms / 75.0, max=4.0)
             + 0.05 * torch.clamp((qacc_rms / 75.0) ** 2, max=8.0)
             + 0.03 * torch.clamp(av2 * 0.04, max=2.0)
