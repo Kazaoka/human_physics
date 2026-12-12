@@ -44,6 +44,7 @@ Four physically distinct athletes (**Blue B1: Petite Agile `1.60m`**, **Blue B2:
 - **Raw GPU Physics (`phc_humanoid.xml`, 4 substeps, CUDA Graph)**: **`395,906` control fps (`1.58M` physics steps/s = `7,918× RT`, `8.8×` CPU)** for **4,096 parallel humanoids** in just **`1.74 GB` VRAM**.
 - **GPU Hand-Assisted Get-Up (`train/train_getup_gpu.py`, `getup_gpu_v8`)**: **`118,426` end-to-end training fps (`2,369× RT`, `2.8×` 16-thread C++ AVX2 CPU)** — 45M steps in `6m 29s` → **`29/30 (96.7%)`** verified zero-modification transfer to CPU MuJoCo 4.1.0.
 - **GPU Stumble-Proof AMP (`train/train_amp_gpu.py`, `amp_gpu_v14`)**: **`76,500–80,100` end-to-end training fps (`1,530–1,603× RT`, `1.8×` CPU)** — 60M steps in `13m 05s` → **`7/7 (100%)`** CPU morph-suite PASS (`Petite v_err = 0.47 m/s` new record, `sat = 0.1–0.5%`) & **`6/8` PASS** on 8-direction 650N compass stumble test!
+- **CPU + GPU Hybrid Parallel AMP (`train/train_amp_hybrid.py`, `amp_hybrid_v17`)**: Overlaps **1,024 GPU Warp humanoids + 384 16-thread C++17 AVX2 multi-morphology/terrain humanoids** concurrently (`1,408` envs total) at **`50,500–54,300` combined fps (`1,010–1,086× RT`)** — **+19–28% faster** than 1,024-env GPU-only while injecting full 5-body + uneven-terrain + slope diversity into every PPO batch (`7/7` PASS, `2v2 Score: Blue 2 - 0 Red`)!
 
 ---
 

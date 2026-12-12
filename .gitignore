@@ -43,6 +43,7 @@ phc_motion_sim/train/checkpoints/*
 !phc_motion_sim/train/checkpoints/amp_resilient_v13/
 !phc_motion_sim/train/checkpoints/amp_upright_v15/
 !phc_motion_sim/train/checkpoints/amp_upright_v16/
+!phc_motion_sim/train/checkpoints/amp_hybrid_v17/
 !phc_motion_sim/train/checkpoints/amp_athletic_v7/
 !phc_motion_sim/train/checkpoints/getup_goal_v1/
 !phc_motion_sim/train/checkpoints/getup_goal_v3/
