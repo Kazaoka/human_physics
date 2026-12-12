@@ -217,6 +217,9 @@ struct AmpEnv {
     mjModel* model = nullptr;
     mjData* data = nullptr;
     std::array<int, kNumKpts> site_ids{};
+    int r_foot_bid = -1;
+    int l_foot_bid = -1;
+    int push_body = 1;
     std::array<double, kJointDof> base_kp{};
     std::array<double, kJointDof> base_kv{};
     std::array<double, kJointDof> base_max_force{};
@@ -470,22 +473,47 @@ struct AmpEnv {
             prev_act[static_cast<size_t>(j)] = a;
         }
 
-        // Random physical torso push perturbations (0.14s pulse, 110-240N scaled by mass) for true athletic balance!
+        // Clear any residual disturbance forces
+        if (push_body > 0) {
+            data->xfrc_applied[push_body * 6 + 0] = 0.0;
+            data->xfrc_applied[push_body * 6 + 1] = 0.0;
+        }
+        // Random physical disturbances: 60% heavy torso shoves (140-300N) + 40% mid-stride swing-foot trip snags (70-150N)!
         if (morph_rand) {
             if (push_rem > 0) {
                 --push_rem;
-                data->xfrc_applied[1 * 6 + 0] = push_fx;
-                data->xfrc_applied[1 * 6 + 1] = push_fy;
+                data->xfrc_applied[push_body * 6 + 0] = push_fx;
+                data->xfrc_applied[push_body * 6 + 1] = push_fy;
             } else {
-                data->xfrc_applied[1 * 6 + 0] = 0.0;
-                data->xfrc_applied[1 * 6 + 1] = 0.0;
                 if (--push_countdown <= 0) {
                     const double ang = rand01() * 2.0 * kPi;
-                    const double mag = (110.0 + 130.0 * rand01()) * m_scale;
-                    push_fx = mag * std::cos(ang);
-                    push_fy = mag * std::sin(ang);
-                    push_rem = 7;  // 0.14s physical shove
-                    push_countdown = rand_int(95, 200);
+                    if (rand01() < 0.40 && r_foot_bid > 0 && l_foot_bid > 0) {
+                        // Mid-stride swing-foot trip snag on whichever foot is currently higher!
+                        const double rfz = data->site_xpos[site_ids[7] * 3 + 2];
+                        const double lfz = data->site_xpos[site_ids[9] * 3 + 2];
+                        push_body = (rfz >= lfz) ? r_foot_bid : l_foot_bid;
+                        const double mag = (70.0 + 80.0 * rand01()) * m_scale;
+                        // Primarily opposes forward velocity + lateral snag
+                        const double vnorm = std::hypot(data->qvel[0], data->qvel[1]);
+                        if (vnorm > 0.4) {
+                            const double bx = -data->qvel[0] / vnorm, by = -data->qvel[1] / vnorm;
+                            const double lat = (rand01() * 0.8 - 0.4);
+                            push_fx = mag * (bx - lat * by);
+                            push_fy = mag * (by + lat * bx);
+                        } else {
+                            push_fx = mag * std::cos(ang);
+                            push_fy = mag * std::sin(ang);
+                        }
+                        push_rem = 4;  // 0.08s crisp foot trip!
+                    } else {
+                        // Heavy multi-directional torso shove (140-300N scaled by mass!)
+                        push_body = 1;
+                        const double mag = (140.0 + 160.0 * rand01()) * m_scale;
+                        push_fx = mag * std::cos(ang);
+                        push_fy = mag * std::sin(ang);
+                        push_rem = 7;  // 0.14s heavy shove
+                    }
+                    push_countdown = rand_int(90, 190);
                 }
             }
         }
@@ -561,7 +589,8 @@ struct AmpEnv {
         std::memcpy(amp_next_out, cur_amp.data(), kAmpDim * sizeof(float));
 
         const double h_rel = data->qpos[2] - min_fz_step;
-        const bool fallen = !finite || (h_rel < 0.45 * h_scale) || (up_z < 0.45);
+        // Deeper stumble-recovery window (down to 0.34*h_scale and up_z 0.30) so athlete learns to recover from heavy trips/stumbles!
+        const bool fallen = !finite || (h_rel < 0.34 * h_scale) || (up_z < 0.30);
         const bool timeout = (ep_steps >= 600);  // 12 seconds continuous autonomous locomotion
         const bool done = fallen || timeout;
         ep_task_rew += task_rew;
@@ -697,6 +726,8 @@ __declspec(dllexport) void* amp_create(
         if (!e.model) { delete ctx; return nullptr; }
         e.data = ctx->api.makeData(e.model);
         for (int k = 0; k < kNumKpts; ++k) e.site_ids[static_cast<size_t>(k)] = ctx->api.name2id(e.model, mjOBJ_SITE, kKptSiteNames[k]);
+        e.r_foot_bid = ctx->api.name2id(e.model, mjOBJ_BODY, "r_foot");
+        e.l_foot_bid = ctx->api.name2id(e.model, mjOBJ_BODY, "l_foot");
         e.capture_base_model();
     }
     return ctx;

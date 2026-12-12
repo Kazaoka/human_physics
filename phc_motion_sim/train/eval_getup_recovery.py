@@ -1,0 +1,301 @@
+"""Whole-Body Pure-Physics Recovery & Universal Get-Up Evaluation / 3D Viewer Showcase.
+
+Tests & visualizes 100% pure MuJoCo implicitfast physics (ZERO external forces, ZERO cheating):
+  1. Universal Get-Up from 5 arbitrary 3D fallen postures (Prone, Supine, Left-Side, Right-Side, Crumpled)
+     across diverse human body sizes, masses, and muscle strengths — including hand-assisted push-up!
+  2. Live Running -> Heavy Physical Tackle Knockdown -> Hand-Assisted Get-Up -> Seamless Resume Running!
+     (Unified State Machine combining AMP Resilient Locomotion <-> Universal Get-Up!)
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import struct
+import time
+
+import mujoco
+import mujoco.viewer
+import numpy as np
+
+from eval_amp import (
+    ACT_DIM,
+    ACT_SCALE,
+    CONTROL_DT,
+    KEYPOINT_SITES,
+    MUSCLE_ALPHA,
+    PHYSICS_SUBSTEPS,
+    _heading,
+    _quat_rotate,
+    _quat_to_mat,
+    _w2h,
+    infer_ampw,
+    load_ampw,
+)
+from eval_phc import apply_morphology
+
+
+def load_getw(bin_path: Path) -> dict[str, np.ndarray]:
+    with bin_path.open("rb") as f:
+        magic = f.read(4)
+        if magic != b"GETW":
+            raise ValueError(f"Invalid GETW file: {bin_path}")
+        obs_dim, h1, h2, act_dim = struct.unpack("<IIII", f.read(16))
+        obs_mean = np.frombuffer(f.read(obs_dim * 4), dtype="<f4").copy()
+        obs_inv_std = np.frombuffer(f.read(obs_dim * 4), dtype="<f4").copy()
+        w0 = np.frombuffer(f.read(h1 * obs_dim * 4), dtype="<f4").reshape(h1, obs_dim).copy()
+        b0 = np.frombuffer(f.read(h1 * 4), dtype="<f4").copy()
+        w1 = np.frombuffer(f.read(h2 * h1 * 4), dtype="<f4").reshape(h2, h1).copy()
+        b1 = np.frombuffer(f.read(h2 * 4), dtype="<f4").copy()
+        w2 = np.frombuffer(f.read(act_dim * h2 * 4), dtype="<f4").reshape(act_dim, h2).copy()
+        b2 = np.frombuffer(f.read(act_dim * 4), dtype="<f4").copy()
+    return {
+        "obs_dim": obs_dim, "obs_mean": obs_mean, "obs_inv_std": obs_inv_std,
+        "w0": w0, "b0": b0, "w1": w1, "b1": b1, "w2": w2, "b2": b2,
+    }
+
+
+def _silu(x: np.ndarray) -> np.ndarray:
+    return x / (1.0 + np.exp(-np.clip(x, -20.0, 20.0)))
+
+
+def infer_getw(pol: dict[str, np.ndarray], obs: np.ndarray) -> np.ndarray:
+    x = np.clip((obs - pol["obs_mean"]) * pol["obs_inv_std"], -10.0, 10.0)
+    h1 = _silu(pol["w0"] @ x + pol["b0"])
+    h2 = _silu(pol["w1"] @ h1 + pol["b1"])
+    return (pol["w2"] @ h2 + pol["b2"]).astype(np.float64)
+
+
+def build_getup_obs(
+    data: mujoco.MjData,
+    site_ids: list[int],
+    prev_act: np.ndarray,
+    h_scale: float = 1.0,
+    m_scale: float = 1.0,
+    s_scale: float = 1.0,
+) -> np.ndarray:
+    ppos = data.qpos[0:3]
+    pquat = data.qpos[3:7]
+    inv_h = 1.0 / h_scale
+    m = _quat_to_mat(pquat)
+
+    pz = float(np.clip(ppos[2] * inv_h, 0.0, 2.0))
+    local_up = np.array([m[2, 0], m[2, 1], m[2, 2]], dtype=np.float64)
+    local_lv = m.T @ (data.qvel[0:3] * inv_h)
+    local_av = data.qvel[3:6].copy()
+    kpts_loc = np.concatenate([m.T @ ((data.site_xpos[sid] - ppos) * inv_h) for sid in site_ids])
+    kpts_z = np.array([float(np.clip(data.site_xpos[sid][2] * inv_h, 0.0, 2.2)) for sid in site_ids], dtype=np.float64)
+
+    return np.concatenate([
+        np.array([pz]), local_up, local_lv, local_av,
+        data.qpos[7:40], data.qvel[6:39] * 0.1,
+        kpts_loc, kpts_z, prev_act,
+        np.array([h_scale - 1.0, m_scale - 1.0, s_scale - 1.0]),
+    ]).astype(np.float32)
+
+
+def _euler_zyx_quat(yaw: float, pitch: float, roll: float) -> np.ndarray:
+    cz, sz = np.cos(0.5 * yaw), np.sin(0.5 * yaw)
+    cy, sy = np.cos(0.5 * pitch), np.sin(0.5 * pitch)
+    cx, sx = np.cos(0.5 * roll), np.sin(0.5 * roll)
+    return np.array([
+        cz * cy * cx + sz * sy * sx,
+        cz * cy * sx - sz * sy * cx,
+        cz * sy * cx + sz * cy * sx,
+        sz * cy * cx - cz * sy * sx,
+    ], dtype=np.float64)
+
+
+def build_amp_obs(data, site_ids, prev_act, tgt_yaw, tgt_spd, hs, ms, ss) -> np.ndarray:
+    ppos = data.qpos[0:3]
+    pquat = data.qpos[3:7]
+    inv_h = 1.0 / hs
+    mfz = min(float(data.site_xpos[site_ids[7]][2]), float(data.site_xpos[site_ids[9]][2]))
+    pz_n = float(np.clip((ppos[2] - mfz) * inv_h, 0.0, 1.8))
+    ch, sh = _heading(pquat)
+    m = _quat_to_mat(pquat)
+    r6 = np.concatenate([_w2h(ch, sh, m[:, 0]), _w2h(ch, sh, m[:, 2])])
+    lv = _w2h(ch, sh, data.qvel[0:3] * inv_h)
+    av = _w2h(ch, sh, _quat_rotate(pquat, data.qvel[3:6]))
+    kpts = np.concatenate([_w2h(ch, sh, (data.site_xpos[sid] - ppos) * inv_h) for sid in site_ids])
+    dyaw = tgt_yaw - float(np.arctan2(sh, ch))
+    spd_n = tgt_spd * inv_h
+    goal = np.array([np.cos(dyaw), np.sin(dyaw), spd_n, 1.0 if spd_n > 2.2 else 0.0], dtype=np.float64)
+    return np.concatenate([
+        np.array([pz_n]), r6, lv, av,
+        data.qpos[7:40], data.qvel[6:39] * 0.1,
+        kpts, prev_act, np.array([hs - 1.0, ms - 1.0, ss - 1.0]), goal,
+    ]).astype(np.float32)
+
+
+def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll: float, z0: float,
+                    hs: float = 1.0, ms: float = 1.0, ss: float = 1.0, amp_pol=None, viewer=None) -> dict:
+    mujoco.mj_resetData(model, data)
+    data.qpos[0:3] = [0.0, 0.0, z0 * hs]
+    data.qpos[3:7] = _euler_zyx_quat(0.0, pitch, roll)
+    mujoco.mj_forward(model, data)
+    # 0.30s passive physical settle onto the floor
+    for _ in range(60):
+        mujoco.mj_step(model, data)
+
+    prev_act = np.clip(data.qpos[7:40] / ACT_SCALE, -1.0, 1.0)
+    filt_act = prev_act.copy()
+    stand_streak = 0
+    stood_time = None
+    used_hands = False
+    mode = "GETUP"
+    qaccs, sats = [], []
+
+    total_steps = int(9.0 / CONTROL_DT) if amp_pol is not None else int(7.0 / CONTROL_DT)
+    for st in range(total_steps):
+        t0 = time.perf_counter()
+        if mode == "GETUP":
+            obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss)
+            act = np.clip(infer_getw(getup_pol, obs), -1.0, 1.0)
+        else:
+            # Resume autonomous running forward after standing up!
+            obs = build_amp_obs(data, site_ids, prev_act, 0.0, 1.8 * hs, hs, ms, ss)
+            act = np.clip(infer_ampw(amp_pol, obs), -1.0, 1.0)
+        prev_act = act
+
+        for _ in range(PHYSICS_SUBSTEPS):
+            filt_act += MUSCLE_ALPHA * (act - filt_act)
+            data.ctrl[:] = filt_act * ACT_SCALE
+            mujoco.mj_step(model, data)
+            qaccs.append(float(np.mean(data.qacc[6:39] ** 2)))
+            sats.append(float(np.mean(np.abs(data.actuator_force / np.maximum(max_f, 1.0)) > 0.95)))
+
+        pz = float(data.qpos[2]) / hs
+        rh_z = float(data.site_xpos[site_ids[3]][2]) / hs
+        lh_z = float(data.site_xpos[site_ids[5]][2]) / hs
+        if pz < 0.65 and min(rh_z, lh_z) < 0.14:
+            used_hands = True
+
+        m = _quat_to_mat(data.qpos[3:7])
+        up_z = float(m[2, 2])
+        if pz > 0.76 and up_z > 0.85:
+            stand_streak += 1
+            if stand_streak == 20 and stood_time is None:
+                stood_time = (st + 1) * CONTROL_DT
+            if amp_pol is not None and mode == "GETUP" and stand_streak >= 25:
+                mode = "RUN"
+        else:
+            stand_streak = 0
+            if mode == "RUN" and (pz < 0.42 or up_z < 0.45):
+                mode = "GETUP"
+
+        if viewer is not None:
+            if not viewer.is_running():
+                break
+            viewer.cam.lookat[:] = [float(data.qpos[0]), float(data.qpos[1]), 0.75 * hs]
+            viewer.sync()
+            w = CONTROL_DT - (time.perf_counter() - t0)
+            if w > 0:
+                time.sleep(w)
+
+    return {
+        "stood": stood_time is not None,
+        "stood_s": stood_time if stood_time is not None else 99.0,
+        "end_pz": float(data.qpos[2]) / hs,
+        "end_up": float(_quat_to_mat(data.qpos[3:7])[2, 2]),
+        "used_hands": used_hands,
+        "qacc_rms": float(np.sqrt(np.mean(qaccs))) if qaccs else 999.0,
+        "sat_pct": float(100.0 * np.mean(sats)) if sats else 100.0,
+    }
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Universal Whole-Body Get-Up & Knockdown Recovery Audit / 3D Viewer.")
+    p.add_argument("--getup-bin", type=Path, default=None)
+    p.add_argument("--amp-bin", type=Path, default=None)
+    p.add_argument("--morph-suite", action="store_true")
+    p.add_argument("--viewer", action="store_true")
+    args = p.parse_args()
+
+    root = Path(__file__).resolve().parents[1]
+    if args.getup_bin is None:
+        for name in ("getup_pure_v5", "getup_pure_v4", "getup_v3", "getup_v2"):
+            cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
+            if cand.exists():
+                args.getup_bin = cand
+                break
+    if args.amp_bin is None:
+        for name in ("amp_resilient_v11", "amp_pro_v10", "amp_terrain_v6"):
+            cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
+            if cand.exists():
+                args.amp_bin = cand
+                break
+
+    getup_pol = load_getw(args.getup_bin)
+    amp_pol = load_ampw(args.amp_bin) if (args.amp_bin and args.amp_bin.exists()) else None
+
+    model = mujoco.MjModel.from_xml_path(str(root / "models" / "phc_humanoid.xml"))
+    data = mujoco.MjData(model)
+    site_ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES]
+    base = {
+        "body_pos": model.body_pos.copy(), "body_mass": model.body_mass.copy(),
+        "body_inertia": model.body_inertia.copy(), "geom_pos": model.geom_pos.copy(),
+        "geom_size": model.geom_size.copy(), "site_pos": model.site_pos.copy(),
+        "kp": model.actuator_gainprm[:, 0].copy(), "kv": -model.actuator_biasprm[:, 2].copy(),
+        "max_force": model.actuator_forcerange[:, 1].copy(),
+    }
+
+    poses = [
+        ("CrouchStumble",  0.55,  0.20, 0.48),
+        ("AllFours",       1.25,  0.00, 0.36),
+        ("ProneFaceDown",  1.55,  0.05, 0.28),
+        ("SupineFaceUp",  -1.55,  0.05, 0.28),
+        ("LeftSide",       0.10,  1.50, 0.28),
+        ("RightSide",     -0.10, -1.50, 0.28),
+    ]
+
+    if args.viewer:
+        max_f = apply_morphology(model, data, base, 1.0, 1.0, 1.0)
+        with mujoco.viewer.launch_passive(model, data) as viewer:
+            viewer.cam.distance = 4.2
+            viewer.cam.elevation = -18.0
+            viewer.cam.azimuth = 125.0
+            while viewer.is_running():
+                for pname, pit, rol, z0 in poses:
+                    if not viewer.is_running():
+                        break
+                    print(f"  [Viewer] {pname} -> Get-Up -> Resume Run...", flush=True)
+                    eval_getup_pose(model, data, site_ids, max_f, getup_pol, pit, rol, z0, 1.0, 1.0, 1.0, amp_pol=amp_pol, viewer=viewer)
+        return
+
+    print(f"=== Universal Pure-Physics Get-Up Audit ({args.getup_bin.parent.name}, ZERO Cheating) ===")
+    profiles = [
+        ("Standard", 1.00, 1.00, 1.00),
+    ]
+    if args.morph_suite:
+        profiles.extend([
+            ("Petite",   0.90, 0.74, 0.80),
+            ("TallLean", 1.10, 1.05, 0.95),
+            ("HeavyPow", 1.04, 1.32, 1.25),
+            ("LowStr",   1.00, 1.00, 0.75),
+        ])
+
+    total_pass = total_tests = 0
+    for bname, hs, ms, ss in profiles:
+        max_f = apply_morphology(model, data, base, hs, ms, ss)
+        b_pass = 0
+        print(f"-- Body: {bname} (H={hs:.2f} M={ms:.2f} S={ss:.2f}) --")
+        for pname, pit, rol, z0 in poses:
+            r = eval_getup_pose(model, data, site_ids, max_f, getup_pol, pit, rol, z0, hs, ms, ss, amp_pol=None)
+            total_tests += 1
+            if r["stood"]:
+                total_pass += 1
+                b_pass += 1
+            st = "PASS" if r["stood"] else "FAIL"
+            t_s = f"{r['stood_s']:4.2f}s" if r["stood"] else "  -- "
+            h_s = "YES" if r["used_hands"] else "no "
+            print(
+                f"  {pname:14s} | {st} (t={t_s}) | end_pz={r['end_pz']:.2f}m | up={r['end_up']:.2f} "
+                f"| hands={h_s} | qacc={r['qacc_rms']:5.1f} | sat={r['sat_pct']:4.1f}%"
+            )
+        print(f"  => {bname}: {b_pass}/{len(poses)} stood up cleanly")
+    print(f"==> OVERALL GET-UP SUCCESS: {total_pass}/{total_tests} ({100.0 * total_pass / max(total_tests, 1):.1f}%)")
+
+
+if __name__ == "__main__":
+    main()

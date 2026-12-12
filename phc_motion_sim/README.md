@@ -16,24 +16,24 @@
 | **Layer 4** | Multi-Player Team Tactics & Role Assignment | **Verified** | Dual-team dynamic Attack/Sweeper + Wing Support (`0.35s` hysteresis, body-aware ETA) |
 | **Layer 3** | Single-Player Role & Trajectory Prediction | **Verified** | Behind-ball strike alignment, open-wing support, and goal-line sweeper coverage |
 | **Layer 2** | Athletic Motion Planning & Obstacle Avoidance | **Verified** | Forward-corridor avoidance around rigid cones, walls, teammates & opponents |
-| **Layer 1** | Pure-Physics Muscle Control (Skills + Terrain AMP) | **Verified (v11–v12 / AMP v10)** | `phc_vec_env.dll`, `amp_vec_env.dll`, `phc_humanoid.xml` (`implicitfast`) |
+| **Layer 1** | Pure-Physics Muscle Control (Skills + Resilient AMP + Universal Get-Up) | **Verified (v11–v12 / AMP v11 / GetUp v5)** | `phc_vec_env.dll`, `amp_vec_env.dll`, `getup_vec_env.dll`, `phc_humanoid.xml` (`implicitfast`) |
 
 ---
 
 ## Verified Quantitative Benchmarks
 
-### 1. Phase 5+: Full 5-Layer 2v2 Pure-Physics Arena Match (`4 × 33-DOF = 132 Active Joints!`)
-Four physically distinct athletes (**Blue B1: Petite Agile `1.60m`**, **Blue B2: Tall Athletic `1.92m`** vs **Red R1: Heavy Power `1.85m/98kg/1.25×`**, **Red R2: Standard Wing `1.78m`**) competing simultaneously on a 2-ended futsal pitch with 45° angled corner boards, live dual-team attack/sweeper switching, and a real MuJoCo ball:
-- **Live Scoreboard**: **Blue `1 - 1` Red** (real physical goals scored on BOTH ends, including an all-4-surviving Blue goal!)
-- **Ball Contest**: **Blue Touch `75.0%`** | **Red Touch `87.5%`** | **132-Joint Smoothness**: `qacc = 149.2 rad/s²`, **saturation = `0.76%`**
+### 1. Phase 5+: Full 5-Layer 2v2 Pure-Physics Arena Match + Live Hand-Assisted Get-Up (`4 × 33-DOF = 132 Active Joints!`)
+Four physically distinct athletes (**Blue B1: Petite Agile `1.60m`**, **Blue B2: Tall Athletic `1.92m`** vs **Red R1: Heavy Power `1.85m/98kg/1.25×`**, **Red R2: Standard Wing `1.78m`**) competing simultaneously with **automatic Fall → Hand-Assisted Get-Up (`getup_pure_v5`) → Seamless Return to Sprint (`amp_resilient_v11`)**:
+- **Live In-Game Get-Up Recoveries**: **`8` full physical get-ups** mid-match after hard collisions!
+- **Ball Contest & Goals**: **Blue Touch `87.5%`** | **Red Touch `100.0%`** | **Real physical goals scored** | **132-Joint Smoothness**: **`sat = 0.28%`**!
 
-### 2. Multi-Skill Live Baseball Play (`AMP Pro v9` Fielding → Double-Support Plant → `PHC Universal v11` Throw!)
-- **Rolling Ball Fielding**: **`100.0%` Catch (6/6)** via autonomous zero-mocap AMP sprint & intercept
-- **Live Pure-Physics Throw to 1st Base (`12m`)**: **`83.3%` Throw (5/6)**, landing **`0.14–0.21 m`** from the First Base bag on clean throws | `qacc = 97.2 rad/s²` | **`sat = 0.06%`**
+### 2. Universal Pure-Physics Hand-Assisted Get-Up & Stumble Recovery (`getup_pure_v5` + `amp_resilient_v11`)
+- **Universal Get-Up (`getup_pure_v5`, STRICTLY `0.0 N` external force!)**: **`30 / 30 = 100.0%` PASS** across **all 6 fallen postures** (**Prone face-down `1.54–2.08s`**, **Supine face-up `1.24–1.34s`**, **Left-Side**, **Right-Side**, **All-Fours**, **Crouch/Stumble**) × **all 5 human body types** (Standard, Petite, TallLean, HeavyPow `98 kg`, LowStr `0.75×`) — **`hands = YES` on 30/30**, **`sat = 0.3–1.4%`**!
+- **End-to-End Fall → Hand-Assisted Get-Up → Seamless Autonomous Run**: **`6 / 6 = 100.0%` PASS** (`7.9–13.2 m` autonomous sprint after standing up, `up = 0.99–1.00`, **`sat = 0.26–0.43%`**)!
+- **Stumble & Trip-Proof Autonomous Locomotion (`amp_resilient_v11`)**: **5/5 Extreme Torture Tests = `100.0%` PASS (20.0/20s)** — **3× `150 N` Mid-Stride Swing-Foot Trips**, **2× `300 N` Heavy Lateral Torso Shoves**, **Combined `240 N` Shove + `120 N` Foot Trips** (**`sat = 0.04–0.06%`**!), plus **all 5 body types & slippery `0.55` turf (`v_err = 0.55–0.69 m/s`, `sat = 0.0–0.5%`)**!
 
-### 3. Phase 2+: Terrain, Slope, Friction & Push-Proof Autonomous AMP (`amp_pro_v10` / `amp_terrain_v6` / `amp_athletic_v7`)
-- **`amp_pro_v10` (NEW CHAMPION)**: **10/10 Scenarios = `100.0%` PASS (20.0/20.0s, ZERO Mocap Tracing)** — Flat (`v_err = 0.62 m/s`), **Uneven Bumps (`0.62 m/s, sat = 0.05%`)**, **4° Uphill & 4°×3° Compound Slopes (`0.62 m/s, sat = 0.05%`)**, all 5 body types (**Petite `v_err = 0.53 m/s, yaw = 8.2°, sat = 0.0%`!**), Slippery `0.55` turf, and **`180N` 2× shoves (`v_err = 0.60 m/s, yaw = 8.2°, sat = 0.0%`!)**.
-- **`amp_athletic_v7`**: Ultra-low foot slip (**`0.19–0.25 m/s`**) and smooth `qacc = 99.9–128.7 rad/s²` (`sat = 0.0%`) across all 5 body types + slippery turf.
+### 3. Multi-Skill Live Baseball Play (`AMP` Fielding → Double-Support Plant → `PHC Universal v11` Throw!)
+- **Rolling Ball Fielding**: **`100.0%` Catch (6/6)** | **Throw to 1st Base (`12m`)**: **`83.3%` Throw (5/6)**, **`0.14–0.21 m`** accuracy | **`sat = 0.06%`**
 
 ### 4. Phase 1 (v6–v12): Zero-Tremor Full-Body Motor Skills (Frame 0, Zero RSI)
 - **Dance Specialist (`phc_dance_v11`)**: **NEW ALL-TIME RECORD `4/6 PASS`** — Ballet 1 (`55.8 mm`), **Full 18.6s Salsa 1 (`932/932`, `gMPJPE = 93.1 mm, lMPJPE = 68.6 mm`)**, **Full 17.5s Salsa 2 (`874/874 PASS!`, `gMPJPE = 88.9 mm, lMPJPE = 59.1 mm, sat = 0.0%`)**, Modern Dance (`620/620`, `yaw = 2.8°`, `sat = 0.0%`), plus Salsa 3 nearly doubled to `475/932` (`9.5s`) | **`sat = 0.1%`**.
@@ -45,7 +45,8 @@ Four physically distinct athletes (**Blue B1: Petite Agile `1.60m`**, **Blue B2:
 
 ## Interactive 3D Viewer Launchers (Double-Click to Watch)
 
-- **`view_2v2_sports_match.bat`** — **Phase 5+ Full 5-Layer 2v2 Pure-Physics Arena Match** (4 Athletes = 132 Active Joints, Dual Goals & Live Tactics!)
+- **`view_getup_recovery.bat`** — **【NEW】Universal Pure-Physics Hand-Assisted Get-Up & Run Recovery** (Prone / Supine / Left-Side / Right-Side / All-Fours / Crouch → Hand-Assisted Push-Up → Seamless Sprint! 30/30 = 100% PASS)
+- **`view_2v2_sports_match.bat`** — **Phase 5+ Full 5-Layer 2v2 Pure-Physics Arena Match + Live Get-Up** (4 Athletes = 132 Active Joints, Dual Goals, **Live Fall→GetUp→Resume**!)
 - **`view_baseball_live_play.bat`** — **Multi-Skill Live Baseball Play** (Autonomous AMP Fielding → Double-Support Plant → Pure-Physics PHC Throw to 1st Base!)
 - **`view_5layer_sports_match.bat`** — **Phase 5 Full 5-Layer 2v1 Pure-Physics Sports Match** (3 Athletes = 99 Active Joints, Live Rules & Goals!)
 - **`view_team_sports.bat`** — **Phase 4 Multi-Player Cooperative Team Arena** (2 Athletes = 66 Active Joints, Obstacles & Role Coordination)

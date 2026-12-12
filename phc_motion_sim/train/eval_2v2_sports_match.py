@@ -41,6 +41,7 @@ from eval_amp import (
     infer_ampw,
     load_ampw,
 )
+from eval_getup_recovery import infer_getw, load_getw
 
 
 OBSTACLES = [
@@ -181,11 +182,34 @@ class MatchAthlete2v2:
             kpts, prev_act, np.array([self.hs - 1.0, self.ms - 1.0, self.ss - 1.0]), goal,
         ]).astype(np.float32)
 
+    def build_getup_obs(self, data: mujoco.MjData, prev_act: np.ndarray) -> np.ndarray:
+        q0, v0 = self.qpos_adr, self.qvel_adr
+        ppos = data.qpos[q0 : q0 + 3]
+        pquat = data.qpos[q0 + 3 : q0 + 7]
+        inv_h = 1.0 / self.hs
+        m = _quat_to_mat(pquat)
+        pz = float(np.clip(ppos[2] * inv_h, 0.0, 2.0))
+        local_up = np.array([m[2, 0], m[2, 1], m[2, 2]], dtype=np.float64)
+        local_lv = m.T @ (data.qvel[v0 : v0 + 3] * inv_h)
+        local_av = data.qvel[v0 + 3 : v0 + 6].copy()
+        kpts_loc = np.concatenate([m.T @ ((data.site_xpos[sid] - ppos) * inv_h) for sid in self.site_ids])
+        kpts_z = np.array([float(np.clip(data.site_xpos[sid][2] * inv_h, 0.0, 2.2)) for sid in self.site_ids], dtype=np.float64)
+        return np.concatenate([
+            np.array([pz]), local_up, local_lv, local_av,
+            data.qpos[q0 + 7 : q0 + 40], data.qvel[v0 + 6 : v0 + 39] * 0.1,
+            kpts_loc, kpts_z, prev_act, np.array([self.hs - 1.0, self.ms - 1.0, self.ss - 1.0]),
+        ]).astype(np.float32)
+
     def is_fallen(self, data: mujoco.MjData) -> bool:
         q0 = self.qpos_adr
         m = _quat_to_mat(data.qpos[q0 + 3 : q0 + 7])
         mfz = min(float(data.site_xpos[self.site_ids[7]][2]), float(data.site_xpos[self.site_ids[9]][2]))
-        return bool((data.qpos[q0 + 2] - mfz) < 0.45 * self.hs or m[2, 2] < 0.45)
+        return bool((data.qpos[q0 + 2] - mfz) < 0.42 * self.hs or m[2, 2] < 0.45)
+
+    def is_upright_stable(self, data: mujoco.MjData) -> bool:
+        q0 = self.qpos_adr
+        m = _quat_to_mat(data.qpos[q0 + 3 : q0 + 7])
+        return bool((data.qpos[q0 + 2] / self.hs) > 0.76 and m[2, 2] > 0.85)
 
 
 def plan_layer2(self_xy, cur_yaw, target_xy, desired_spd, hs, avoid_pts):
@@ -212,8 +236,8 @@ def plan_layer2(self_xy, cur_yaw, target_xy, desired_spd, hs, avoid_pts):
     return raw_yaw, float(np.clip(desired_spd * np.clip(np.cos(0.45 * dyaw), 0.60, 1.0), 0.0, 3.1 * hs))
 
 
-def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, viewer=None) -> dict:
-    """Run an 8-possession 2v2 pure-physics match (132 active DOF) under Layer 5 rules & Layer 4 dual tactics."""
+def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, getup_pol=None, viewer=None) -> dict:
+    """Run an 8-possession 2v2 pure-physics match (132 active DOF) with automatic Fall->GetUp->Resume recovery!"""
     b1, b2, r1, r2 = athletes
     ball_jnt = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "ball_root")
     bq = int(model.jnt_qposadr[ball_jnt])
@@ -232,6 +256,7 @@ def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, viewer=None
 
     blue_touches = red_touches = blue_goals = red_goals = 0
     surv_counts = [0, 0, 0, 0]
+    getup_recoveries = 0
     min_teammate_seps = []
     qaccs, sats = [], []
 
@@ -256,6 +281,8 @@ def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, viewer=None
         pas = [np.zeros(ACT_DIM) for _ in range(4)]
         fas = [np.zeros(ACT_DIM) for _ in range(4)]
         fell = [False, False, False, False]
+        in_getup = [False, False, False, False]
+        up_streak = [0, 0, 0, 0]
         prim_blue = 0
         prim_red = 0
         b_touched = r_touched = False
@@ -334,22 +361,34 @@ def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, viewer=None
             ]
             is_primary = [prim_blue == 1, prim_blue == 2, prim_red == 1, prim_red == 2]
 
-            # Layer 2 + Layer 1 for all 4 athletes (132 active DOF)
+            # Layer 2 + Layer 1 (with automatic Fall -> Hand-Assisted Get-Up -> Resume Running!) for all 4 athletes (132 active DOF)
             acts = []
             for idx, a in enumerate(athletes):
-                ch, sh = _heading(data.qpos[a.qpos_adr + 3 : a.qpos_adr + 7])
-                cyaw = float(np.arctan2(sh, ch))
-                dist_t = float(np.linalg.norm(targets[idx] - xys[idx]))
-                nearest_other = min(float(np.linalg.norm(xys[j] - xys[idx])) for j in range(4) if j != idx)
-                crowd_scale = float(np.clip((nearest_other - 0.55) / 1.1, 0.52, 1.0))
-                des_spd = (
-                    float(np.clip(1.40 * dist_t, 0.0, 2.75 * a.hs)) if is_primary[idx]
-                    else float(np.clip(1.00 * dist_t, 0.0, 2.05 * a.hs))
-                ) * crowd_scale
-                avoid = list(OBSTACLES) + [(float(xys[j][0]), float(xys[j][1]), 0.58) for j in range(4) if j != idx]
-                tyaw, tspd = plan_layer2(xys[idx], cyaw, targets[idx], des_spd, a.hs, avoid)
-                obs = a.build_obs(data, pas[idx], tyaw, tspd)
-                act = np.clip(infer_ampw(pol, obs), -1.0, 1.0)
+                if getup_pol is not None and in_getup[idx]:
+                    g_obs = a.build_getup_obs(data, pas[idx])
+                    act = np.clip(infer_getw(getup_pol, g_obs), -1.0, 1.0)
+                    if a.is_upright_stable(data):
+                        up_streak[idx] += 1
+                        if up_streak[idx] >= 12:  # 0.24s solid upright -> hand back to AMP sprint!
+                            in_getup[idx] = False
+                            up_streak[idx] = 0
+                            getup_recoveries += 1
+                    else:
+                        up_streak[idx] = 0
+                else:
+                    ch, sh = _heading(data.qpos[a.qpos_adr + 3 : a.qpos_adr + 7])
+                    cyaw = float(np.arctan2(sh, ch))
+                    dist_t = float(np.linalg.norm(targets[idx] - xys[idx]))
+                    nearest_other = min(float(np.linalg.norm(xys[j] - xys[idx])) for j in range(4) if j != idx)
+                    crowd_scale = float(np.clip((nearest_other - 0.55) / 1.1, 0.52, 1.0))
+                    des_spd = (
+                        float(np.clip(1.40 * dist_t, 0.0, 2.75 * a.hs)) if is_primary[idx]
+                        else float(np.clip(1.00 * dist_t, 0.0, 2.05 * a.hs))
+                    ) * crowd_scale
+                    avoid = list(OBSTACLES) + [(float(xys[j][0]), float(xys[j][1]), 0.58) for j in range(4) if j != idx]
+                    tyaw, tspd = plan_layer2(xys[idx], cyaw, targets[idx], des_spd, a.hs, avoid)
+                    obs = a.build_obs(data, pas[idx], tyaw, tspd)
+                    act = np.clip(infer_ampw(pol, obs), -1.0, 1.0)
                 pas[idx] = act
                 acts.append(act)
 
@@ -363,11 +402,14 @@ def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, viewer=None
                     f_sub = data.actuator_force[a.act_start : a.act_start + ACT_DIM]
                     sats.append(float(np.mean(np.abs(f_sub / np.maximum(a.max_f, 1.0)) > 0.95)))
 
-            # Layer 5 (Live Match Rules: Ball Touches, Goals, Out-of-Bounds)
+            # Layer 5 (Live Match Rules: Ball Touches, Automatic Get-Up Trigger, Goals, Out-of-Bounds)
             bxy = data.qpos[bq : bq + 2]
             for idx, a in enumerate(athletes):
-                if not fell[idx] and a.is_fallen(data):
+                if a.is_fallen(data):
                     fell[idx] = True
+                    if getup_pol is not None and not in_getup[idx]:
+                        in_getup[idx] = True
+                        up_streak[idx] = 0
                 if any(float(np.linalg.norm(data.site_xpos[a.site_ids[k]][:2] - bxy)) < 0.42 for k in (7, 9, 4, 5)):
                     if a.team == "BLUE":
                         b_touched = True
@@ -416,6 +458,7 @@ def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, viewer=None
         "red_touch_pct": 100.0 * red_touches / n,
         "blue_goals": blue_goals,
         "red_goals": red_goals,
+        "getup_recoveries": getup_recoveries,
         "surv_pct": [100.0 * c / n for c in surv_counts],
         "mean_min_sep": float(np.mean(min_teammate_seps)),
         "qacc_rms": float(np.sqrt(np.mean(qaccs))) if qaccs else 999.0,
@@ -424,17 +467,28 @@ def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, viewer=None
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Phase 5+: Full 5-Layer 2v2 Pure-Physics Sports Match (132 Active DOF).")
+    p = argparse.ArgumentParser(description="Phase 5+: Full 5-Layer 2v2 Pure-Physics Sports Match (132 Active DOF + Live Get-Up).")
     p.add_argument("--bin", type=Path, default=None)
+    p.add_argument("--getup-bin", type=Path, default=None)
     p.add_argument("--viewer", action="store_true")
     args = p.parse_args()
 
     root = Path(__file__).resolve().parents[1]
     if args.bin is None:
-        v10 = root / "train" / "checkpoints" / "amp_pro_v10" / "amp_policy.bin"
-        args.bin = v10 if v10.exists() else (root / "train" / "checkpoints" / "amp_terrain_v6" / "amp_policy.bin")
+        for name in ("amp_resilient_v11", "amp_pro_v10", "amp_terrain_v6"):
+            cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
+            if cand.exists():
+                args.bin = cand
+                break
+    if args.getup_bin is None:
+        for name in ("getup_pure_v5", "getup_pure_v4"):
+            cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
+            if cand.exists():
+                args.getup_bin = cand
+                break
 
     pol = load_ampw(args.bin)
+    getup_pol = load_getw(args.getup_bin) if (args.getup_bin and args.getup_bin.exists()) else None
     model = mujoco.MjModel.from_xml_string(build_2v2_match_xml(root / "models" / "phc_humanoid.xml"))
     data = mujoco.MjData(model)
 
@@ -456,22 +510,23 @@ def main() -> None:
         a.apply_morphology(model, base)
     mujoco.mj_setConst(model, data)
 
-    print(f"=== Phase 5+: Full 5-Layer 2v2 Pure-Physics Sports Match (132 Active DOF, {args.bin.parent.name}) ===")
+    gname = args.getup_bin.parent.name if getup_pol is not None else "none"
+    print(f"=== Phase 5+: Full 5-Layer 2v2 Pure-Physics Sports Match (132 Active DOF, AMP={args.bin.parent.name}, GetUp={gname}) ===")
     if args.viewer:
         with mujoco.viewer.launch_passive(model, data) as viewer:
             viewer.cam.distance = 12.5
             viewer.cam.elevation = -26.0
             viewer.cam.azimuth = 90.0
             while viewer.is_running():
-                run_2v2_match(model, data, athletes, pol, viewer=viewer)
+                run_2v2_match(model, data, athletes, pol, getup_pol=getup_pol, viewer=viewer)
     else:
-        r = run_2v2_match(model, data, athletes, pol, viewer=None)
+        r = run_2v2_match(model, data, athletes, pol, getup_pol=getup_pol, viewer=None)
         s = r["surv_pct"]
         print(
             f"--> 2v2 Match Summary (132 Active Joints!): "
             f"BlueTouch={r['blue_touch_pct']:.1f}% | RedTouch={r['red_touch_pct']:.1f}% | "
-            f"Score: Blue {r['blue_goals']} - {r['red_goals']} Red | "
-            f"Surv=[B1:{s[0]:.0f}% B2:{s[1]:.0f}% R1:{s[2]:.0f}% R2:{s[3]:.0f}%] | "
+            f"Score: Blue {r['blue_goals']} - {r['red_goals']} Red | LiveGetUps={r['getup_recoveries']} | "
+            f"SurvNoFall=[B1:{s[0]:.0f}% B2:{s[1]:.0f}% R1:{s[2]:.0f}% R2:{s[3]:.0f}%] | "
             f"TeamSep={r['mean_min_sep']:.2f}m | qacc={r['qacc_rms']:.1f} | sat={r['sat_pct']:.2f}%"
         )
 
