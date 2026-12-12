@@ -1,6 +1,6 @@
 # Pure-Physics Human & 5-Layer Team Sports AI Simulator (`phc_motion_sim`)
 
-100% pure-physics humanoid motor foundation & complete **5-Layer Cognitive-to-Muscle Sports AI platform** built on **MuJoCo `implicitfast` physiological muscle actuators**, **native C++17 AVX2-4row multi-threaded simulation (`41,000–53,000 fps` = `820–1,060× real-time`)**, and **RTX 3060 Ti BF16/TF32 GPU PPO + LSGAN AMP**.
+100% pure-physics humanoid motor foundation & complete **5-Layer Cognitive-to-Muscle Sports AI platform** built on **MuJoCo `implicitfast` physiological muscle actuators**, **GPU-Native MuJoCo Warp 4.1 (`395,906 fps` raw physics / `77k–118k fps` end-to-end zero-copy CUDA training on RTX 3060 Ti = up to `2.8×` faster than 16-thread C++ AVX2!)**, **native C++17 AVX2-4row multi-threaded simulation (`41,000–53,000 fps`)**, and **BF16/TF32 GPU PPO + LSGAN AMP**.
 
 - **Zero physics cheating**: No external root forces, no kinematic overrides, no animation playback, no hand-written gait rules.
 - **Zero tremor**: MuJoCo `integrator="implicitfast"` + 33 critically-damped `<position>` actuators (strict physiological `forcerange`) + 200 Hz 1st-order physiological muscle activation filter ($\tau_m = 35\text{ ms}$) reduced joint-acceleration chatter by **50–90×** (`3,607 → 40–80 rad/s²`) and actuator saturation from **`39.6% → 0.0%`**.
@@ -39,6 +39,11 @@ Four physically distinct athletes (**Blue B1: Petite Agile `1.60m`**, **Blue B2:
 - **Locomotion Specialist (`phc_locomotion_v11`)**: **6/8 PASS across ALL 5 body types** — ALL-TIME RECORD **`gMPJPE = 71.2 mm`**, Natural Walk **`10.8 mm / yaw = 0.5° / sat = 0.0%`**, Runs **`26.7–30.1 mm`**, **6.6 m/s Sprint `gMPJPE = 92.7 mm` (sub-100 mm!)**.
 - **Sports Specialist (`phc_sports_v6`)**: **7/7 = `100%` PASS across ALL 5 body types (`35/35`)** | `gMPJPE = 42.3 mm` | `lMPJPE = 37.2 mm` | `PelvisYaw = 1.9°` | `qacc = 40.6` | **`sat = 0.0%`**.
 - **Universal 21-Clip Single Network (`phc_universal_v11` / `v12`, `768×512`)**: **ALL-TIME RECORD `16/21 PASS`** (**7/7 Sports + 6/8 Locomotion + 3/6 Dance incl. full 18.6s Salsa 1** in ONE neural network!) | `v11`: **`gMPJPE = 84.9 mm, lMPJPE = 47.5 mm, PelvisYaw = 2.6°, sat = 0.0%` on all 6 Dance + 7 Sports**; `v12`: broke through all 5 remaining hard-clip barriers (`Ballet Turn 91/367`, `Salsa 2 803/874`, `Salsa 3 290/932`).
+
+### 5. GPU-Native MuJoCo Warp 4.1 Training Platform (RTX 3060 Ti 8 GB, Zero-Copy CUDA)
+- **Raw GPU Physics (`phc_humanoid.xml`, 4 substeps, CUDA Graph)**: **`395,906` control fps (`1.58M` physics steps/s = `7,918× RT`, `8.8×` CPU)** for **4,096 parallel humanoids** in just **`1.74 GB` VRAM**.
+- **GPU Hand-Assisted Get-Up (`train/train_getup_gpu.py`, `getup_gpu_v8`)**: **`118,426` end-to-end training fps (`2,369× RT`, `2.8×` 16-thread C++ AVX2 CPU)** — 45M steps in `6m 29s` → **`29/30 (96.7%)`** verified zero-modification transfer to CPU MuJoCo 4.1.0.
+- **GPU Stumble-Proof AMP (`train/train_amp_gpu.py`, `amp_gpu_v14`)**: **`76,500–80,100` end-to-end training fps (`1,530–1,603× RT`, `1.8×` CPU)** — 60M steps in `13m 05s` → **`7/7 (100%)`** CPU morph-suite PASS (`Petite v_err = 0.47 m/s` new record, `sat = 0.1–0.5%`) & **`6/8` PASS** on 8-direction 650N compass stumble test!
 
 ---
 
