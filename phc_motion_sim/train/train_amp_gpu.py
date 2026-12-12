@@ -77,6 +77,7 @@ class GpuAmpEnv:
             [mujoco.mj_name2id(self.mjm, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES],
             dtype=torch.long, device=device,
         )
+        self.head_sid = int(self.site_ids[0].item())
         self.chest_sid = int(self.site_ids[1].item())
         self.rf_sid = int(self.site_ids[7].item())
         self.lf_sid = int(self.site_ids[9].item())
@@ -336,22 +337,22 @@ class GpuAmpEnv:
         r_vel = 0.45 * torch.clamp(1.0 - 0.22 * v_err, min=0.0) + 0.55 * torch.exp(-2.5 * v_err2)
         r_yaw = 0.35 * torch.clamp(1.0 - yaw_err / np.pi, min=0.0) + 0.65 * torch.exp(-4.5 * yaw_err * yaw_err)
 
-        # Natural upright human torso posture (pelvis->chest verticality + zero chronic side-lean when not actively shoved)
-        torso_vec = self.site_xpos[:, self.chest_sid] - self.qpos[:, 0:3]
-        torso_up = torso_vec[:, 2] / torch.linalg.norm(torso_vec, dim=-1).clamp(min=1e-4)
-        r_upright = (
-            0.55 * torch.exp(-14.0 * torch.clamp(0.985 - torso_up, min=0.0) ** 2)
-            + 0.45 * torch.exp(-12.0 * torch.clamp(0.975 - up_z, min=0.0) ** 2)
-        )
+        # Strong quadratic upright torso & level-pelvis posture (eliminates hunched/side-tilted walking while allowing brace during shoves!)
+        hv_h = world_to_heading_batch(ch, sh, self.site_xpos[:, self.head_sid] - self.qpos[:, 0:3])
+        tgt_hx = 0.02 + 0.022 * self.target_speed  # natural ~2-3deg walk, ~6deg sprint forward poise
+        lean2 = (hv_h[:, 0] - tgt_hx) ** 2 + 1.8 * (hv_h[:, 1] ** 2)
         not_shoved = (self.push_rem == 0).float()
-        lat_bend2 = self.qpos[:, 7 + 2] ** 2 + self.qpos[:, 7 + 5] ** 2  # abdomen_x + spine_x lateral tilt
-        pen_lean = not_shoved * 0.28 * torch.clamp(lat_bend2, max=1.0)
+        spine_bend2 = self.qpos[:, 7 + 1] ** 2 + 1.5 * self.qpos[:, 7 + 2] ** 2 + self.qpos[:, 7 + 4] ** 2 + 1.5 * self.qpos[:, 7 + 5] ** 2
+        h_rel_pre = self.qpos[:, 2] - min_fz
+        crouch2 = (self.target_speed < 2.2).float() * torch.clamp(0.915 - h_rel_pre, min=0.0) ** 2
+        r_upright = torch.exp(-18.0 * lean2) * torch.exp(-8.0 * torch.clamp(1.0 - up_z, min=0.0))
+        pen_lean = not_shoved * (2.20 * torch.clamp(lean2, max=0.5) + 0.45 * torch.clamp(spine_bend2, max=1.0) + 1.60 * crouch2)
 
         neck_dq2 = (self.qvel[:, 12:15] ** 2).sum(dim=-1)
         pen_slip = 0.26 * torch.clamp(slip2, max=1.8)
         pen_head = 0.020 * torch.clamp(neck_dq2 * 0.04, max=2.0)
         pen_sm = 0.08 * rate_sq + 0.03 * effort_sq + 0.055 * torch.clamp(qacc_sq / (110.0 * 110.0), max=1.0)
-        task_rew = torch.clamp(0.66 * r_vel + 0.16 * r_yaw + 0.18 * r_upright - pen_lean - pen_slip - pen_head - pen_sm, min=0.0)
+        task_rew = torch.clamp(0.62 * r_vel + 0.14 * r_yaw + 0.24 * r_upright - pen_lean - pen_slip - pen_head - pen_sm, min=0.0)
         task_rew = torch.where(finite, task_rew, torch.zeros_like(task_rew))
         self.ep_task_rew += task_rew
 
