@@ -503,7 +503,7 @@ def main() -> None:
                 args.bin = cand
                 break
     if args.getup_bin is None:
-        for name in ("getup_goal_v3", "getup_goal_v1", "getup_prone_v2", "getup_natural_v7"):
+        for name in ("getup_amp_v1", "getup_goal_v3", "getup_goal_v1", "getup_prone_v2", "getup_natural_v7"):
             cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
             if cand.exists():
                 args.getup_bin = cand

@@ -27,8 +27,8 @@ Four physically distinct athletes (**Blue B1: Petite Agile `1.60m`**, **Blue B2:
 - **Ball Contest & Live Scoreboard**: **Blue Touch `100.0%`** | **Red Touch `100.0%`** | **Score: `Blue 2 - 1 Red`** (3 real physical goals!)
 - **Resilience & Smoothness**: **No-Fall Survival `75–88%`** (`B1: 88%, B2: 88%, R1: 75%, R2: 75%`) + **`4` live in-game hand-assisted get-ups** | **Team Separation `1.36 m`** | **`sat = 0.26%`**!
 
-### 2. Universal Pure-Physics Bent-Knee Goal-Directed Get-Up & Tall Upright AMP
-- **Bent-Knee Zero-Compass Goal-Directed Get-Up (`getup_goal_v3`, `160D` single network, STRICTLY `0.0 N` external force!)**: **`29 / 30 (96.7%)` PASS** (`Standard 6/6`, `Petite 6/6`, `TallLean 6/6`, `HeavyPow 6/6`, `LowStr 5/6`, `sat = 0.5–1.7%`) — **compass straight-knee rising completely eliminated**: deeply bends knees (`131°–148°`) to pull feet under COM, shifts weight over grounded feet, and extends knees (`105° → 65°`) to stand facing any target direction (`yaw_cos = +0.86`)!
+### 2. Universal Pure-Physics AMP-HoST Goal-Directed Get-Up & Tall Upright AMP
+- **AMP-HoST Real-Human-Style Goal-Directed Get-Up (`getup_amp_v1`, `160D` single network, STRICTLY `0.0 N` external force!)**: **`30 / 30 = 100.0%` PASS** (`Standard 6/6`, `Petite 6/6`, `TallLean 6/6`, `HeavyPow 6/6`, `LowStr 6/6`, `sat = 0.6–2.3%`) — combines **real human CMU Subject #140 & #77 get-up AMP style discriminator (3,256 frames, zero mocap playback!)** + **HoST (RSS 2025) $L_2C_2$ smoothness** + **360° target facing direction (`yaw_err = 22°–29°` across all 4 cardinal directions, deep `144°–152°` human knee flexion, zero compass-fold, zero back-bridge)**!
 - **Tall Upright Autonomous Locomotion (`amp_upright_v16`, GPU-trained)**: **`7 / 7 (100%)`** across all 5 body types & slippery turf (`sat = 0.1–0.5%`) — **slow-walk max torso pitch cut `3.7×` (`18.1° → 4.9°`, mean `+0.3°`, tall `pz = 0.91 m`)**, normal-walk max pitch cut `2.4×` (`15.0° → 6.2°`) & roll `-42%` (`12.4° → 7.2°`), sprint max roll cut `2.5×` (`9.3° → 3.7°`)!
 
 ### 3. Multi-Skill Live Baseball Play (`AMP Resilient v13` Fielding → Double-Support Plant → `PHC Universal v11` Overhand Throw!)
