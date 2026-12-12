@@ -73,6 +73,8 @@ def build_getup_obs(
     h_scale: float = 1.0,
     m_scale: float = 1.0,
     s_scale: float = 1.0,
+    goal_yaw: float | None = None,
+    obs_dim: int = 152,
 ) -> np.ndarray:
     ppos = data.qpos[0:3]
     pquat = data.qpos[3:7]
@@ -86,12 +88,17 @@ def build_getup_obs(
     kpts_loc = np.concatenate([m.T @ ((data.site_xpos[sid] - ppos) * inv_h) for sid in site_ids])
     kpts_z = np.array([float(np.clip(data.site_xpos[sid][2] * inv_h, 0.0, 2.2)) for sid in site_ids], dtype=np.float64)
 
-    return np.concatenate([
+    parts = [
         np.array([pz]), local_up, local_lv, local_av,
         data.qpos[7:40], data.qvel[6:39] * 0.1,
         kpts_loc, kpts_z, prev_act,
         np.array([h_scale - 1.0, m_scale - 1.0, s_scale - 1.0]),
-    ]).astype(np.float32)
+    ]
+    if obs_dim >= 160:
+        gy = 0.0 if goal_yaw is None else float(goal_yaw)
+        g_loc = m.T @ np.array([np.cos(gy), np.sin(gy), 0.0], dtype=np.float64)
+        parts.extend([g_loc, np.zeros(5, dtype=np.float64)])
+    return np.concatenate(parts).astype(np.float32)
 
 
 def _euler_zyx_quat(yaw: float, pitch: float, roll: float) -> np.ndarray:
@@ -129,7 +136,7 @@ def build_amp_obs(data, site_ids, prev_act, tgt_yaw, tgt_spd, hs, ms, ss) -> np.
 
 
 def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll: float, z0: float,
-                    hs: float = 1.0, ms: float = 1.0, ss: float = 1.0, amp_pol=None, roll_pol=None, viewer=None) -> dict:
+                    hs: float = 1.0, ms: float = 1.0, ss: float = 1.0, amp_pol=None, roll_pol=None, goal_yaw: float = 0.0, viewer=None) -> dict:
     mujoco.mj_resetData(model, data)
     data.qpos[0:3] = [0.0, 0.0, z0 * hs]
     data.qpos[3:7] = _euler_zyx_quat(0.0, pitch, roll)
@@ -143,8 +150,10 @@ def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll:
     stand_streak = 0
     stood_time = None
     used_hands = False
+    g_obs_dim = int(getup_pol["obs_dim"])
+    use_roll_stage = (roll_pol is not None) and (g_obs_dim < 160)
     m0 = _quat_to_mat(data.qpos[3:7])
-    rolling = (roll_pol is not None) and (float(m0[2, 0]) > 0.45) and (float(data.qpos[2]) / hs < 0.40)
+    rolling = use_roll_stage and (float(m0[2, 0]) > 0.45) and (float(data.qpos[2]) / hs < 0.40)
     roll_streak = 0
     max_bridge_pz = 0.0
     mode = "GETUP"
@@ -154,11 +163,15 @@ def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll:
     for st in range(total_steps):
         t0 = time.perf_counter()
         if mode == "GETUP":
-            obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss)
-            act = np.clip(infer_getw(roll_pol if rolling else getup_pol, obs), -1.0, 1.0)
+            if rolling:
+                obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss, obs_dim=int(roll_pol["obs_dim"]))
+                act = np.clip(infer_getw(roll_pol, obs), -1.0, 1.0)
+            else:
+                obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss, goal_yaw=goal_yaw, obs_dim=g_obs_dim)
+                act = np.clip(infer_getw(getup_pol, obs), -1.0, 1.0)
         else:
-            # Resume autonomous running forward after standing up!
-            obs = build_amp_obs(data, site_ids, prev_act, 0.0, 1.8 * hs, hs, ms, ss)
+            # Resume autonomous running toward goal_yaw after standing up!
+            obs = build_amp_obs(data, site_ids, prev_act, goal_yaw, 1.8 * hs, hs, ms, ss)
             act = np.clip(infer_ampw(amp_pol, obs), -1.0, 1.0)
         prev_act = act
 
@@ -178,7 +191,8 @@ def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll:
         m = _quat_to_mat(data.qpos[3:7])
         fwd_z = float(m[2, 0])
         up_z = float(m[2, 2])
-        if fwd_z > 0.40 and up_z < 0.70:
+        cz = float(data.site_xpos[site_ids[1]][2]) / hs
+        if fwd_z > 0.35 and up_z < 0.72 and cz < pz + 0.16:
             max_bridge_pz = max(max_bridge_pz, pz)
         if rolling:
             roll_streak = (roll_streak + 1) if (fwd_z < -0.45) else 0
@@ -194,7 +208,7 @@ def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll:
             stand_streak = 0
             if mode == "RUN" and (pz < 0.42 or up_z < 0.45):
                 mode = "GETUP"
-                rolling = (roll_pol is not None) and (fwd_z > 0.45) and (pz < 0.40)
+                rolling = use_roll_stage and (fwd_z > 0.45) and (pz < 0.40)
                 roll_streak = 0
 
         if viewer is not None:
@@ -254,8 +268,13 @@ def eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 
             obs = build_amp_obs(data, site_ids, prev_act, 0.0, 2.2 * hs, hs, ms, ss)
             act = np.clip(infer_ampw(amp_pol, obs), -1.0, 1.0)
         else:
-            obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss)
-            act = np.clip(infer_getw(roll_pol if rolling else getup_pol, obs), -1.0, 1.0)
+            g_obs_dim = int(getup_pol["obs_dim"])
+            if rolling and roll_pol is not None and g_obs_dim < 160:
+                obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss, obs_dim=int(roll_pol["obs_dim"]))
+                act = np.clip(infer_getw(roll_pol, obs), -1.0, 1.0)
+            else:
+                obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss, goal_yaw=0.0, obs_dim=g_obs_dim)
+                act = np.clip(infer_getw(getup_pol, obs), -1.0, 1.0)
         prev_act = act
 
         data.xfrc_applied[:] = 0.0
@@ -348,7 +367,7 @@ def main() -> None:
 
     root = Path(__file__).resolve().parents[1]
     if args.getup_bin is None:
-        for name in ("getup_prone_v2", "getup_natural_v7", "getup_pure_v6", "getup_pure_v5"):
+        for name in ("getup_goal_v1", "getup_prone_v2", "getup_natural_v7", "getup_pure_v6", "getup_pure_v5"):
             cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
             if cand.exists():
                 args.getup_bin = cand
@@ -401,8 +420,15 @@ def main() -> None:
                 for pname, pit, rol, z0 in poses:
                     if not viewer.is_running():
                         break
-                    print(f"  [Viewer] {pname} -> Get-Up -> Resume Run...", flush=True)
-                    eval_getup_pose(model, data, site_ids, max_f, getup_pol, pit, rol, z0, 1.0, 1.0, 1.0, amp_pol=amp_pol, roll_pol=roll_pol, viewer=viewer)
+                    if pname == "SupineFaceUp" and int(getup_pol["obs_dim"]) >= 160:
+                        for dlab, gy in [("Feet 0deg", 0.0), ("Left +90deg", 1.57), ("Head 180deg", 3.14)]:
+                            if not viewer.is_running():
+                                break
+                            print(f"  [Viewer] SupineFaceUp (Goal={dlab}) -> Natural Get-Up -> Resume Run...", flush=True)
+                            eval_getup_pose(model, data, site_ids, max_f, getup_pol, pit, rol, z0, 1.0, 1.0, 1.0, amp_pol=amp_pol, roll_pol=roll_pol, goal_yaw=gy, viewer=viewer)
+                    else:
+                        print(f"  [Viewer] {pname} -> Get-Up -> Resume Run...", flush=True)
+                        eval_getup_pose(model, data, site_ids, max_f, getup_pol, pit, rol, z0, 1.0, 1.0, 1.0, amp_pol=amp_pol, roll_pol=roll_pol, goal_yaw=0.0, viewer=viewer)
         return
 
     if args.tackle_test and amp_pol is not None:

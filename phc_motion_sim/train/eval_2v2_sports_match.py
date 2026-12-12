@@ -182,7 +182,7 @@ class MatchAthlete2v2:
             kpts, prev_act, np.array([self.hs - 1.0, self.ms - 1.0, self.ss - 1.0]), goal,
         ]).astype(np.float32)
 
-    def build_getup_obs(self, data: mujoco.MjData, prev_act: np.ndarray) -> np.ndarray:
+    def build_getup_obs(self, data: mujoco.MjData, prev_act: np.ndarray, goal_yaw: float = 0.0, obs_dim: int = 152) -> np.ndarray:
         q0, v0 = self.qpos_adr, self.qvel_adr
         ppos = data.qpos[q0 : q0 + 3]
         pquat = data.qpos[q0 + 3 : q0 + 7]
@@ -194,11 +194,15 @@ class MatchAthlete2v2:
         local_av = data.qvel[v0 + 3 : v0 + 6].copy()
         kpts_loc = np.concatenate([m.T @ ((data.site_xpos[sid] - ppos) * inv_h) for sid in self.site_ids])
         kpts_z = np.array([float(np.clip(data.site_xpos[sid][2] * inv_h, 0.0, 2.2)) for sid in self.site_ids], dtype=np.float64)
-        return np.concatenate([
+        parts = [
             np.array([pz]), local_up, local_lv, local_av,
             data.qpos[q0 + 7 : q0 + 40], data.qvel[v0 + 6 : v0 + 39] * 0.1,
             kpts_loc, kpts_z, prev_act, np.array([self.hs - 1.0, self.ms - 1.0, self.ss - 1.0]),
-        ]).astype(np.float32)
+        ]
+        if obs_dim >= 160:
+            g_loc = m.T @ np.array([np.cos(goal_yaw), np.sin(goal_yaw), 0.0], dtype=np.float64)
+            parts.extend([g_loc, np.zeros(5, dtype=np.float64)])
+        return np.concatenate(parts).astype(np.float32)
 
     def is_fallen(self, data: mujoco.MjData) -> bool:
         q0 = self.qpos_adr
@@ -367,14 +371,18 @@ def run_2v2_match(model, data, athletes: list[MatchAthlete2v2], pol, getup_pol=N
             acts = []
             for idx, a in enumerate(athletes):
                 if getup_pol is not None and in_getup[idx]:
-                    g_obs = a.build_getup_obs(data, pas[idx])
-                    if in_roll[idx] and roll_pol is not None:
+                    g_obs_dim = int(getup_pol["obs_dim"])
+                    to_ball = bxy - xys[idx]
+                    ball_yaw = float(np.arctan2(to_ball[1], to_ball[0]))
+                    if in_roll[idx] and roll_pol is not None and g_obs_dim < 160:
+                        g_obs = a.build_getup_obs(data, pas[idx], obs_dim=int(roll_pol["obs_dim"]))
                         act = np.clip(infer_getw(roll_pol, g_obs), -1.0, 1.0)
                         m_g = _quat_to_mat(data.qpos[a.qpos_adr + 3 : a.qpos_adr + 7])
                         roll_streak[idx] = (roll_streak[idx] + 1) if (float(m_g[2, 0]) < -0.45) else 0
                         if roll_streak[idx] >= 10:
                             in_roll[idx] = False
                     else:
+                        g_obs = a.build_getup_obs(data, pas[idx], goal_yaw=ball_yaw, obs_dim=g_obs_dim)
                         act = np.clip(infer_getw(getup_pol, g_obs), -1.0, 1.0)
                     if a.is_upright_stable(data):
                         up_streak[idx] += 1
@@ -495,7 +503,7 @@ def main() -> None:
                 args.bin = cand
                 break
     if args.getup_bin is None:
-        for name in ("getup_prone_v2", "getup_natural_v7", "getup_pure_v6", "getup_pure_v5"):
+        for name in ("getup_goal_v1", "getup_prone_v2", "getup_natural_v7", "getup_pure_v6", "getup_pure_v5"):
             cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
             if cand.exists():
                 args.getup_bin = cand

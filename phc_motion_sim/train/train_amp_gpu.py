@@ -77,6 +77,9 @@ class GpuAmpEnv:
             [mujoco.mj_name2id(self.mjm, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES],
             dtype=torch.long, device=device,
         )
+        self.chest_sid = int(self.site_ids[1].item())
+        self.rf_sid = int(self.site_ids[7].item())
+        self.lf_sid = int(self.site_ids[9].item())
         self.rf_bid = mujoco.mj_name2id(self.mjm, mujoco.mjtObj.mjOBJ_BODY, "r_foot")
         self.lf_bid = mujoco.mj_name2id(self.mjm, mujoco.mjtObj.mjOBJ_BODY, "l_foot")
         self.max_force = torch.tensor(self.mjm.actuator_forcerange[:, 1], dtype=torch.float32, device=device).clamp(min=1.0)
@@ -307,8 +310,8 @@ class GpuAmpEnv:
         self.ep_qacc_sum += torch.sqrt(qacc_sq + 1e-8)
         self.ep_steps += 1
 
-        rf = self.site_xpos[:, self.site_ids[7]]
-        lf = self.site_xpos[:, self.site_ids[9]]
+        rf = self.site_xpos[:, self.rf_sid]
+        lf = self.site_xpos[:, self.lf_sid]
         min_fz = torch.minimum(rf[:, 2], lf[:, 2])
         slip2 = torch.zeros(self.N, dtype=torch.float32, device=self.device)
         r_down = rf[:, 2] < (min_fz + 0.025)
@@ -334,7 +337,7 @@ class GpuAmpEnv:
         r_yaw = 0.35 * torch.clamp(1.0 - yaw_err / np.pi, min=0.0) + 0.65 * torch.exp(-4.5 * yaw_err * yaw_err)
 
         # Natural upright human torso posture (pelvis->chest verticality + zero chronic side-lean when not actively shoved)
-        torso_vec = self.site_xpos[:, self.site_ids[1]] - self.qpos[:, 0:3]
+        torso_vec = self.site_xpos[:, self.chest_sid] - self.qpos[:, 0:3]
         torso_up = torso_vec[:, 2] / torch.linalg.norm(torso_vec, dim=-1).clamp(min=1e-4)
         r_upright = (
             0.55 * torch.exp(-14.0 * torch.clamp(0.985 - torso_up, min=0.0) ** 2)
