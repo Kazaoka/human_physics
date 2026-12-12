@@ -40,7 +40,6 @@ phc_motion_sim/train/checkpoints/*
 !phc_motion_sim/train/checkpoints/phc_dance_v11/
 !phc_motion_sim/train/checkpoints/phc_universal_v11/
 !phc_motion_sim/train/checkpoints/phc_universal_v12/
-!phc_motion_sim/train/checkpoints/amp_resilient_v11/
-!phc_motion_sim/train/checkpoints/amp_pro_v10/
+!phc_motion_sim/train/checkpoints/amp_resilient_v12/
 !phc_motion_sim/train/checkpoints/amp_athletic_v7/
-!phc_motion_sim/train/checkpoints/getup_pure_v5/
+!phc_motion_sim/train/checkpoints/getup_pure_v6/

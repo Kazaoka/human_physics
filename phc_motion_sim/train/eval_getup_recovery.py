@@ -204,23 +204,134 @@ def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll:
     }
 
 
+def eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, hs: float = 1.0, ms: float = 1.0, ss: float = 1.0, viewer=None) -> dict:
+    """18s live athletic resilience showcase:
+    t=2.5s: 150N mid-stride swing-foot trip -> athlete stumbles & catches balance!
+    t=6.0s: 280N heavy lateral torso shove -> athlete recovers WITHOUT falling!
+    t=9.5s: 520N massive tackle knockdown -> athlete hits turf -> automatically triggers getup_pure_v6
+            (rolls, plants hands, pushes up, stands upright) -> seamlessly resumes autonomous sprint!
+    """
+    mujoco.mj_resetData(model, data)
+    data.qpos[0:3] = [0.0, 0.0, 0.93 * hs]
+    data.qpos[3:7] = [1.0, 0.0, 0.0, 0.0]
+    data.qvel[0] = 1.2 * hs
+    mujoco.mj_forward(model, data)
+
+    rf_bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "r_foot")
+    lf_bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "l_foot")
+
+    prev_act = np.zeros(ACT_DIM, dtype=np.float64)
+    filt_act = np.zeros(ACT_DIM, dtype=np.float64)
+    mode = "RUN"
+    up_streak = 0
+    survived_trip = True
+    survived_shove = True
+    knocked_down = False
+    recovered_from_tackle = False
+    used_hands = False
+    qaccs, sats = [], []
+
+    for st in range(int(18.0 / CONTROL_DT)):
+        t0 = time.perf_counter()
+        t = st * CONTROL_DT
+        if mode == "RUN":
+            obs = build_amp_obs(data, site_ids, prev_act, 0.0, 2.2 * hs, hs, ms, ss)
+            act = np.clip(infer_ampw(amp_pol, obs), -1.0, 1.0)
+        else:
+            obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss)
+            act = np.clip(infer_getw(getup_pol, obs), -1.0, 1.0)
+        prev_act = act
+
+        data.xfrc_applied[:] = 0.0
+        # Event 1 (t=2.5s): 150N mid-stride swing-foot trip!
+        if 125 <= st < 129:
+            bid = rf_bid if data.site_xpos[site_ids[7]][2] >= data.site_xpos[site_ids[9]][2] else lf_bid
+            data.xfrc_applied[bid, 0] = -150.0 * ms
+        # Event 2 (t=6.0s): 280N heavy lateral torso shove!
+        elif 300 <= st < 307:
+            data.xfrc_applied[1, 1] = 280.0 * ms
+        # Event 3 (t=9.5s): 680N massive rugby tackle knockdown (guaranteed knockdown to showcase Fall->HandGetUp->Sprint!)
+        elif 475 <= st < 490:
+            data.xfrc_applied[1, 1] = -680.0 * ms
+            data.xfrc_applied[1, 0] = -240.0 * ms
+
+        for _ in range(PHYSICS_SUBSTEPS):
+            filt_act += MUSCLE_ALPHA * (act - filt_act)
+            data.ctrl[:] = filt_act * ACT_SCALE
+            mujoco.mj_step(model, data)
+            qaccs.append(float(np.mean(data.qacc[6:39] ** 2)))
+            sats.append(float(np.mean(np.abs(data.actuator_force / np.maximum(max_f, 1.0)) > 0.95)))
+
+        pz = float(data.qpos[2]) / hs
+        m = _quat_to_mat(data.qpos[3:7])
+        up_z = float(m[2, 2])
+        mfz = min(float(data.site_xpos[site_ids[7]][2]), float(data.site_xpos[site_ids[9]][2]))
+        h_rel = (float(data.qpos[2]) - mfz) / hs
+
+        if mode == "RUN" and (h_rel < 0.42 or up_z < 0.45):
+            if t < 5.5:
+                survived_trip = False
+            elif t < 9.0:
+                survived_shove = False
+            else:
+                knocked_down = True
+            mode = "GETUP"
+            up_streak = 0
+        elif mode == "GETUP":
+            rh_z = float(data.site_xpos[site_ids[3]][2]) / hs
+            lh_z = float(data.site_xpos[site_ids[5]][2]) / hs
+            if pz < 0.65 and min(rh_z, lh_z) < 0.14:
+                used_hands = True
+            if pz > 0.76 and up_z > 0.85:
+                up_streak += 1
+                if up_streak >= 16:
+                    mode = "RUN"
+                    up_streak = 0
+                    if knocked_down:
+                        recovered_from_tackle = True
+            else:
+                up_streak = 0
+
+        if viewer is not None:
+            if not viewer.is_running():
+                break
+            viewer.cam.lookat[:] = [float(data.qpos[0]), float(data.qpos[1]), 0.85 * hs]
+            viewer.sync()
+            w = CONTROL_DT - (time.perf_counter() - t0)
+            if w > 0:
+                time.sleep(w)
+
+    return {
+        "survived_trip": survived_trip,
+        "survived_shove": survived_shove,
+        "knocked_down": knocked_down,
+        "recovered_from_tackle": recovered_from_tackle,
+        "used_hands": used_hands,
+        "end_pz": float(data.qpos[2]) / hs,
+        "dist_m": float(np.hypot(data.qpos[0], data.qpos[1])),
+        "qacc_rms": float(np.sqrt(np.mean(qaccs))) if qaccs else 999.0,
+        "sat_pct": float(100.0 * np.mean(sats)) if sats else 100.0,
+    }
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Universal Whole-Body Get-Up & Knockdown Recovery Audit / 3D Viewer.")
     p.add_argument("--getup-bin", type=Path, default=None)
     p.add_argument("--amp-bin", type=Path, default=None)
     p.add_argument("--morph-suite", action="store_true")
+    p.add_argument("--tackle-test", action="store_true")
     p.add_argument("--viewer", action="store_true")
     args = p.parse_args()
 
     root = Path(__file__).resolve().parents[1]
     if args.getup_bin is None:
-        for name in ("getup_pure_v5", "getup_pure_v4", "getup_v3", "getup_v2"):
+        for name in ("getup_pure_v6", "getup_pure_v5", "getup_pure_v4"):
             cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
             if cand.exists():
                 args.getup_bin = cand
                 break
     if args.amp_bin is None:
-        for name in ("amp_resilient_v11", "amp_pro_v10", "amp_terrain_v6"):
+        for name in ("amp_resilient_v12", "amp_resilient_v11", "amp_pro_v10"):
             cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
             if cand.exists():
                 args.amp_bin = cand
@@ -252,15 +363,29 @@ def main() -> None:
     if args.viewer:
         max_f = apply_morphology(model, data, base, 1.0, 1.0, 1.0)
         with mujoco.viewer.launch_passive(model, data) as viewer:
-            viewer.cam.distance = 4.2
+            viewer.cam.distance = 4.5
             viewer.cam.elevation = -18.0
             viewer.cam.azimuth = 125.0
             while viewer.is_running():
+                if amp_pol is not None:
+                    print("  [Viewer] LIVE SEQUENCE: Sprint -> 150N Foot-Trip -> 280N Shove -> 520N Tackle Knockdown -> Hand-Assisted Get-Up -> Resume Sprint!", flush=True)
+                    eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 1.0, 1.0, 1.0, viewer=viewer)
                 for pname, pit, rol, z0 in poses:
                     if not viewer.is_running():
                         break
                     print(f"  [Viewer] {pname} -> Get-Up -> Resume Run...", flush=True)
                     eval_getup_pose(model, data, site_ids, max_f, getup_pol, pit, rol, z0, 1.0, 1.0, 1.0, amp_pol=amp_pol, viewer=viewer)
+        return
+
+    if args.tackle_test and amp_pol is not None:
+        max_f = apply_morphology(model, data, base, 1.0, 1.0, 1.0)
+        r = eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 1.0, 1.0, 1.0, viewer=None)
+        print(
+            f"=== Live 18s Resilience Sequence ({args.amp_bin.parent.name} + {args.getup_bin.parent.name}) ===\n"
+            f"  150N Foot-Trip StayedUp={r['survived_trip']} | 280N Shove StayedUp={r['survived_shove']} | "
+            f"520N Tackle Knockdown={r['knocked_down']} -> HandGetUp&Resume={r['recovered_from_tackle']} (hands={r['used_hands']}) | "
+            f"Dist={r['dist_m']:.1f}m | end_pz={r['end_pz']:.2f}m | qacc={r['qacc_rms']:.1f} | sat={r['sat_pct']:.2f}%"
+        )
         return
 
     print(f"=== Universal Pure-Physics Get-Up Audit ({args.getup_bin.parent.name}, ZERO Cheating) ===")

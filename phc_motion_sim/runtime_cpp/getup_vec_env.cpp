@@ -278,13 +278,28 @@ struct GetUpEnv {
         cur_obs[oi++] = static_cast<float>(s_scale - 1.0);
     }
 
+    void set_floor_slope(double pitch_rad, double roll_rad) {
+        const double cy = std::cos(0.5 * pitch_rad), sy = std::sin(0.5 * pitch_rad);
+        const double cx = std::cos(0.5 * roll_rad),  sx = std::sin(0.5 * roll_rad);
+        model->geom_quat[0] = cy * cx;
+        model->geom_quat[1] = cy * sx;
+        model->geom_quat[2] = sy * cx;
+        model->geom_quat[3] = -sy * sx;
+    }
+
     void reset(const MjApi& api, int stage, bool morph_rand) {
         api.resetData(model, data);
         if (morph_rand) {
-            if (rand01() < 0.25) {
+            if (rand01() < 0.20) {
                 apply_morphology(api, 1.0, 1.0, 1.0, 1.0);
+                set_floor_slope(0.0, 0.0);
             } else {
-                apply_morphology(api, rand_range(0.88, 1.12), rand_range(0.72, 1.35), rand_range(0.75, 1.30), rand_range(0.55, 1.30));
+                apply_morphology(api, rand_range(0.88, 1.12), rand_range(0.72, 1.35), rand_range(0.75, 1.30), rand_range(0.45, 1.30));
+                if (stage >= 2 && rand01() < 0.40) {
+                    set_floor_slope(rand_range(-5.0, 5.0) * (kPi / 180.0), rand_range(-4.0, 4.0) * (kPi / 180.0));
+                } else {
+                    set_floor_slope(0.0, 0.0);
+                }
             }
         }
 
@@ -515,13 +530,12 @@ struct GetUpEnv {
             stand_streak = 0;
         }
 
-        // 5. Height-adaptive smoothness: tiny penalty while pushing off floor (pz < 0.65) so agent uses full arm/leg push-up power,
-        //    then smooth calm regularization once upright!
-        const double sm_scale   = (pz < 0.65) ? ((stage >= 2) ? 0.20 : 0.05) : ((stage >= 2) ? 1.0 : 0.45);
-        const double pen_rate   = sm_scale * 0.07 * (rate_sq / kJointDof);
-        const double pen_effort = sm_scale * 0.025 * effort_sq;
-        const double pen_qacc   = sm_scale * 0.045 * std::min(1.0, qacc_sq / (110.0 * 110.0));
-        const double pen_av     = sm_scale * 0.020 * std::min(2.0, av2 * 0.04);
+        // 5. Height-adaptive smoothness: Stage 2 enforces ultra-smooth, low-tremor, human-like get-up!
+        const double sm_scale   = (pz < 0.65) ? ((stage >= 2) ? 0.35 : 0.05) : ((stage >= 2) ? 1.35 : 0.45);
+        const double pen_rate   = sm_scale * 0.08 * (rate_sq / kJointDof);
+        const double pen_effort = sm_scale * 0.03 * effort_sq;
+        const double pen_qacc   = sm_scale * 0.06 * std::min(1.0, qacc_sq / (100.0 * 100.0));
+        const double pen_av     = sm_scale * 0.025 * std::min(2.0, av2 * 0.04);
         const double rew = std::max(0.0, r_rise + r_hand + r_com + r_stand - pen_rate - pen_effort - pen_qacc - pen_av);
 
         ep_rew += rew;

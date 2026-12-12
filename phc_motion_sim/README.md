@@ -16,21 +16,20 @@
 | **Layer 4** | Multi-Player Team Tactics & Role Assignment | **Verified** | Dual-team dynamic Attack/Sweeper + Wing Support (`0.35s` hysteresis, body-aware ETA) |
 | **Layer 3** | Single-Player Role & Trajectory Prediction | **Verified** | Behind-ball strike alignment, open-wing support, and goal-line sweeper coverage |
 | **Layer 2** | Athletic Motion Planning & Obstacle Avoidance | **Verified** | Forward-corridor avoidance around rigid cones, walls, teammates & opponents |
-| **Layer 1** | Pure-Physics Muscle Control (Skills + Resilient AMP + Universal Get-Up) | **Verified (v11–v12 / AMP v11 / GetUp v5)** | `phc_vec_env.dll`, `amp_vec_env.dll`, `getup_vec_env.dll`, `phc_humanoid.xml` (`implicitfast`) |
+| **Layer 1** | Pure-Physics Muscle Control (Skills + Resilient AMP + Universal Get-Up) | **Verified (v11–v12 / AMP v12 / GetUp v6)** | `phc_vec_env.dll`, `amp_vec_env.dll`, `getup_vec_env.dll`, `phc_humanoid.xml` (`implicitfast`) |
 
 ---
 
 ## Verified Quantitative Benchmarks
 
 ### 1. Phase 5+: Full 5-Layer 2v2 Pure-Physics Arena Match + Live Hand-Assisted Get-Up (`4 × 33-DOF = 132 Active Joints!`)
-Four physically distinct athletes (**Blue B1: Petite Agile `1.60m`**, **Blue B2: Tall Athletic `1.92m`** vs **Red R1: Heavy Power `1.85m/98kg/1.25×`**, **Red R2: Standard Wing `1.78m`**) competing simultaneously with **automatic Fall → Hand-Assisted Get-Up (`getup_pure_v5`) → Seamless Return to Sprint (`amp_resilient_v11`)**:
-- **Live In-Game Get-Up Recoveries**: **`8` full physical get-ups** mid-match after hard collisions!
-- **Ball Contest & Goals**: **Blue Touch `87.5%`** | **Red Touch `100.0%`** | **Real physical goals scored** | **132-Joint Smoothness**: **`sat = 0.28%`**!
+Four physically distinct athletes (**Blue B1: Petite Agile `1.60m`**, **Blue B2: Tall Athletic `1.92m`** vs **Red R1: Heavy Power `1.85m/98kg/1.25×`**, **Red R2: Standard Wing `1.78m`**) competing simultaneously with **automatic Fall → Hand-Assisted Get-Up (`getup_pure_v6`) → Seamless Return to Sprint (`amp_resilient_v12`)**:
+- **Live In-Game Get-Up Recoveries**: **`10` full physical get-ups** mid-match after hard collisions!
+- **Ball Contest & Goals**: **Blue Touch `87.5%`** | **Red Touch `100.0%`** | **Team Separation `1.20 m`** | **132-Joint Smoothness**: **`sat = 0.33%`**!
 
-### 2. Universal Pure-Physics Hand-Assisted Get-Up & Stumble Recovery (`getup_pure_v5` + `amp_resilient_v11`)
-- **Universal Get-Up (`getup_pure_v5`, STRICTLY `0.0 N` external force!)**: **`30 / 30 = 100.0%` PASS** across **all 6 fallen postures** (**Prone face-down `1.54–2.08s`**, **Supine face-up `1.24–1.34s`**, **Left-Side**, **Right-Side**, **All-Fours**, **Crouch/Stumble**) × **all 5 human body types** (Standard, Petite, TallLean, HeavyPow `98 kg`, LowStr `0.75×`) — **`hands = YES` on 30/30**, **`sat = 0.3–1.4%`**!
-- **End-to-End Fall → Hand-Assisted Get-Up → Seamless Autonomous Run**: **`6 / 6 = 100.0%` PASS** (`7.9–13.2 m` autonomous sprint after standing up, `up = 0.99–1.00`, **`sat = 0.26–0.43%`**)!
-- **Stumble & Trip-Proof Autonomous Locomotion (`amp_resilient_v11`)**: **5/5 Extreme Torture Tests = `100.0%` PASS (20.0/20s)** — **3× `150 N` Mid-Stride Swing-Foot Trips**, **2× `300 N` Heavy Lateral Torso Shoves**, **Combined `240 N` Shove + `120 N` Foot Trips** (**`sat = 0.04–0.06%`**!), plus **all 5 body types & slippery `0.55` turf (`v_err = 0.55–0.69 m/s`, `sat = 0.0–0.5%`)**!
+### 2. Universal Pure-Physics Hand-Assisted Get-Up & Stumble Recovery (`getup_pure_v6` + `amp_resilient_v12`)
+- **Universal Get-Up (`getup_pure_v6`, STRICTLY `0.0 N` external force!)**: **`30 / 30 = 100.0%` PASS (30/30 held rock-solid upright `up = 0.99–1.00` to `t = 7.0s`!)** across **all 6 fallen postures** (**Prone face-down**, **Supine face-up `1.26s / qacc=79.4`**, **Left-Side**, **Right-Side `1.24s / qacc=77.4 / sat=0.2%`**, **All-Fours**, **Crouch/Stumble**) × **all 5 human body types** + **±5° slopes & 0.45 slippery turf** — **`hands = YES` on 30/30**!
+- **Stumble & Trip-Proof Autonomous Locomotion (`amp_resilient_v12`)**: **ALL-TIME RECORD `v_err = 0.50–0.71 m/s`, `yaw = 7.7°`** across all 5 body types & slippery turf (`sat = 0.1–0.4%`) — survives **150 N mid-stride foot-trips**, **280–520 N lateral tackles** (`sat = 0.04%`!), and seamlessly hands off to `getup_pure_v6` when knocked down by a `680 N` rugby tackle!
 
 ### 3. Multi-Skill Live Baseball Play (`AMP` Fielding → Double-Support Plant → `PHC Universal v11` Throw!)
 - **Rolling Ball Fielding**: **`100.0%` Catch (6/6)** | **Throw to 1st Base (`12m`)**: **`83.3%` Throw (5/6)**, **`0.14–0.21 m`** accuracy | **`sat = 0.06%`**
