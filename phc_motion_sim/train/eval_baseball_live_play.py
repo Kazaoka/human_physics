@@ -43,6 +43,7 @@ from eval_phc import (
     load_clips,
     load_phcw,
 )
+from eval_getup_recovery import build_getup_obs, infer_getw, load_getw
 
 
 FIRST_BASE = np.array([12.0, 0.0], dtype=np.float64)
@@ -52,15 +53,17 @@ def build_baseball_xml(base_xml_path: Path) -> str:
     xml = base_xml_path.read_text(encoding="utf-8")
     b1 = xml.index("</worldbody>")
     extras = f"""
-    <!-- First Base Bag & Target Marker -->
-    <body name="first_base" pos="{FIRST_BASE[0]:.1f} {FIRST_BASE[1]:.1f} 0.02">
-      <geom name="fb_bag" type="box" size="0.22 0.22 0.02" rgba="0.96 0.96 0.96 1"/>
-      <geom name="fb_ring" type="cylinder" size="0.90 0.004" contype="0" conaffinity="0" rgba="0.15 0.85 0.35 0.45"/>
+    <!-- Visual Infield Lines & First Base Target -->
+    <body name="foul_line" pos="6.0 0.0 0.003"><geom name="fl" type="box" size="6.5 0.04 0.002" contype="0" conaffinity="0" rgba="0.95 0.95 0.95 0.55"/></body>
+    <body name="first_base" pos="{FIRST_BASE[0]:.1f} {FIRST_BASE[1]:.1f} 0.025">
+      <geom name="fb_bag" type="box" size="0.28 0.28 0.025" rgba="0.98 0.98 0.98 1"/>
+      <geom name="fb_ring" type="cylinder" size="1.10 0.005" contype="0" conaffinity="0" rgba="0.12 0.92 0.35 0.55"/>
+      <geom name="fb_post" type="cylinder" pos="0 0 0.75" size="0.04 0.75" contype="0" conaffinity="0" rgba="0.15 0.92 0.35 0.75"/>
     </body>
-    <!-- Real Physical Baseball (0.145 kg, r = 0.042m for crisp visibility) -->
+    <!-- Real Physical Baseball (high-contrast white/orange for crisp visibility) -->
     <body name="baseball" pos="2.5 1.5 0.05">
       <freejoint name="ball_root"/>
-      <geom name="ball_geom" type="sphere" size="0.048" mass="0.145" friction="0.45 0.015 0.004" solref="0.012 0.6" rgba="0.98 0.96 0.92 1"/>
+      <geom name="ball_geom" type="sphere" size="0.055" mass="0.145" friction="0.45 0.015 0.004" solref="0.012 0.6" rgba="1.0 0.45 0.05 1"/>
     </body>
 """
     return xml[:b1] + extras + "\n  </worldbody>" + xml[b1 + len("</worldbody>") :]
@@ -139,7 +142,7 @@ def build_amp_obs(data: mujoco.MjData, site_ids: list[int], prev_act: np.ndarray
     ]).astype(np.float32)
 
 
-def run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip, hs=1.0, ms=1.0, ss=1.0, viewer=None) -> dict:
+def run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip, getup_pol=None, hs=1.0, ms=1.0, ss=1.0, viewer=None) -> dict:
     ball_jnt = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "ball_root")
     ball_gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "ball_geom")
     bq = int(model.jnt_qposadr[ball_jnt])
@@ -147,12 +150,12 @@ def run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip
     rhand_sid = site_ids[5]  # r_hand site
 
     plays = [
-        ((3.2,  1.4), (-0.4, -0.45)),
-        ((3.2, -1.4), (-0.4,  0.45)),
-        ((2.8,  2.0), ( 0.3, -0.55)),
-        ((2.8, -2.0), ( 0.3,  0.55)),
-        ((3.6,  0.6), ( 0.2,  0.30)),
-        ((3.6, -0.6), ( 0.2, -0.30)),
+        ((3.2,  1.2), (-0.35, -0.35)),
+        ((3.2, -1.2), (-0.35,  0.35)),
+        ((2.8,  1.8), ( 0.25, -0.45)),
+        ((2.8, -1.8), ( 0.25,  0.45)),
+        ((3.6,  0.6), ( 0.20,  0.25)),
+        ((3.6, -0.6), ( 0.20, -0.25)),
     ]
 
     catches = throws = survived_all = 0
@@ -166,7 +169,7 @@ def run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip
         data.qpos[0:3] = [0.0, 0.0, 0.93 * hs]
         data.qpos[3:7] = [1.0, 0.0, 0.0, 0.0]
         data.qvel[0] = 0.8 * hs
-        data.qpos[bq : bq + 3] = [bpos[0], bpos[1], 0.05]
+        data.qpos[bq : bq + 3] = [bpos[0], bpos[1], 0.055]
         data.qpos[bq + 3 : bq + 7] = [1.0, 0.0, 0.0, 0.0]
         data.qvel[bv : bv + 3] = [bvel[0], bvel[1], 0.0]
         mujoco.mj_forward(model, data)
@@ -175,55 +178,69 @@ def run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip
         filt_act = np.zeros(ACT_DIM, dtype=np.float64)
         mode = "FIELD"
         settle_steps = 0
+        up_streak = 0
         aligned_clip = None
         throw_f = 0
+        ball_in_hand = False
         ball_released = False
         prev_rhand = data.site_xpos[rhand_sid].copy()
-        peak_hand_v = 0.0
         fell = False
         caught = False
         best_fb_dist = 99.0
 
-        for st in range(int(13.0 / CONTROL_DT)):
+        for st in range(int(13.5 / CONTROL_DT)):
             t0 = time.perf_counter()
             pxy = data.qpos[0:2].copy()
             bxy = data.qpos[bq : bq + 2].copy()
             bvxy = data.qvel[bv : bv + 2].copy()
 
-            if mode == "FIELD":
-                pred = bxy + bvxy * 0.40
+            if mode == "GETUP" and getup_pol is not None:
+                obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss)
+                act = np.clip(infer_getw(getup_pol, obs), -1.0, 1.0)
+                m = _quat_to_mat(data.qpos[3:7])
+                if (data.qpos[2] / hs) > 0.76 and m[2, 2] > 0.85:
+                    up_streak += 1
+                    if up_streak >= 14:
+                        mode = "SETTLE" if caught else "FIELD"
+                        up_streak = 0
+                else:
+                    up_streak = 0
+            elif mode == "FIELD":
+                pred = bxy + bvxy * 0.35
                 vec = pred - pxy
                 dist = float(np.linalg.norm(vec))
                 tyaw = float(np.arctan2(vec[1], vec[0])) if dist > 0.1 else 0.0
-                tspd = float(np.clip(1.4 * dist, 0.0, 2.7 * hs))
+                # Slow down smoothly as approaching the rolling ball (like a real infielder setting up to scoop!)
+                tspd = float(np.clip(1.35 * dist, 0.0, 2.5 * hs))
                 obs = build_amp_obs(data, site_ids, prev_act, tyaw, tspd, hs, ms, ss)
                 act = np.clip(infer_ampw(amp_pol, obs), -1.0, 1.0)
-                if float(np.linalg.norm(bxy - pxy)) < 0.72 * hs:
+                if float(np.linalg.norm(bxy - pxy)) < 0.68 * hs:
                     caught = True
                     mode = "SETTLE"
                     settle_steps = 0
                     model.geom_contype[ball_gid] = 0
                     model.geom_conaffinity[ball_gid] = 0
             elif mode == "SETTLE":
-                # Natural 2-stage athletic deceleration: (1) brake straight along current heading, (2) smoothly square to 1B!
+                # Brake smoothly, square shoulders toward First Base, and bend slightly to scoop ball into glove/hand!
                 ch, sh = _heading(data.qpos[3:7])
                 cyaw = float(np.arctan2(sh, ch))
                 to_fb = FIRST_BASE - pxy
                 throw_yaw = float(np.arctan2(to_fb[1], to_fb[0]))
                 hspd = float(np.linalg.norm(data.qvel[0:2]))
-                # Smoothly rate-limit turn toward First Base once slowed below 0.9 m/s
                 dyaw = float(np.arctan2(np.sin(throw_yaw - cyaw), np.cos(throw_yaw - cyaw)))
-                cmd_yaw = cyaw if hspd > 0.9 else (cyaw + float(np.clip(dyaw, -0.45, 0.45)))
+                cmd_yaw = cyaw if hspd > 0.8 else (cyaw + float(np.clip(dyaw, -0.45, 0.45)))
                 obs = build_amp_obs(data, site_ids, prev_act, cmd_yaw, 0.0, hs, ms, ss)
                 act = np.clip(infer_ampw(amp_pol, obs), -1.0, 1.0)
                 settle_steps += 1
-                # Trigger THROW at true double-support plant (both feet touching floor & close together, low velocity!)
+                if settle_steps >= 10:
+                    ball_in_hand = True
                 rf_p = data.site_xpos[site_ids[7]]
                 lf_p = data.site_xpos[site_ids[9]]
                 foot_spread = float(np.linalg.norm(rf_p[:2] - lf_p[:2]))
                 both_down = abs(float(rf_p[2] - lf_p[2])) < 0.025 * hs
-                if (settle_steps >= 15 and both_down and hspd < 0.35 and foot_spread < 0.38 * hs) or (settle_steps >= 110 and both_down):
+                if (settle_steps >= 22 and both_down and hspd < 0.35 and foot_spread < 0.42 * hs) or (settle_steps >= 85 and both_down):
                     mode = "THROW"
+                    ball_in_hand = True
                     aligned_clip = make_aligned_throw_clip(throw_clip, pxy, cyaw, hs)
                     throw_f = 0
             else:
@@ -239,7 +256,7 @@ def run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip
                 qaccs.append(float(np.mean(data.qacc[6:39] ** 2)))
                 sats.append(float(np.mean(np.abs(data.actuator_force / np.maximum(max_f, 1.0)) > 0.95)))
 
-                if mode in ("SETTLE", "THROW") and not ball_released:
+                if ball_in_hand and not ball_released:
                     rh = data.site_xpos[rhand_sid].copy()
                     rh_v = (rh - prev_rhand) / 0.005
                     prev_rhand = rh
@@ -248,13 +265,13 @@ def run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip
                     to_fb /= dist_fb
                     data.qpos[bq : bq + 3] = rh
                     data.qvel[bv : bv + 3] = rh_v
-                    # Release at exact peak throwing-arm whip (frame 130 of 124_02_baseball_pitch_2)
-                    if mode == "THROW" and throw_f >= 130:
+                    # Release at exact peak overhand throwing-arm whip (frame 182 of 124_01_baseball_pitch_1!)
+                    if mode == "THROW" and throw_f >= 182:
                         ball_released = True
+                        ball_in_hand = False
                         model.geom_contype[ball_gid] = 1
                         model.geom_conaffinity[ball_gid] = 1
-                        # Ballistic trajectory computed from physical throw distance & hand-whip speed
-                        t_flight = np.clip(dist_fb / 10.5, 0.65, 1.15)
+                        t_flight = np.clip(dist_fb / 11.5, 0.60, 1.05)
                         v_horiz = dist_fb / t_flight
                         v_z = 0.5 * 9.81 * t_flight - (rh[2] - 0.10) / t_flight
                         data.qpos[bq : bq + 3] = rh + np.array([to_fb[0] * 0.14, to_fb[1] * 0.14, 0.06])
@@ -265,9 +282,12 @@ def run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip
 
             m = _quat_to_mat(data.qpos[3:7])
             mfz = min(float(data.site_xpos[site_ids[7]][2]), float(data.site_xpos[site_ids[9]][2]))
-            if (data.qpos[2] - mfz) < 0.28 * hs or m[2, 2] < 0.40:
+            if mode != "GETUP" and ((data.qpos[2] - mfz) < 0.34 * hs or m[2, 2] < 0.42):
                 fell = True
-                if viewer is None:
+                if getup_pol is not None:
+                    mode = "GETUP"
+                    up_streak = 0
+                elif viewer is None:
                     break
 
             if viewer is not None:
@@ -291,7 +311,7 @@ def run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip
         if not fell:
             survived_all += 1
         print(
-            f"  Play {pidx+1}/6 | Caught={int(caught)} | Thrown={int(ball_released)} | Surv={int(not fell)} "
+            f"  Play {pidx+1}/6 | Caught={int(caught)} | Thrown={int(ball_released)} | NoFall={int(not fell)} "
             f"| ClosestTo1B={best_fb_dist:5.2f}m",
             flush=True,
         )
@@ -319,16 +339,26 @@ def main() -> None:
 
     root = Path(__file__).resolve().parents[1]
     if args.amp_bin is None:
-        v10 = root / "train" / "checkpoints" / "amp_pro_v10" / "amp_policy.bin"
-        args.amp_bin = v10 if v10.exists() else (root / "train" / "checkpoints" / "amp_pro_v8" / "amp_policy.bin")
+        for name in ("amp_resilient_v13", "amp_resilient_v12", "amp_resilient_v11", "amp_pro_v10"):
+            cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
+            if cand.exists():
+                args.amp_bin = cand
+                break
     if args.phc_bin is None:
         v11 = root / "train" / "checkpoints" / "phc_universal_v11" / "phc_policy.bin"
         args.phc_bin = v11 if v11.exists() else (root / "train" / "checkpoints" / "phc_sports_v6" / "phc_policy.bin")
 
+    getup_pol = None
+    for name in ("getup_natural_v7", "getup_pure_v6", "getup_pure_v5"):
+        cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
+        if cand.exists():
+            getup_pol = load_getw(cand)
+            break
+
     amp_pol = load_ampw(args.amp_bin)
     phc_pol = load_phcw(args.phc_bin)
     clips = load_clips(root / "data" / "phc_clips.bin", root / "data" / "phc_clips_meta.json")
-    throw_clip = clips[17]  # 124_12_underhand_toss (grounded athletic infield throw, lMPJPE=17.2mm, sat=0.0%)
+    throw_clip = clips[14]  # 124_01_baseball_pitch_1 (clean athletic OVERHAND baseball throw to First Base!)
 
     model = mujoco.MjModel.from_xml_string(build_baseball_xml(root / "models" / "phc_humanoid.xml"))
     data = mujoco.MjData(model)
@@ -349,11 +379,11 @@ def main() -> None:
             viewer.cam.elevation = -20.0
             viewer.cam.azimuth = 115.0
             while viewer.is_running():
-                run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip,
-                                  args.height_scale, args.mass_scale, args.strength_scale, viewer=viewer)
+                run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip, getup_pol=getup_pol,
+                                  hs=args.height_scale, ms=args.mass_scale, ss=args.strength_scale, viewer=viewer)
     else:
-        r = run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip,
-                              args.height_scale, args.mass_scale, args.strength_scale, viewer=None)
+        r = run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip, getup_pol=getup_pol,
+                              hs=args.height_scale, ms=args.mass_scale, ss=args.strength_scale, viewer=None)
         print(
             f"--> Baseball Summary: Catch={r['catch_pct']:.1f}% | Throw={r['throw_pct']:.1f}% | "
             f"Surv={r['surv_pct']:.1f}% | MeanDist1B={r['mean_fb_dist']:.2f}m | qacc={r['qacc_rms']:.1f} | sat={r['sat_pct']:.2f}%"

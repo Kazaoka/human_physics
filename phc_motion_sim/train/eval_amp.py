@@ -251,7 +251,7 @@ def main() -> None:
         with mujoco.viewer.launch_passive(model, data) as v:
             v.cam.azimuth = 135.0; v.cam.elevation = -16.0; v.cam.distance = 3.8
             while v.is_running():
-                r = run_demo(model, data, site_ids, max_f, pol, args.height_scale, args.mass_scale, args.strength_scale, args.seconds, viewer=v)
+                r = run_demo(model, data, site_ids, max_f, pol, args.height_scale, args.mass_scale, args.strength_scale, fric=1.0, push_n=0.0, seconds=args.seconds, viewer=v)
                 print(f"Autonomous 20s Free-Roam -> PASS={r['completed']} ({r['seconds']:.1f}s) | v_err={r['v_err']:.2f}m/s | yaw={r['yaw_deg']:.1f}deg | qacc={r['qacc_rms']:.1f} | sat={r['sat_pct']:.1f}%")
                 if not args.loop:
                     break

@@ -478,7 +478,7 @@ struct AmpEnv {
             data->xfrc_applied[push_body * 6 + 0] = 0.0;
             data->xfrc_applied[push_body * 6 + 1] = 0.0;
         }
-        // Random physical disturbances: 60% heavy torso shoves (140-300N) + 40% mid-stride swing-foot trip snags (70-150N)!
+        // Random physical disturbances: 55% lateral/rear-diagonal heavy shoves (200-450N) + 25% 360-deg shoves + 20% swing-foot trips!
         if (morph_rand) {
             if (push_rem > 0) {
                 --push_rem;
@@ -486,34 +486,48 @@ struct AmpEnv {
                 data->xfrc_applied[push_body * 6 + 1] = push_fy;
             } else {
                 if (--push_countdown <= 0) {
-                    const double ang = rand01() * 2.0 * kPi;
-                    if (rand01() < 0.40 && r_foot_bid > 0 && l_foot_bid > 0) {
+                    const double u_dist = rand01();
+                    double ch_p, sh_p;
+                    extract_heading(data->qpos + 3, ch_p, sh_p);
+                    const double cur_yaw = std::atan2(sh_p, ch_p);
+                    if (u_dist < 0.22 && r_foot_bid > 0 && l_foot_bid > 0) {
                         // Mid-stride swing-foot trip snag on whichever foot is currently higher!
                         const double rfz = data->site_xpos[site_ids[7] * 3 + 2];
                         const double lfz = data->site_xpos[site_ids[9] * 3 + 2];
                         push_body = (rfz >= lfz) ? r_foot_bid : l_foot_bid;
-                        const double mag = (70.0 + 80.0 * rand01()) * m_scale;
-                        // Primarily opposes forward velocity + lateral snag
+                        const double mag = (80.0 + 85.0 * rand01()) * m_scale;
                         const double vnorm = std::hypot(data->qvel[0], data->qvel[1]);
                         if (vnorm > 0.4) {
                             const double bx = -data->qvel[0] / vnorm, by = -data->qvel[1] / vnorm;
-                            const double lat = (rand01() * 0.8 - 0.4);
+                            const double lat = (rand01() * 1.2 - 0.6);
                             push_fx = mag * (bx - lat * by);
                             push_fy = mag * (by + lat * bx);
                         } else {
+                            const double ang = rand01() * 2.0 * kPi;
                             push_fx = mag * std::cos(ang);
                             push_fy = mag * std::sin(ang);
                         }
                         push_rem = 4;  // 0.08s crisp foot trip!
-                    } else {
-                        // Heavy multi-directional torso shove (140-300N scaled by mass!)
+                    } else if (u_dist < 0.77) {
+                        // Targeted lateral & rear-diagonal heavy shoves (+/-65..145 deg relative to heading, 200-450N) for 360-deg symmetry!
                         push_body = 1;
-                        const double mag = (140.0 + 160.0 * rand01()) * m_scale;
+                        const double side = (rand01() < 0.5) ? 1.0 : -1.0;
+                        const double rel_ang = side * (1.13 + 1.40 * rand01());  // +/- 65..145 deg
+                        const double ang = cur_yaw + rel_ang;
+                        const double mag = (200.0 + 250.0 * rand01()) * m_scale;
                         push_fx = mag * std::cos(ang);
                         push_fy = mag * std::sin(ang);
-                        push_rem = 7;  // 0.14s heavy shove
+                        push_rem = 8;  // 0.16s heavy lateral/diagonal stumble!
+                    } else {
+                        // Omnidirectional 360-deg torso shove (150-350N)
+                        push_body = 1;
+                        const double ang = rand01() * 2.0 * kPi;
+                        const double mag = (150.0 + 200.0 * rand01()) * m_scale;
+                        push_fx = mag * std::cos(ang);
+                        push_fy = mag * std::sin(ang);
+                        push_rem = 7;
                     }
-                    push_countdown = rand_int(90, 190);
+                    push_countdown = rand_int(85, 175);
                 }
             }
         }

@@ -530,13 +530,27 @@ struct GetUpEnv {
             stand_streak = 0;
         }
 
-        // 5. Height-adaptive smoothness: Stage 2 enforces ultra-smooth, low-tremor, human-like get-up!
+        // 5. Natural Human Roll-to-Side & Forward-Tuck Shaping (eliminates unnatural supine back-bridge!)
+        // m[6] = world Z of pelvis forward +X axis: +1 when lying supine (belly up), 0 on side, -1 prone (belly down)
+        const double rolled_side_or_prone = std::clamp((0.30 - m[6]) / 0.60, 0.0, 1.0);
+        const double q_abdy = data->qpos[7 + 1], q_chsy = data->qpos[7 + 4];
+        const double tucked = std::exp(-0.22 * (
+            (q_rhy + 1.35)*(q_rhy + 1.35) + (q_lhy + 1.35)*(q_lhy + 1.35)
+          + (q_rk  - 1.85)*(q_rk  - 1.85) + (q_lk  - 1.85)*(q_lk  - 1.85)
+          + (q_abdy - 0.45)*(q_abdy - 0.45)
+        ));
+        const double r_natural_roll = (pz < 0.55) ? (0.40 * rolled_side_or_prone + 0.35 * rolled_side_or_prone * tucked) : 0.0;
+        const double back_arch = std::max(0.0, -q_abdy - 0.12) + std::max(0.0, -q_chsy - 0.12);
+        const double supine_bridge = (pz < 0.72 && m[6] > 0.25) ? (m[6] - 0.25) * std::clamp((pz - 0.16) / 0.38, 0.0, 1.0) : 0.0;
+        const double pen_bridge = 0.85 * back_arch + 1.60 * supine_bridge;
+
+        // 6. Height-adaptive smoothness: Stage 2 enforces ultra-smooth, low-tremor, human-like get-up!
         const double sm_scale   = (pz < 0.65) ? ((stage >= 2) ? 0.35 : 0.05) : ((stage >= 2) ? 1.35 : 0.45);
         const double pen_rate   = sm_scale * 0.08 * (rate_sq / kJointDof);
         const double pen_effort = sm_scale * 0.03 * effort_sq;
         const double pen_qacc   = sm_scale * 0.06 * std::min(1.0, qacc_sq / (100.0 * 100.0));
         const double pen_av     = sm_scale * 0.025 * std::min(2.0, av2 * 0.04);
-        const double rew = std::max(0.0, r_rise + r_hand + r_com + r_stand - pen_rate - pen_effort - pen_qacc - pen_av);
+        const double rew = std::max(0.0, r_rise + r_hand + r_com + r_stand + r_natural_roll - pen_bridge - pen_rate - pen_effort - pen_qacc - pen_av);
 
         ep_rew += rew;
         rew_out = static_cast<float>(rew);

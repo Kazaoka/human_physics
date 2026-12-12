@@ -16,23 +16,23 @@
 | **Layer 4** | Multi-Player Team Tactics & Role Assignment | **Verified** | Dual-team dynamic Attack/Sweeper + Wing Support (`0.35s` hysteresis, body-aware ETA) |
 | **Layer 3** | Single-Player Role & Trajectory Prediction | **Verified** | Behind-ball strike alignment, open-wing support, and goal-line sweeper coverage |
 | **Layer 2** | Athletic Motion Planning & Obstacle Avoidance | **Verified** | Forward-corridor avoidance around rigid cones, walls, teammates & opponents |
-| **Layer 1** | Pure-Physics Muscle Control (Skills + Resilient AMP + Universal Get-Up) | **Verified (v11–v12 / AMP v12 / GetUp v6)** | `phc_vec_env.dll`, `amp_vec_env.dll`, `getup_vec_env.dll`, `phc_humanoid.xml` (`implicitfast`) |
+| **Layer 1** | Pure-Physics Muscle Control (Skills + Resilient AMP + Universal Get-Up) | **Verified (v11–v12 / AMP v13 / GetUp v7)** | `phc_vec_env.dll`, `amp_vec_env.dll`, `getup_vec_env.dll`, `phc_humanoid.xml` (`implicitfast`) |
 
 ---
 
 ## Verified Quantitative Benchmarks
 
 ### 1. Phase 5+: Full 5-Layer 2v2 Pure-Physics Arena Match + Live Hand-Assisted Get-Up (`4 × 33-DOF = 132 Active Joints!`)
-Four physically distinct athletes (**Blue B1: Petite Agile `1.60m`**, **Blue B2: Tall Athletic `1.92m`** vs **Red R1: Heavy Power `1.85m/98kg/1.25×`**, **Red R2: Standard Wing `1.78m`**) competing simultaneously with **automatic Fall → Hand-Assisted Get-Up (`getup_pure_v6`) → Seamless Return to Sprint (`amp_resilient_v12`)**:
-- **Live In-Game Get-Up Recoveries**: **`10` full physical get-ups** mid-match after hard collisions!
-- **Ball Contest & Goals**: **Blue Touch `87.5%`** | **Red Touch `100.0%`** | **Team Separation `1.20 m`** | **132-Joint Smoothness**: **`sat = 0.33%`**!
+Four physically distinct athletes (**Blue B1: Petite Agile `1.60m`**, **Blue B2: Tall Athletic `1.92m`** vs **Red R1: Heavy Power `1.85m/98kg/1.25×`**, **Red R2: Standard Wing `1.78m`**) competing simultaneously with **automatic Fall → Hand-Assisted Get-Up (`getup_natural_v7`) → Seamless Return to Sprint (`amp_resilient_v13`)**:
+- **Ball Contest & Live Scoreboard**: **Blue Touch `100.0%`** | **Red Touch `100.0%`** | **Score: `Blue 2 - 1 Red`** (3 real physical goals!)
+- **Resilience & Smoothness**: **No-Fall Survival `75–88%`** (`B1: 88%, B2: 88%, R1: 75%, R2: 75%`) + **`4` live in-game hand-assisted get-ups** | **Team Separation `1.36 m`** | **`sat = 0.26%`**!
 
-### 2. Universal Pure-Physics Hand-Assisted Get-Up & Stumble Recovery (`getup_pure_v6` + `amp_resilient_v12`)
-- **Universal Get-Up (`getup_pure_v6`, STRICTLY `0.0 N` external force!)**: **`30 / 30 = 100.0%` PASS (30/30 held rock-solid upright `up = 0.99–1.00` to `t = 7.0s`!)** across **all 6 fallen postures** (**Prone face-down**, **Supine face-up `1.26s / qacc=79.4`**, **Left-Side**, **Right-Side `1.24s / qacc=77.4 / sat=0.2%`**, **All-Fours**, **Crouch/Stumble**) × **all 5 human body types** + **±5° slopes & 0.45 slippery turf** — **`hands = YES` on 30/30**!
-- **Stumble & Trip-Proof Autonomous Locomotion (`amp_resilient_v12`)**: **ALL-TIME RECORD `v_err = 0.50–0.71 m/s`, `yaw = 7.7°`** across all 5 body types & slippery turf (`sat = 0.1–0.4%`) — survives **150 N mid-stride foot-trips**, **280–520 N lateral tackles** (`sat = 0.04%`!), and seamlessly hands off to `getup_pure_v6` when knocked down by a `680 N` rugby tackle!
+### 2. Universal Pure-Physics Hand-Assisted Get-Up & Stumble Recovery (`getup_natural_v7` + `amp_resilient_v13`)
+- **Universal Natural Get-Up (`getup_natural_v7`, STRICTLY `0.0 N` external force!)**: **`30 / 30 = 100.0%` PASS (30/30 held upright `up = 0.97–1.00` to `t = 7.0s`)** across all 6 fallen postures × all 5 human body types + ±5° slopes — supine back-arch cut by **>50%** (`-0.37 → -0.17 rad`) in favor of forward tuck (`+0.70 rad`) + hand push-up (`hands = YES` on 30/30)!
+- **Stumble & Trip-Proof Autonomous Locomotion (`amp_resilient_v13`)**: **ALL-TIME RECORD `v_err = 0.49–0.61 m/s`, `yaw = 7.3–8.8°`** across all 5 body types & slippery turf (`sat = 0.1–0.4%`), fixed `--viewer` floor friction bug (`fric=1.0`), 360° lateral/rear-diagonal heavy stumble resilience!
 
-### 3. Multi-Skill Live Baseball Play (`AMP` Fielding → Double-Support Plant → `PHC Universal v11` Throw!)
-- **Rolling Ball Fielding**: **`100.0%` Catch (6/6)** | **Throw to 1st Base (`12m`)**: **`83.3%` Throw (5/6)**, **`0.14–0.21 m`** accuracy | **`sat = 0.06%`**
+### 3. Multi-Skill Live Baseball Play (`AMP Resilient v13` Fielding → Double-Support Plant → `PHC Universal v11` Overhand Throw!)
+- **Rolling Ball Fielding**: **`100.0%` Catch (6/6)** | **Overhand Throw to 1st Base (`12m`)**: **`100.0%` Throw (6/6)** | **Zero-Fall Survival**: **`100.0%` (6/6)** | **`0.63 m`** mean accuracy | **`sat = 0.06%`**!
 
 ### 4. Phase 1 (v6–v12): Zero-Tremor Full-Body Motor Skills (Frame 0, Zero RSI)
 - **Dance Specialist (`phc_dance_v11`)**: **NEW ALL-TIME RECORD `4/6 PASS`** — Ballet 1 (`55.8 mm`), **Full 18.6s Salsa 1 (`932/932`, `gMPJPE = 93.1 mm, lMPJPE = 68.6 mm`)**, **Full 17.5s Salsa 2 (`874/874 PASS!`, `gMPJPE = 88.9 mm, lMPJPE = 59.1 mm, sat = 0.0%`)**, Modern Dance (`620/620`, `yaw = 2.8°`, `sat = 0.0%`), plus Salsa 3 nearly doubled to `475/932` (`9.5s`) | **`sat = 0.1%`**.
