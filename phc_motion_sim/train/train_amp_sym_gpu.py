@@ -211,10 +211,12 @@ def main() -> None:
                 act_b[t].copy_(act)
                 logp_b[t].copy_(logp_const - 0.5 * (z * z).sum(dim=-1))
                 obs, amp_s_cur, amp_sn, trew, done_c, info = env.step(act)
-                # Extra unclamped speed-adaptive smoothness & grounded foot-slip shaping:
+                # Extra unclamped speed-adaptive smoothness & grounded foot-slip shaping + multiplicative smoothness factor:
                 qacc_rms_step = torch.sqrt((env.qacc[:, 6:39] ** 2).mean(dim=-1) + 1e-8)
-                qacc_tgt_v = args.qacc_target + 24.0 * env.target_speed
-                pen_qa = 0.20 * torch.clamp((qacc_rms_step - qacc_tgt_v) / 100.0, 0.0, 3.0)
+                qacc_tgt_v = args.qacc_target + 20.0 * env.target_speed
+                qacc_over = torch.clamp(qacc_rms_step - qacc_tgt_v, min=0.0)
+                pen_qa = 0.22 * torch.clamp(qacc_over / 100.0, 0.0, 3.0)
+                smooth_mult = 0.72 + 0.28 * torch.exp(-0.00012 * (qacc_over ** 2))
                 rf_cur = env.site_xpos[:, int(env.site_ids[7].item()), :]
                 lf_cur = env.site_xpos[:, int(env.site_ids[9].item()), :]
                 r_g = (rf_cur[:, 2] < 0.085).float()
@@ -241,7 +243,7 @@ def main() -> None:
                     prev_lf_s = lf_cur.clone()
                     prev_a2_s = prev_a1_s
                     prev_a1_s = act.clone()
-                trew = torch.clamp(trew - pen_qa - pen_sl - pen_jk, min=0.0)
+                trew = torch.clamp((trew - pen_qa - pen_sl - pen_jk) * smooth_mult, min=0.0)
                 amp_sn_b[t].copy_(amp_sn)
                 trew_b[t].copy_(trew)
                 done_b[t].copy_(done_c)
@@ -269,18 +271,19 @@ def main() -> None:
                 adv[t] = last_gae
             ret = adv + vals
 
-        # LSGAN Discriminator update on mirror-symmetric real human transitions
-        r_idx = torch.randint(0, real_trans.shape[0], (1024,), device=device)
-        f_idx = torch.randint(0, batch_size, (1024,), device=device)
-        x_real = (amp_norm.normalize(real_trans[r_idx]) + 0.06 * torch.randn((1024, AMP_DIM * 2), device=device)).requires_grad_(True)
-        x_fake = fake_n[f_idx] + 0.06 * torch.randn((1024, AMP_DIM * 2), device=device)
-        d_real = disc(x_real)
-        d_fake = disc(x_fake)
-        gp = torch.autograd.grad(d_real.sum(), x_real, create_graph=True)[0].pow(2).sum(dim=-1).mean()
-        d_loss = 0.5 * ((d_real - 1.0) ** 2).mean() + 0.5 * ((d_fake + 1.0) ** 2).mean() + 5.0 * gp + 0.05 * (d_real.pow(2).mean() + d_fake.pow(2).mean())
-        disc_opt.zero_grad(set_to_none=True)
-        d_loss.backward()
-        disc_opt.step()
+        # Non-saturating LSGAN Discriminator update (every 2nd iter + 0.10 noise + 10.0 GP keeps r_style informative!)
+        if it == 1 or it % 2 == 0:
+            r_idx = torch.randint(0, real_trans.shape[0], (1024,), device=device)
+            f_idx = torch.randint(0, batch_size, (1024,), device=device)
+            x_real = (amp_norm.normalize(real_trans[r_idx]) + 0.10 * torch.randn((1024, AMP_DIM * 2), device=device)).requires_grad_(True)
+            x_fake = fake_n[f_idx] + 0.10 * torch.randn((1024, AMP_DIM * 2), device=device)
+            d_real = disc(x_real)
+            d_fake = disc(x_fake)
+            gp = torch.autograd.grad(d_real.sum(), x_real, create_graph=True)[0].pow(2).sum(dim=-1).mean()
+            d_loss = 0.5 * ((d_real - 1.0) ** 2).mean() + 0.5 * ((d_fake + 1.0) ** 2).mean() + 10.0 * gp + 0.10 * (d_real.pow(2).mean() + d_fake.pow(2).mean())
+            disc_opt.zero_grad(set_to_none=True)
+            d_loss.backward()
+            disc_opt.step()
 
         b_obs = norm_obs_b.reshape(batch_size, OBS_DIM)
         b_act = act_b.reshape(batch_size, ACT_DIM)

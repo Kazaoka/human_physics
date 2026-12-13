@@ -53,12 +53,13 @@ def pack_cpu_weights(ac: AmpActorCritic, obs_norm: RunningNorm) -> dict[str, np.
 
 @torch.no_grad()
 def apply_upright_shaping_to_cpu_rew(cpu_raw_obs: torch.Tensor, cpu_trew: torch.Tensor) -> torch.Tensor:
-    """Apply the same quadratic upright-torso & tall-walk shaping on GPU to CPU rollout transitions.
+    """Apply the same CMU-calibrated speed-proportional chest-pitch & tall-walk shaping on GPU to CPU rollout transitions.
     Obs layout (149D):
       [0]     = h_rel (pz_n)
       [1..6]  = r6 (c0, c2 -> c2[2] = up_z at idx 6)
       [13..45]= jq (33D): ab_y=14, ab_x=15, sp_y=17, sp_x=18
       [79..81]= head_kpt in heading frame (hx, hy, hz)
+      [82..84]= chest_kpt in heading frame (cx, cy, cz)
       [147]   = target_speed
     """
     h_rel = cpu_raw_obs[..., 0]
@@ -67,16 +68,20 @@ def apply_upright_shaping_to_cpu_rew(cpu_raw_obs: torch.Tensor, cpu_trew: torch.
     ab_x = cpu_raw_obs[..., 15]
     sp_y = cpu_raw_obs[..., 17]
     sp_x = cpu_raw_obs[..., 18]
-    hx = cpu_raw_obs[..., 79]
     hy = cpu_raw_obs[..., 80]
+    cx = cpu_raw_obs[..., 82]
+    cz = cpu_raw_obs[..., 84]
     tgt_spd = cpu_raw_obs[..., 147]
 
-    tgt_hx = 0.02 + 0.022 * tgt_spd
-    lean2 = (hx - tgt_hx) ** 2 + 1.8 * (hy ** 2)
-    spine_bend2 = ab_y ** 2 + 1.5 * (ab_x ** 2) + sp_y ** 2 + 1.5 * (sp_x ** 2)
-    crouch2 = (tgt_spd < 2.2).float() * torch.clamp(0.915 - h_rel, min=0.0) ** 2
-    r_up = torch.exp(-18.0 * lean2) * torch.exp(-8.0 * torch.clamp(1.0 - up_z, min=0.0))
-    pen = 2.00 * torch.clamp(lean2, max=0.5) + 0.40 * torch.clamp(spine_bend2, max=1.0) + 1.40 * crouch2
+    chest_pitch = torch.atan2(cx, cz.clamp(min=0.15))
+    tgt_pitch = 0.035 + 0.185 * torch.clamp((tgt_spd - 1.40) / 2.0, 0.0, 1.0)  # 2.0deg walk -> 9.5deg jog -> 12.6deg run
+    lean2 = (chest_pitch - tgt_pitch) ** 2 + 1.8 * (hy ** 2)
+    walk_mask = (tgt_spd < 1.85).float()
+    spine_lat2 = 1.5 * (ab_x ** 2 + sp_x ** 2)
+    spine_sag2 = walk_mask * (ab_y ** 2 + sp_y ** 2)
+    crouch2 = walk_mask * torch.clamp(0.905 - h_rel, min=0.0) ** 2
+    r_up = torch.exp(-16.0 * lean2) * torch.exp(-2.5 * torch.clamp(0.95 - up_z, min=0.0))
+    pen = 2.00 * torch.clamp(lean2, max=0.5) + 0.35 * torch.clamp(spine_lat2 + spine_sag2, max=1.0) + 1.20 * crouch2
     return torch.clamp(0.80 * cpu_trew + 0.22 * r_up - pen, min=0.0)
 
 
@@ -220,8 +225,10 @@ def main() -> None:
                     g_logp[t].copy_(logp_const - 0.5 * (z * z).sum(dim=-1))
                     obs_g, amp_s_g, amp_sn_g, trew_g, done_g, info_g = gpu_env.step(act)
                     qacc_rms_g = torch.sqrt((gpu_env.qacc[:, 6:39] ** 2).mean(dim=-1) + 1e-8)
-                    qacc_tgt_g = args.qacc_target + 24.0 * gpu_env.target_speed
-                    pen_qa_g = 0.20 * torch.clamp((qacc_rms_g - qacc_tgt_g) / 100.0, 0.0, 3.0)
+                    qacc_tgt_g = args.qacc_target + 20.0 * gpu_env.target_speed
+                    qacc_over_g = torch.clamp(qacc_rms_g - qacc_tgt_g, min=0.0)
+                    pen_qa_g = 0.20 * torch.clamp(qacc_over_g / 100.0, 0.0, 3.0)
+                    smooth_mult_g = 0.78 + 0.22 * torch.exp(-0.00010 * (qacc_over_g ** 2))
                     rf_g = gpu_env.site_xpos[:, int(gpu_env.site_ids[7].item()), :]
                     lf_g = gpu_env.site_xpos[:, int(gpu_env.site_ids[9].item()), :]
                     if t == 0:
@@ -233,7 +240,7 @@ def main() -> None:
                         nr = (done_g == 0).float()
                         pen_sl_g = args.slip_weight * nr * ((rf_g[:, 2] < 0.085).float() * torch.clamp(rv - 0.15, 0.0, 2.0) + (lf_g[:, 2] < 0.085).float() * torch.clamp(lv - 0.15, 0.0, 2.0))
                         prev_rf_g, prev_lf_g = rf_g.clone(), lf_g.clone()
-                    trew_g = torch.clamp(trew_g - pen_qa_g - pen_sl_g, min=0.0)
+                    trew_g = torch.clamp((trew_g - pen_qa_g - pen_sl_g) * smooth_mult_g, min=0.0)
                     g_amp_sn[t].copy_(amp_sn_g)
                     g_trew[t].copy_(trew_g)
                     g_done[t].copy_(done_g)

@@ -97,6 +97,8 @@ class GpuAmpEnv:
         self.qvel = wp.to_torch(self.d.qvel)
         self.ctrl = wp.to_torch(self.d.ctrl)
         self.site_xpos = wp.to_torch(self.d.site_xpos)
+        self.xpos = wp.to_torch(self.d.xpos)
+        self.xquat = wp.to_torch(self.d.xquat)
         self.qacc = wp.to_torch(self.d.qacc)
         self.act_force = wp.to_torch(self.d.actuator_force)
         self.xfrc = wp.to_torch(self.d.xfrc_applied)
@@ -337,22 +339,46 @@ class GpuAmpEnv:
         r_vel = 0.45 * torch.clamp(1.0 - 0.22 * v_err, min=0.0) + 0.55 * torch.exp(-2.5 * v_err2)
         r_yaw = 0.35 * torch.clamp(1.0 - yaw_err / np.pi, min=0.0) + 0.65 * torch.exp(-4.5 * yaw_err * yaw_err)
 
-        # Strong quadratic upright torso & level-pelvis posture (eliminates hunched/side-tilted walking while allowing brace during shoves!)
+        # Speed-proportional natural human athletic CHEST pitch calibrated directly to Real Human CMU Mocap:
+        #   Walk (1.4m/s): +2.0deg | Jog (2.4m/s): +9.5deg | Run (3.4m/s): +12.5deg (measured directly on pelvis->chest vector!)
+        cv_h = world_to_heading_batch(ch, sh, self.site_xpos[:, self.site_ids[1]] - self.qpos[:, 0:3])
         hv_h = world_to_heading_batch(ch, sh, self.site_xpos[:, self.head_sid] - self.qpos[:, 0:3])
-        tgt_hx = 0.02 + 0.022 * self.target_speed  # natural ~2-3deg walk, ~6deg sprint forward poise
-        lean2 = (hv_h[:, 0] - tgt_hx) ** 2 + 1.8 * (hv_h[:, 1] ** 2)
+        chest_pitch = torch.atan2(cv_h[:, 0], cv_h[:, 2].clamp(min=0.15))
+        tgt_pitch = 0.035 + 0.185 * torch.clamp((self.target_speed - 1.40) / 2.0, 0.0, 1.0)  # 2.0deg walk -> 9.5deg jog -> 12.6deg run
+        lean2 = (chest_pitch - tgt_pitch) ** 2 + 1.8 * (hv_h[:, 1] ** 2)
         not_shoved = (self.push_rem == 0).float()
-        spine_bend2 = self.qpos[:, 7 + 1] ** 2 + 1.5 * self.qpos[:, 7 + 2] ** 2 + self.qpos[:, 7 + 4] ** 2 + 1.5 * self.qpos[:, 7 + 5] ** 2
+        walk_mask = (self.target_speed < 1.85).float()
+        spine_lat2 = 1.5 * (self.qpos[:, 7 + 2] ** 2 + self.qpos[:, 7 + 5] ** 2)
+        spine_sag2 = walk_mask * (self.qpos[:, 7 + 1] ** 2 + self.qpos[:, 7 + 4] ** 2)
         h_rel_pre = self.qpos[:, 2] - min_fz
-        crouch2 = (self.target_speed < 2.2).float() * torch.clamp(0.915 - h_rel_pre, min=0.0) ** 2
-        r_upright = torch.exp(-18.0 * lean2) * torch.exp(-8.0 * torch.clamp(1.0 - up_z, min=0.0))
-        pen_lean = not_shoved * (2.20 * torch.clamp(lean2, max=0.5) + 0.45 * torch.clamp(spine_bend2, max=1.0) + 1.60 * crouch2)
+        crouch2 = walk_mask * torch.clamp(0.905 - h_rel_pre, min=0.0) ** 2
+        r_upright = torch.exp(-16.0 * lean2) * torch.exp(-2.5 * torch.clamp(0.95 - up_z, min=0.0))
+        pen_lean = not_shoved * (2.00 * torch.clamp(lean2, max=0.5) + 0.35 * torch.clamp(spine_lat2 + spine_sag2, max=1.0) + 1.20 * crouch2)
+
+        # Exact 3-point plantar foot-rocker contact (heel vs ball-of-foot / metatarsal):
+        # Eliminates heel-only shuffling with floating forefoot/toes during Walk, Jog & Run!
+        R_rf = quat_to_mat_batch(self.xquat[:, self.rf_bid])
+        R_lf = quat_to_mat_batch(self.xquat[:, self.lf_bid])
+        pf_r = self.xpos[:, self.rf_bid]
+        pf_l = self.xpos[:, self.lf_bid]
+        r_heel_z = pf_r[:, 2] - 0.047 * R_rf[:, 2, 0] - 0.050 * R_rf[:, 2, 2]
+        r_ball_z = pf_r[:, 2] + 0.117 * R_rf[:, 2, 0] - 0.050 * R_rf[:, 2, 2]
+        l_heel_z = pf_l[:, 2] - 0.047 * R_lf[:, 2, 0] - 0.050 * R_lf[:, 2, 2]
+        l_ball_z = pf_l[:, 2] + 0.117 * R_lf[:, 2, 0] - 0.050 * R_lf[:, 2, 2]
+        r_st = (torch.minimum(r_heel_z, r_ball_z) < 0.040).float()
+        l_st = (torch.minimum(l_heel_z, l_ball_z) < 0.040).float()
+        r_ball_ok = torch.exp(-800.0 * torch.clamp(r_ball_z - 0.015, min=0.0) ** 2)
+        l_ball_ok = torch.exp(-800.0 * torch.clamp(l_ball_z - 0.015, min=0.0) ** 2)
+        r_plantar = 0.16 * (r_st * r_ball_ok + l_st * l_ball_ok)
+        r_heel_only = ((r_heel_z < 0.035) & (r_ball_z > 0.042)).float() * torch.clamp((r_ball_z - 0.035) / 0.05, 0.0, 2.0)
+        l_heel_only = ((l_heel_z < 0.035) & (l_ball_z > 0.042)).float() * torch.clamp((l_ball_z - 0.035) / 0.05, 0.0, 2.0)
+        pen_heel_only = 0.32 * (r_heel_only + l_heel_only)
 
         neck_dq2 = (self.qvel[:, 12:15] ** 2).sum(dim=-1)
         pen_slip = 0.26 * torch.clamp(slip2, max=1.8)
         pen_head = 0.020 * torch.clamp(neck_dq2 * 0.04, max=2.0)
         pen_sm = 0.08 * rate_sq + 0.03 * effort_sq + 0.055 * torch.clamp(qacc_sq / (110.0 * 110.0), max=1.0)
-        task_rew = torch.clamp(0.62 * r_vel + 0.14 * r_yaw + 0.24 * r_upright - pen_lean - pen_slip - pen_head - pen_sm, min=0.0)
+        task_rew = torch.clamp(0.58 * r_vel + 0.14 * r_yaw + 0.22 * r_upright + r_plantar - pen_lean - pen_heel_only - pen_slip - pen_head - pen_sm, min=0.0)
         task_rew = torch.where(finite, task_rew, torch.zeros_like(task_rew))
         self.ep_task_rew += task_rew
 

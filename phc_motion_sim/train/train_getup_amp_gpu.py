@@ -297,18 +297,19 @@ def main() -> None:
                 adv[t] = last_gae
             ret = adv + vals
 
-        # LSGAN Real-Human Get-Up Discriminator Update with instance noise + R1 gradient penalty
-        r_idx = torch.randint(0, real_trans.shape[0], (1024,), device=device)
-        f_idx = torch.randint(0, batch_size, (1024,), device=device)
-        x_real = (amp_norm.normalize(real_trans[r_idx]) + 0.05 * torch.randn((1024, GETUP_AMP_DIM * 2), device=device)).requires_grad_(True)
-        x_fake = fake_n[f_idx] + 0.05 * torch.randn((1024, GETUP_AMP_DIM * 2), device=device)
-        d_real = disc(x_real)
-        d_fake = disc(x_fake)
-        gp = torch.autograd.grad(d_real.sum(), x_real, create_graph=True)[0].pow(2).sum(dim=-1).mean()
-        d_loss = 0.5 * ((d_real - 1.0) ** 2).mean() + 0.5 * ((d_fake + 1.0) ** 2).mean() + 5.0 * gp + 0.05 * (d_real.pow(2).mean() + d_fake.pow(2).mean())
-        disc_opt.zero_grad(set_to_none=True)
-        d_loss.backward()
-        disc_opt.step()
+        # Non-saturating LSGAN Real-Human Get-Up Discriminator Update (every 4th iter + 0.15 noise + 15.0 GP so r_style stays informative!)
+        if it == 1 or it % 4 == 0:
+            r_idx = torch.randint(0, real_trans.shape[0], (1024,), device=device)
+            f_idx = torch.randint(0, batch_size, (1024,), device=device)
+            x_real = (amp_norm.normalize(real_trans[r_idx]) + 0.15 * torch.randn((1024, GETUP_AMP_DIM * 2), device=device)).requires_grad_(True)
+            x_fake = fake_n[f_idx] + 0.15 * torch.randn((1024, GETUP_AMP_DIM * 2), device=device)
+            d_real = disc(x_real)
+            d_fake = disc(x_fake)
+            gp = torch.autograd.grad(d_real.sum(), x_real, create_graph=True)[0].pow(2).sum(dim=-1).mean()
+            d_loss = 0.5 * ((d_real - 1.0) ** 2).mean() + 0.5 * ((d_fake + 1.0) ** 2).mean() + 15.0 * gp + 0.15 * (d_real.pow(2).mean() + d_fake.pow(2).mean())
+            disc_opt.zero_grad(set_to_none=True)
+            d_loss.backward()
+            disc_opt.step()
 
         # BF16/TF32 PPO + HoST L2C2 Locally Lipschitz Smoothness Update
         b_obs = norm_obs_b.reshape(batch_size, OBS_DIM_GOAL)

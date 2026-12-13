@@ -195,7 +195,7 @@ def run_live_baseball(model, data, site_ids, max_f, amp_pol, phc_pol, throw_clip
             bvxy = data.qvel[bv : bv + 2].copy()
 
             if mode == "GETUP" and getup_pol is not None:
-                obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss)
+                obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss, obs_dim=int(getup_pol["obs_dim"]))
                 act = np.clip(infer_getw(getup_pol, obs), -1.0, 1.0)
                 m = _quat_to_mat(data.qpos[3:7])
                 if (data.qpos[2] / hs) > 0.76 and m[2, 2] > 0.85:
@@ -339,7 +339,7 @@ def main() -> None:
 
     root = Path(__file__).resolve().parents[1]
     if args.amp_bin is None:
-        for name in ("amp_sym_v24_eq", "amp_sym_v20", "amp_upright_v16", "amp_resilient_v13"):
+        for name in ("amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v24_eq", "amp_sym_v20", "amp_upright_v16"):
             cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
             if cand.exists():
                 args.amp_bin = cand
@@ -349,7 +349,7 @@ def main() -> None:
         args.phc_bin = v11 if v11.exists() else (root / "train" / "checkpoints" / "phc_sports_v6" / "phc_policy.bin")
 
     getup_pol = None
-    for name in ("getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7", "getup_natural_v7"):
+    for name in ("getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7"):
         cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
         if cand.exists():
             getup_pol = load_getw(cand)

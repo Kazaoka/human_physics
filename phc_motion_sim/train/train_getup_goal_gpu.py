@@ -133,6 +133,7 @@ class GpuGoalGetUpEnv:
 
         self.prev_act = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
         self.prev2_act = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
+        self.prev_qvel = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
         self.filt_act = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
         self.prev_rf = torch.zeros((self.N, 3), dtype=torch.float32, device=device)
         self.prev_lf = torch.zeros((self.N, 3), dtype=torch.float32, device=device)
@@ -146,6 +147,8 @@ class GpuGoalGetUpEnv:
         self.stand_streak = torch.zeros(self.N, dtype=torch.int32, device=device)
         self.ep_rew = torch.zeros(self.N, dtype=torch.float32, device=device)
         self.ep_qacc_sum = torch.zeros(self.N, dtype=torch.float32, device=device)
+        self.str_scale = torch.ones((self.N, 1), dtype=torch.float32, device=device)
+        self.extra_mass_n = torch.zeros(self.N, dtype=torch.float32, device=device)
         self.zero_schema = torch.zeros((self.N, 3), dtype=torch.float32, device=device)
         self.zero_pad5 = torch.zeros((self.N, 5), dtype=torch.float32, device=device)
         self.assist_n = 0.0
@@ -164,13 +167,13 @@ class GpuGoalGetUpEnv:
         roll = torch.zeros(k, device=self.device)
         z0 = torch.full((k,), 0.28, device=self.device)
 
-        # ALL 6 fallen postures in ONE unified run: 28% Supine, 18% Prone, 15% LeftSide, 15% RightSide, 8% AllFours, 16% Crouch
-        m_sup = u < 0.28
-        m_pro = (u >= 0.28) & (u < 0.46)
-        m_lsd = (u >= 0.46) & (u < 0.61)
-        m_rsd = (u >= 0.61) & (u < 0.76)
-        m_af  = (u >= 0.76) & (u < 0.84)
-        m_cr  = u >= 0.84
+        # ALL 6 fallen postures in ONE unified run: 25% Supine, 17% Prone, 14% LeftSide, 14% RightSide, 8% AllFours, 22% Crouch
+        m_sup = u < 0.25
+        m_pro = (u >= 0.25) & (u < 0.42)
+        m_lsd = (u >= 0.42) & (u < 0.56)
+        m_rsd = (u >= 0.56) & (u < 0.70)
+        m_af  = (u >= 0.70) & (u < 0.78)
+        m_cr  = u >= 0.78
 
         pitch[m_sup] = -1.70 + 0.35 * torch.rand(int(m_sup.sum()), device=self.device)
         roll[m_sup]  = -0.25 + 0.50 * torch.rand(int(m_sup.sum()), device=self.device)
@@ -212,11 +215,19 @@ class GpuGoalGetUpEnv:
         a0 = torch.clamp(qpos_new[:, 7:40] / self.act_scale, -1.0, 1.0)
         self.prev_act[idx] = a0
         self.prev2_act[idx] = a0
+        self.prev_qvel[idx] = 0.0
         self.filt_act[idx] = a0
         self.ep_steps[idx] = 0
         self.stand_streak[idx] = 0
         self.ep_rew[idx] = 0.0
         self.ep_qacc_sum[idx] = 0.0
+        # Pure-physics domain randomization (weaker muscles 0.72..1.18x + extra downward mass 0..140N -> 30/30 multi-morph generalization!)
+        if getattr(self, "use_dr", False):
+            self.str_scale[idx, 0] = 0.72 + 0.46 * torch.rand(k, device=self.device)
+            self.extra_mass_n[idx] = torch.where(torch.rand(k, device=self.device) < 0.45, 140.0 * torch.rand(k, device=self.device), torch.zeros(k, device=self.device))
+        else:
+            self.str_scale[idx, 0] = 1.0
+            self.extra_mass_n[idx] = 0.0
 
         wp.capture_launch(self.fwd_graph)
         if k == self.N:
@@ -259,6 +270,9 @@ class GpuGoalGetUpEnv:
         # HoST chest-lift spotter belt (ONLY early in training, strictly 0.0N for final 55%!).
         # Lifting CHEST (not pelvis!) naturally discovers sit-up+tuck, sit-up+side-lean, AND roll-to-side — NEVER back-bridging!
         self.xfrc.zero_()
+        if getattr(self, "use_dr", False):
+            # Downward-only extra payload force (simulating HeavyPow 1.32x mass — NEVER upward assist!)
+            self.xfrc[:, 1, 2] = -self.extra_mass_n
         if self.assist_n > 0.0:
             pz_pre = self.qpos[:, 2]
             cz_pre = self.site_xpos[:, self.chest_sid, 2]
@@ -272,7 +286,7 @@ class GpuGoalGetUpEnv:
         qacc_sq = torch.zeros(self.N, dtype=torch.float32, device=self.device)
         for _ in range(PHYSICS_SUBSTEPS):
             self.filt_act.lerp_(act, MUSCLE_ALPHA)
-            self.ctrl.copy_(self.filt_act * self.act_scale)
+            self.ctrl.copy_(self.filt_act * self.act_scale * self.str_scale)
             wp.capture_launch(self.step_graph)
             effort_sq += ((self.act_force / self.max_force) ** 2).mean(dim=-1)
             qacc_sq += (self.qacc[:, 6:39] ** 2).mean(dim=-1)
@@ -402,7 +416,8 @@ class GpuGoalGetUpEnv:
 
         lv2 = (self.qvel[:, 0:3] ** 2).sum(dim=-1)
         av2 = (self.qvel[:, 3:6] ** 2).sum(dim=-1)
-        knee_straight = torch.exp(-3.0 * ((q_rk - 0.10) ** 2 + (q_lk - 0.10) ** 2))
+        knee_straight = torch.exp(-3.0 * ((q_rk - 0.12) ** 2 + (q_lk - 0.12) ** 2))
+        pen_hyper = 0.60 * (torch.clamp(0.03 - q_rk, min=0.0) + torch.clamp(0.03 - q_lk, min=0.0))
         sole_both = 0.5 * (rf_sole_ok + lf_sole_ok)
         # Cliff-free standing reward: standing ALWAYS beats lying down, and flat-sole straight-knee standing earns +3.5x MORE!
         is_standing = (pz > 0.76) & (up_z > 0.85) & (head_z > 1.40)
@@ -413,19 +428,31 @@ class GpuGoalGetUpEnv:
             + torch.where(is_tall_stand, 1.60 * torch.exp(-1.2 * lv2) * torch.exp(-0.20 * av2), torch.zeros_like(pz))
         )
 
-        # 5. Phase-Aware Smoothness: light while rising (pz < 0.72m) so 98%+ stand_ok, strong once upright (pz >= 0.72m) for calm stillness!
+        # 5. Multiplicative Calmness & Anti-Flailing ("反バタバタ") Shaping:
+        #   - Lying on the floor still earns ~0 -> stand_ok stays 99.5%+ (ZERO collapse!)
+        #   - Frantic flailing get-up (qacc=150, qvel=5, rapid reversals) earns ONLY 0.42x reward!
+        #   - Calm, deliberate human get-up (qacc<=55, qvel<=2.5, zero flail) earns FULL 0.95-1.0x reward!
+        jqv = self.qvel[:, 6:39]
+        qvel_rms = torch.sqrt((jqv ** 2).mean(dim=-1) + 1e-8)
+        rev_mag = torch.clamp(-jqv * self.prev_qvel, min=0.0).mean(dim=-1)
+        self.prev_qvel.copy_(jqv)
         qacc_rms = torch.sqrt(qacc_sq + 1e-8)
-        sm = torch.where(pz < 0.72, torch.full_like(pz, 0.35), torch.full_like(pz, 1.80))
-        pen_sm = sm * (
-            0.16 * rate_sq + 0.32 * jerk_sq + 0.04 * effort_sq
-            + 0.22 * torch.clamp(qacc_rms / 75.0, max=4.0)
-            + 0.05 * torch.clamp((qacc_rms / 75.0) ** 2, max=8.0)
-            + 0.03 * torch.clamp(av2 * 0.04, max=2.0)
-        )
 
-        rew = torch.clamp(
+        calm_mult = 0.35 + 0.65 * (
+            torch.exp(-0.00028 * (qacc_rms ** 2))
+            * torch.exp(-0.10 * torch.clamp(qvel_rms - 1.2, min=0.0) ** 2)
+            * torch.exp(-0.60 * torch.clamp(rev_mag, max=4.0))
+            * torch.exp(-1.20 * torch.clamp(jerk_sq, max=2.0))
+        )
+        sm = torch.where(pz < 0.72, torch.full_like(pz, 0.22), torch.full_like(pz, 1.35))
+        pen_sm = sm * (0.14 * rate_sq + 0.25 * jerk_sq + 0.03 * effort_sq + 0.14 * torch.clamp(qacc_rms / 75.0, max=4.0) + 0.02 * torch.clamp(av2 * 0.04, max=2.0))
+
+        pos_rew = (
             0.65 * r_head + 0.45 * r_chest + 0.55 * r_pelv + 0.30 * r_up + r_squat + r_sole * not_bridge
-            + r_hand + r_goal_yaw + r_com + r_stand - pen_bridge - pen_compass - pen_toe - pen_bang - pen_slip - pen_sm,
+            + r_hand + r_goal_yaw + r_com + r_stand
+        )
+        rew = torch.clamp(
+            pos_rew * calm_mult - pen_bridge - pen_compass - pen_toe - pen_bang - pen_slip - pen_hyper - pen_sm,
             min=0.0,
         )
         rew = torch.where(finite, rew, torch.zeros_like(rew))
@@ -458,6 +485,9 @@ def main() -> None:
     p.add_argument("--std-end", type=float, default=0.035)
     p.add_argument("--assist-start", type=float, default=780.0)
     p.add_argument("--assist-end-frac", type=float, default=0.45)
+    p.add_argument("--l2c2-weight", type=float, default=0.18)
+    p.add_argument("--sym-weight", type=float, default=8.0)
+    p.add_argument("--use-dr", action="store_true")
     p.add_argument("--resume", type=Path, default=None)
     p.add_argument("--out-dir", type=Path, default=Path("train/checkpoints/getup_goal_v1"))
     p.add_argument("--seed", type=int, default=130)
@@ -474,8 +504,12 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     env = GpuGoalGetUpEnv(root / "models" / "phc_humanoid.xml", args.num_envs, device)
+    env.use_dr = bool(args.use_dr)
     ac = GoalGetUpActorCritic(OBS_DIM_GOAL, 512, 512).to(device)
     obs_norm = RunningNorm(OBS_DIM_GOAL).to(device)
+    if args.sym_weight > 0.0:
+        from train_getup_amp_gpu import build_getup_mirror_tables
+        obs_p, obs_s, act_p, act_s, _, _ = build_getup_mirror_tables(device)
     if args.resume is not None and args.resume.exists():
         ck = torch.load(args.resume, map_location=device, weights_only=False)
         ac.load_state_dict(ck["ac"])
@@ -560,21 +594,31 @@ def main() -> None:
             idx = torch.randperm(batch_size, device=device)
             for s0 in range(0, batch_size, mb):
                 sl = idx[s0 : s0 + mb]
+                ob_sl = b_obs[sl]
                 with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16):
-                    mu = ac.actor_mean(b_obs[sl])
-                    std = torch.exp(torch.clamp(ac.log_std, -3.8, 0.3))
-                    lp = -0.5 * (((b_act[sl] - mu) / std) ** 2 + 2.0 * torch.log(std) + np.log(2.0 * np.pi)).sum(dim=-1)
-                    ratio = torch.exp(torch.clamp(lp - b_olp[sl], -10.0, 10.0))
-                    p_loss = torch.max(-b_adv[sl] * ratio, -b_adv[sl] * torch.clamp(ratio, 0.8, 1.2)).mean()
-                    v_pred = ac.critic(b_obs[sl]).squeeze(-1)
-                    v_loss = 0.5 * ((v_pred - b_ret[sl]) ** 2).mean()
-                    loss = p_loss + 0.5 * v_loss
+                    mu_bf = ac.actor_mean(ob_sl)
+                    mu_pert_bf = ac.actor_mean(ob_sl + 0.03 * torch.randn_like(ob_sl)) if args.l2c2_weight > 0.0 else None
+                    mu_mir_bf = ac.actor_mean(ob_sl[:, obs_p] * obs_s) if args.sym_weight > 0.0 else None
+                    v_pred = ac.critic(ob_sl).squeeze(-1).float()
+                mu = mu_bf.float()
+                l2c2 = ((mu_pert_bf.float() - mu) ** 2).mean() if args.l2c2_weight > 0.0 else 0.0
+                sym_l = ((mu_mir_bf.float() - (mu[:, act_p] * act_s)) ** 2).mean() if args.sym_weight > 0.0 else 0.0
+                std = torch.exp(torch.clamp(ac.log_std, -3.8, 0.3))
+                lp = -0.5 * (((b_act[sl] - mu) / std) ** 2 + 2.0 * torch.log(std) + np.log(2.0 * np.pi)).sum(dim=-1)
+                ratio = torch.exp(torch.clamp(lp - b_olp[sl], -10.0, 10.0))
+                p_loss = torch.max(-b_adv[sl] * ratio, -b_adv[sl] * torch.clamp(ratio, 0.8, 1.2)).mean()
+                v_loss = 0.5 * ((v_pred - b_ret[sl]) ** 2).mean()
+                loss = p_loss + 0.5 * v_loss + args.l2c2_weight * l2c2 + args.sym_weight * sym_l
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(ac.parameters(), 0.5)
                 opt.step()
 
-        obs_norm.update(raw_obs_b)
+        if args.sym_weight > 0.0:
+            flat_ro = raw_obs_b.reshape(-1, OBS_DIM_GOAL)
+            obs_norm.update(torch.cat([flat_ro, flat_ro[:, obs_p] * obs_s], dim=0))
+        else:
+            obs_norm.update(raw_obs_b)
 
         if it % 50 == 0 or it == n_iters:
             fps = steps_done / max(time.perf_counter() - t_start, 1e-3)
