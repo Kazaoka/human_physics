@@ -103,6 +103,7 @@ def main() -> None:
     p.add_argument("--slip-weight", type=float, default=0.18)
     p.add_argument("--qacc-target", type=float, default=65.0)
     p.add_argument("--resume", type=Path, default=None)
+    p.add_argument("--clean-ref", action="store_true", help="Use straightaway-filtered locomotion-only CMU refs (no baseball/turns) + fresh discriminator")
     p.add_argument("--out-dir", type=Path, default=Path("train/checkpoints/amp_hybrid_v17"))
     p.add_argument("--seed", type=int, default=160)
     args = p.parse_args()
@@ -126,7 +127,7 @@ def main() -> None:
     amp_p, amp_s_tbl = build_amp_mirror_maps(device)
 
     # Mirror-augmented real human mocap transitions on GPU
-    real_np = build_real_amp_transitions(clips_bin, 6, 13)
+    real_np = build_real_amp_transitions(clips_bin, 6, 13, clean=args.clean_ref)
     real_orig = torch.from_numpy(real_np).to(device)
     real_mirr = torch.cat([real_orig[:, :AMP_DIM][:, amp_p] * amp_s_tbl, real_orig[:, AMP_DIM:][:, amp_p] * amp_s_tbl], dim=-1)
     real_trans = torch.cat([real_orig, real_mirr], dim=0)
@@ -148,7 +149,7 @@ def main() -> None:
     if args.resume is not None and args.resume.exists():
         ck = torch.load(args.resume, map_location=device, weights_only=False)
         ac.load_state_dict(ck["ac"])
-        if "disc" in ck:
+        if "disc" in ck and not args.clean_ref:
             disc.load_state_dict(ck["disc"])
         if "obs_mean" in ck:
             m = ck["obs_mean"].to(device)
@@ -182,6 +183,34 @@ def main() -> None:
     cpu_slot   = AmpSlot(T, Nc)
 
     obs_g, amp_s_g = gpu_env.get_obs_and_amp()
+    # Pre-calibrate fresh discriminator on resumed policy before actor updates (eliminates style-reward shock!)
+    if args.clean_ref and args.resume is not None:
+        with torch.no_grad():
+            pre_s, pre_sn = [], []
+            og_p, as_p = obs_g.clone(), amp_s_g.clone()
+            for _ in range(16):
+                n_p = obs_norm.normalize(og_p)
+                mu_p = ac.actor_mean(n_p)
+                pre_s.append(as_p)
+                og_p, as_p, asn_p, _, _, _ = gpu_env.step(mu_p)
+                pre_sn.append(asn_p)
+            pre_fake = amp_norm.normalize(torch.cat([torch.cat(pre_s, 0), torch.cat(pre_sn, 0)], dim=-1))
+        for _ in range(120):
+            ri = torch.randint(0, real_trans.shape[0], (1024,), device=device)
+            fi = torch.randint(0, pre_fake.shape[0], (1024,), device=device)
+            with torch.no_grad():
+                gap = float(disc(amp_norm.normalize(real_trans[ri])).mean() - disc(pre_fake[fi]).mean())
+            if gap >= 0.75:
+                break
+            xr = (amp_norm.normalize(real_trans[ri]) + 0.08 * torch.randn((1024, AMP_DIM * 2), device=device)).requires_grad_(True)
+            xf = pre_fake[fi] + 0.08 * torch.randn((1024, AMP_DIM * 2), device=device)
+            dr, df = disc(xr), disc(xf)
+            gp = torch.autograd.grad(dr.sum(), xr, create_graph=True)[0].pow(2).sum(dim=-1).mean()
+            dl = 0.5 * ((dr - 1.0) ** 2).mean() + 0.5 * ((df + 1.0) ** 2).mean() + 8.0 * gp + 0.08 * (dr.pow(2).mean() + df.pow(2).mean())
+            disc_opt.zero_grad(set_to_none=True); dl.backward(); disc_opt.step()
+        gpu_env.reset_mask(torch.ones(Ng, dtype=torch.bool, device=device))
+        obs_g, amp_s_g = gpu_env.get_obs_and_amp()
+        print(f"Pre-calibrated fresh clean-ref discriminator (d_gap={gap:+.2f})", flush=True)
     pool = ThreadPoolExecutor(max_workers=1)
     print(
         f"HYBRID CPU+GPU AMP-PPO | GPU(Warp)={Ng} envs + CPU(AVX2 {args.cpu_threads}T morph+terrain)={Nc} envs "

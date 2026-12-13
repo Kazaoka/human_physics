@@ -388,7 +388,7 @@ def main() -> None:
     audit_real_mocap(model, data, root)
 
     gb = args.getup_bin or (root / "train" / "checkpoints" / "getup_fresh_v16" / "getup_policy.bin")
-    ab = args.amp_bin or (root / "train" / "checkpoints" / "amp_gaze_v37_eq" / "amp_policy.bin")
+    ab = args.amp_bin or (root / "train" / "checkpoints" / "amp_rocker_v31_eq" / "amp_policy.bin")
     if gb.exists():
         audit_getup_policy(model, data, gb)
     if ab.exists():

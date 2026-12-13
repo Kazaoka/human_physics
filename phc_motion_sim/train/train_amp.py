@@ -150,7 +150,10 @@ def _quat_rotate_batch(q: np.ndarray, v: np.ndarray) -> np.ndarray:
     return v + w * t + np.cross(qv, t)
 
 
-def build_real_amp_transitions(clips_bin: Path, clip_lo: int, clip_hi: int) -> np.ndarray:
+def build_real_amp_transitions(clips_bin: Path, clip_lo: int, clip_hi: int, clean: bool = False, max_yaw_rate: float = 0.6) -> np.ndarray:
+    """clean=True: (1) drop baseball set-stance idle frames (clips 14-18) whose glove/arm posture contaminates
+    locomotion arm style, (2) keep only straightaway frames (|yaw rate| < max_yaw_rate) so turning head/lean
+    is not learned as straight-line style, (3) random-subsample each speed bucket instead of truncating."""
     """Extract exact 182D (s_t, s_{t+1}) real human mocap transitions matching amp_vec_env.cpp."""
     buf = clips_bin.read_bytes()
     assert buf[:4] == b"PHC1"
@@ -167,7 +170,7 @@ def build_real_amp_transitions(clips_bin: Path, clip_lo: int, clip_hi: int) -> n
         off += nf * nv * 4
         kpts = np.frombuffer(buf, dtype="<f4", count=nf * kd, offset=off).reshape(nf, 10, 3).astype(np.float64)
         off += nf * kd * 4
-        if not (clip_lo <= cid <= hi or (14 <= cid <= 18)) or nf < 3:
+        if not (clip_lo <= cid <= hi or ((not clean) and 14 <= cid <= 18)) or nf < 3:
             continue
 
         ppos = qpos[:, 0:3]
@@ -200,6 +203,20 @@ def build_real_amp_transitions(clips_bin: Path, clip_lo: int, clip_hi: int) -> n
             mask = spds < 0.25
             if np.any(mask):
                 pairs.append((clip_pairs[mask], spds[mask]))
+        elif clean:
+            # Turning rate of the SMOOTHED travel direction (0.5 s window): keeps natural pelvis/torso
+            # rotation of straight gait, removes genuine curved-path turning frames.
+            nfp = qvel.shape[0]
+            win = max(3, int(round(0.5 / max(_dt, 1e-3))))
+            ker = np.ones(win) / win
+            vxs = np.convolve(qvel[:, 0], ker, mode="same")
+            vys = np.convolve(qvel[:, 1], ker, mode="same")
+            ang = np.unwrap(np.arctan2(vys, vxs))
+            turn = np.abs(np.gradient(ang) / max(_dt, 1e-3))
+            moving = np.hypot(vxs, vys) > 0.3
+            straight = (turn[: nfp - 1] < max_yaw_rate) | (~moving[: nfp - 1])
+            if np.any(straight):
+                pairs.append((clip_pairs[straight], spds[straight]))
         else:
             pairs.append((clip_pairs, spds))
 
@@ -217,8 +234,12 @@ def build_real_amp_transitions(clips_bin: Path, clip_lo: int, clip_hi: int) -> n
     for bi, b in enumerate(buckets):
         if len(b) == 0:
             continue
-        reps = max(1, int(np.ceil(target_per_bucket / len(b))))
-        balanced.append(np.tile(b, (reps, 1))[:target_per_bucket])
+        if clean:
+            rng = np.random.default_rng(1234 + bi)
+            balanced.append(b[rng.choice(len(b), size=target_per_bucket, replace=len(b) < target_per_bucket)])
+        else:
+            reps = max(1, int(np.ceil(target_per_bucket / len(b))))
+            balanced.append(np.tile(b, (reps, 1))[:target_per_bucket])
         print(f"  AMP speed bucket {bi}: {len(b)} raw -> {target_per_bucket} balanced transitions", flush=True)
 
     all_pairs = np.concatenate(balanced, axis=0)

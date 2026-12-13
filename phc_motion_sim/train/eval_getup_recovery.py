@@ -2,7 +2,7 @@
 
 Tests & visualizes 100% pure MuJoCo implicitfast physics (ZERO external forces, ZERO cheating):
   1. Universal Get-Up from 5 arbitrary 3D fallen postures (Prone, Supine, Left-Side, Right-Side, Crumpled)
-     across diverse human body sizes, masses, and muscle strengths — including hand-assisted push-up!
+     across diverse human body sizes, masses, and muscle strengths  Eincluding hand-assisted push-up!
   2. Live Running -> Heavy Physical Tackle Knockdown -> Hand-Assisted Get-Up -> Seamless Resume Running!
      (Unified State Machine combining AMP Resilient Locomotion <-> Universal Get-Up!)
 """
@@ -377,7 +377,7 @@ def main() -> None:
         if cand.exists():
             args.roll_bin = cand
     if args.amp_bin is None:
-        for name in ("amp_gaze_v37_eq", "amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v26_eq", "amp_sym_v24_eq", "amp_sym_v20"):
+        for name in ("amp_rocker_v31_eq", "amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v26_eq", "amp_sym_v24_eq", "amp_sym_v20"):
             cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
             if cand.exists():
                 args.amp_bin = cand

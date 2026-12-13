@@ -122,6 +122,7 @@ class GpuAmpEnv:
         self.steps_to_retarget = torch.randint(110, 220, (self.N,), dtype=torch.int32, device=device)
         self.push_countdown = torch.randint(85, 175, (self.N,), dtype=torch.int32, device=device)
         self.push_rem = torch.zeros(self.N, dtype=torch.int32, device=device)
+        self.post_push_timer = torch.zeros(self.N, dtype=torch.int32, device=device)
         self.push_body = torch.ones(self.N, dtype=torch.long, device=device)
         self.push_fx = torch.zeros(self.N, dtype=torch.float32, device=device)
         self.push_fy = torch.zeros(self.N, dtype=torch.float32, device=device)
@@ -203,6 +204,7 @@ class GpuAmpEnv:
         self._sample_goals(idx, initial=True)
         self.push_countdown[idx] = torch.randint(90, 180, (k,), dtype=torch.int32, device=self.device)
         self.push_rem[idx] = 0
+        self.post_push_timer[idx] = 0
         self.prev_rf[idx] = self.site_xpos[idx, self.site_ids[7]]
         self.prev_lf[idx] = self.site_xpos[idx, self.site_ids[9]]
         self.ep_steps[idx] = 0
@@ -246,10 +248,12 @@ class GpuAmpEnv:
 
         # Vectorized GPU physical disturbances: lateral/rear-diagonal heavy shoves + 360-deg shoves + mid-stride swing-foot trips!
         self.xfrc.zero_()
+        self.post_push_timer = torch.clamp(self.post_push_timer - 1, min=0)
         active = self.push_rem > 0
         if active.any():
             aidx = torch.nonzero(active, as_tuple=False).squeeze(-1)
             self.push_rem[aidx] -= 1
+            self.post_push_timer[aidx] = 50  # 1.0s post-push recovery window
             self.xfrc[aidx, self.push_body[aidx], 0] = self.push_fx[aidx]
             self.xfrc[aidx, self.push_body[aidx], 1] = self.push_fy[aidx]
 
@@ -375,27 +379,28 @@ class GpuAmpEnv:
         l_heel_only = ((l_heel_z < 0.035) & (l_ball_z > 0.042)).float() * torch.clamp((l_ball_z - 0.035) / 0.05, 0.0, 2.0)
         pen_heel_only = 0.32 * (r_heel_only + l_heel_only)
 
-        # Biological VOR/VCR Head Gaze Stabilization (active during steady locomotion; zero interference with shove recovery!)
-        steady = not_shoved * (v_err < 0.75).float()
+        # Biological VOR/VCR Head Gaze Stabilization (ONLY during steady unperturbed locomotion; zero interference with 220N push recovery!)
+        steady = ((self.push_rem == 0) & (self.post_push_timer == 0) & (v_err < 0.50) & (up_z > 0.94)).float()
         Rh = quat_to_mat_batch(self.xquat[:, self.head_bid])
         hf_x, hf_y = Rh[:, 0, 0], Rh[:, 1, 0]
         hfn = torch.sqrt(hf_x * hf_x + hf_y * hf_y + 1e-8)
         hf_x, hf_y = hf_x / hfn, hf_y / hfn
         head_yaw_err = torch.acos(torch.clamp(hf_x * torch.cos(self.target_yaw) + hf_y * torch.sin(self.target_yaw), -1.0, 1.0))
         head_roll = Rh[:, 2, 1]
-        r_gaze = 0.14 * torch.exp(-14.0 * head_yaw_err * head_yaw_err) * torch.exp(-10.0 * head_roll * head_roll)
-        pen_gaze = steady * (0.24 * torch.clamp(head_yaw_err * head_yaw_err, max=1.0) + 0.14 * (head_roll * head_roll))
+        r_gaze = steady * 0.12 * torch.exp(-14.0 * head_yaw_err * head_yaw_err) * torch.exp(-10.0 * head_roll * head_roll)
+        pen_gaze = steady * (0.18 * torch.clamp(head_yaw_err * head_yaw_err, max=1.0) + 0.10 * (head_roll * head_roll))
 
-        # Natural human step width & thorax twist guard (ONLY during steady unperturbed locomotion!)
-        df_h = world_to_heading_batch(ch, sh, lf - rf)
-        pen_stepw = steady * 0.25 * torch.clamp(df_h[:, 1].abs() - 0.16, min=0.0) ** 2
-        pen_twist = steady * 0.16 * torch.clamp((self.qpos[:, 7] + self.qpos[:, 10]).abs() - 0.16, min=0.0) ** 2
+        # Natural swing-foot clearance guard (prevents 250mm high-stepping; active ONLY when steady!)
+        r_min_z = torch.minimum(r_heel_z, r_ball_z)
+        l_min_z = torch.minimum(l_heel_z, l_ball_z)
+        sw_cap = 0.105 + 0.020 * torch.clamp(self.target_speed - 1.4, min=0.0)
+        pen_swing = steady * 1.4 * (torch.clamp(r_min_z - sw_cap, min=0.0) ** 2 + torch.clamp(l_min_z - sw_cap, min=0.0) ** 2)
 
         neck_dq2 = (self.qvel[:, 12:15] ** 2).sum(dim=-1)
         pen_slip = 0.26 * torch.clamp(slip2, max=1.8)
-        pen_head = 0.035 * torch.clamp(neck_dq2 * 0.05, max=2.0)
+        pen_head = steady * 0.030 * torch.clamp(neck_dq2 * 0.05, max=2.0)
         pen_sm = 0.08 * rate_sq + 0.03 * effort_sq + 0.055 * torch.clamp(qacc_sq / (110.0 * 110.0), max=1.0)
-        task_rew = torch.clamp(0.56 * r_vel + 0.14 * r_yaw + 0.20 * r_upright + r_plantar + r_gaze - pen_lean - pen_heel_only - pen_gaze - pen_stepw - pen_twist - pen_slip - pen_head - pen_sm, min=0.0)
+        task_rew = torch.clamp(0.56 * r_vel + 0.14 * r_yaw + 0.20 * r_upright + r_plantar + r_gaze - pen_lean - pen_heel_only - pen_gaze - pen_swing - pen_slip - pen_head - pen_sm, min=0.0)
         task_rew = torch.where(finite, task_rew, torch.zeros_like(task_rew))
         self.ep_task_rew += task_rew
 

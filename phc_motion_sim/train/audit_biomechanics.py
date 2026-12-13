@@ -1,6 +1,6 @@
 """Zero-Blind-Spot Objective Biomechanical Auditor vs Real Human CMU Ground Truth.
 
-Automatically detects ANY deviation from natural human motion — even defects nobody manually flagged — by:
+Automatically detects ANY deviation from natural human motion  Eeven defects nobody manually flagged  Eby:
   1. Measuring Real Human CMU Mocap reference distributions across Walk (1.0-1.8), Jog (1.8-2.9), Run (2.9-4.5), and Get-Up.
   2. Auditing Head & Gaze Stabilization (VOR/VCR: HeadYaw std/max relative to travel heading, HeadPitch, HeadRoll, Neck ang-vel).
   3. Auditing 3-Point Plantar Rocker (heelOnly, full_sole, toeOff, ballZ, swing foot clearance).
@@ -345,7 +345,7 @@ def main() -> None:
     sids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES]
 
     refs = build_cmu_reference(model, data, sids, root)
-    ab = args.amp or (root / "train" / "checkpoints" / "amp_gaze_v37_eq" / "amp_policy.bin")
+    ab = args.amp or (root / "train" / "checkpoints" / "amp_rocker_v31_eq" / "amp_policy.bin")
     pol = load_ampw(ab)
 
     print(f"=== ZERO-BLIND-SPOT BIOMECHANICAL AUDIT ({ab.parent.name} vs Real Human CMU) ===")

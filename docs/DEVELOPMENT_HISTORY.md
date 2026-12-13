@@ -103,3 +103,12 @@
 - **主な変更ファイルと内容**: ...
 - **検証結果**: ...
 ```
+
+## 2026-12-13 ? phc_motion_sim: Pareto gate, rejected candidates, default correction
+- User intent: autonomously find non-flagged unnatural motion (e.g. head yaw swaying while walking), research human gait/get-up science, and stop local reward patches from breaking other behaviour.
+- Added (phc_motion_sim/train): audit_biomechanics.py (CMU-referenced head/gaze, twist, step width, swing clearance, 9-region deviation), pareto_gate.py / pareto_gate_getup.py (fixed battery, HARD: no fall, 7/7 morph, push>=7/8, getup 30/30; SOFT: CMU distance, no regression), train_amp_mc_gpu.py / train_getup_mc_gpu.py (multi-critic, experimental, not adopted), train_amp.py clean-reference option.
+- Findings: AMP reference set included a figure-8 turning clip (large head yaw) and baseball clips; discriminator collapsed (D(r/f) ~ +0.84/-0.90). VOR-gaze candidates cut HeadYaw 3-8x but lost 220N push robustness.
+- Gate results: amp_gaze_v37_eq push 3/8, v38 5/8, clean_v39 6/8, clean_v40 0/8 -> all REJECTED. Champion stays amp_rocker_v31_eq (8/8) + getup_fresh_v16 (30/30).
+- Correction: commit 1c3765a had wrongly set amp_gaze_v37_eq as default (it fails the gate). Defaults reverted to amp_rocker_v31_eq in viewers/eval scripts; README corrected.
+- Unresolved: swing_clear metric reads ~200 mm vs CMU ~60 mm and did not respond to a clearance penalty, so the metric definition itself needs verification before trusting it.
+- Version: C++ simulator VERSION unchanged (this work is in phc_motion_sim only).
