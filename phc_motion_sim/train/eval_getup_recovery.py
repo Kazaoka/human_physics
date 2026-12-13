@@ -367,7 +367,7 @@ def main() -> None:
 
     root = Path(__file__).resolve().parents[1]
     if args.getup_bin is None:
-        for name in ("getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7", "getup_amp_v1", "getup_goal_v3"):
+        for name in ("getup_mc_v20", "getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7", "getup_amp_v1", "getup_goal_v3"):
             cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
             if cand.exists():
                 args.getup_bin = cand
@@ -377,7 +377,7 @@ def main() -> None:
         if cand.exists():
             args.roll_bin = cand
     if args.amp_bin is None:
-        for name in ("amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v26_eq", "amp_sym_v24_eq", "amp_sym_v20", "amp_upright_v16"):
+        for name in ("amp_gaze_v37_eq", "amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v26_eq", "amp_sym_v24_eq", "amp_sym_v20"):
             cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
             if cand.exists():
                 args.amp_bin = cand

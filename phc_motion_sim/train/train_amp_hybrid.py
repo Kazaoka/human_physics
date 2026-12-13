@@ -295,18 +295,23 @@ def main() -> None:
                 adv_g, ret_g = compute_gae(g_norm_obs, obs_g, rew_g, g_done)
                 adv_c, ret_c = compute_gae(c_norm_obs, c_next_obs, rew_c, c_done)
 
-            # 6) LSGAN Discriminator update
+            # 6) Adaptive Non-Collapsing LSGAN Discriminator update (pauses whenever d_gap > 0.85!)
             r_idx = torch.randint(0, real_trans.shape[0], (1024,), device=device)
             f_idx = torch.randint(0, batch_tot, (1024,), device=device)
-            x_real = (amp_norm.normalize(real_trans[r_idx]) + 0.06 * torch.randn((1024, AMP_DIM * 2), device=device)).requires_grad_(True)
-            x_fake = fake_n[f_idx] + 0.06 * torch.randn((1024, AMP_DIM * 2), device=device)
-            d_real = disc(x_real)
-            d_fake = disc(x_fake)
-            gp = torch.autograd.grad(d_real.sum(), x_real, create_graph=True)[0].pow(2).sum(dim=-1).mean()
-            d_loss = 0.5 * ((d_real - 1.0) ** 2).mean() + 0.5 * ((d_fake + 1.0) ** 2).mean() + 5.0 * gp + 0.05 * (d_real.pow(2).mean() + d_fake.pow(2).mean())
-            disc_opt.zero_grad(set_to_none=True)
-            d_loss.backward()
-            disc_opt.step()
+            with torch.no_grad():
+                d_real = disc(amp_norm.normalize(real_trans[r_idx]))
+                d_fake = disc(fake_n[f_idx])
+                d_gap = float(d_real.mean().item() - d_fake.mean().item())
+            if d_gap < 0.85:
+                x_real = (amp_norm.normalize(real_trans[r_idx]) + 0.08 * torch.randn((1024, AMP_DIM * 2), device=device)).requires_grad_(True)
+                x_fake = fake_n[f_idx] + 0.08 * torch.randn((1024, AMP_DIM * 2), device=device)
+                d_real = disc(x_real)
+                d_fake = disc(x_fake)
+                gp = torch.autograd.grad(d_real.sum(), x_real, create_graph=True)[0].pow(2).sum(dim=-1).mean()
+                d_loss = 0.5 * ((d_real - 1.0) ** 2).mean() + 0.5 * ((d_fake + 1.0) ** 2).mean() + 8.0 * gp + 0.08 * (d_real.pow(2).mean() + d_fake.pow(2).mean())
+                disc_opt.zero_grad(set_to_none=True)
+                d_loss.backward()
+                disc_opt.step()
 
             # 7) Unified BF16/TF32 PPO update on combined (GPU + CPU) batch
             b_obs = torch.cat([g_norm_obs.reshape(batch_g, OBS_DIM), c_norm_obs.reshape(batch_c, OBS_DIM)], dim=0)

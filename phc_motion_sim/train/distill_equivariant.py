@@ -39,7 +39,7 @@ def distill_amp(ckpt_path: Path, out_dir: Path, epochs: int = 35, lr: float = 3e
 
     ck = torch.load(ckpt_path, map_location=device, weights_only=False)
     teacher = AmpActorCritic(512, 512).to(device)
-    teacher.load_state_dict(ck["ac"])
+    teacher.load_state_dict(ck["ac"], strict=False)
     teacher.eval()
 
     obs_norm = AmpNorm(OBS_DIM, device)
@@ -74,7 +74,7 @@ def distill_amp(ckpt_path: Path, out_dir: Path, epochs: int = 35, lr: float = 3e
     X = obs_buf.reshape(-1, OBS_DIM)
     Y = tgt_buf.reshape(-1, ACT_DIM)
     student = AmpActorCritic(512, 512).to(device)
-    student.load_state_dict(ck["ac"])
+    student.load_state_dict(ck["ac"], strict=False)
     opt = torch.optim.Adam(student.parameters(), lr=lr, fused=True)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=1e-5)
 
@@ -121,7 +121,7 @@ def distill_getup(ckpt_path: Path, out_dir: Path, epochs: int = 35, lr: float = 
 
     ck = torch.load(ckpt_path, map_location=device, weights_only=False)
     teacher = GoalGetUpActorCritic(OBS_DIM_GOAL, 512, 512).to(device)
-    teacher.load_state_dict(ck["ac"])
+    teacher.load_state_dict(ck["ac"], strict=False)
     teacher.eval()
 
     obs_norm = GetUpNorm(OBS_DIM_GOAL).to(device)
@@ -153,7 +153,7 @@ def distill_getup(ckpt_path: Path, out_dir: Path, epochs: int = 35, lr: float = 
     X = obs_buf.reshape(-1, OBS_DIM_GOAL)
     Y = tgt_buf.reshape(-1, ACT_DIM)
     student = GoalGetUpActorCritic(OBS_DIM_GOAL, 512, 512).to(device)
-    student.load_state_dict(ck["ac"])
+    student.load_state_dict(ck["ac"], strict=False)
     opt = torch.optim.Adam(student.parameters(), lr=lr, fused=True)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=1e-5)
 
