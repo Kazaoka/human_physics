@@ -359,7 +359,7 @@ def main() -> None:
     sids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES]
 
     refs = build_cmu_reference(model, data, sids, root)
-    ab = args.amp or (root / "train" / "checkpoints" / "amp_v42_hybrid" / "amp_policy.bin")
+    ab = args.amp or (root / "train" / "checkpoints" / "amp_v45_hybrid" / "amp_policy.bin")
     pol = load_ampw(ab)
 
     print(f"=== ZERO-BLIND-SPOT BIOMECHANICAL AUDIT ({ab.parent.name} vs Real Human CMU) ===")

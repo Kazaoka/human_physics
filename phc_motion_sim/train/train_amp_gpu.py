@@ -390,25 +390,27 @@ class GpuAmpEnv:
         r_gaze = steady * 0.12 * torch.exp(-14.0 * head_yaw_err * head_yaw_err) * torch.exp(-10.0 * head_roll * head_roll)
         pen_gaze = steady * (0.18 * torch.clamp(head_yaw_err * head_yaw_err, max=1.0) + 0.10 * (head_roll * head_roll))
 
-        # Natural swing-foot clearance guard (linear in 10cm units above sw_cap; active ONLY when steady!)
+        # Natural swing-foot clearance & narrow step-width guard (linear in 10cm units; active ONLY when truly steady!)
         r_min_z = torch.minimum(r_heel_z, r_ball_z)
         l_min_z = torch.minimum(l_heel_z, l_ball_z)
-        sw_cap = 0.095 + 0.020 * torch.clamp(self.target_speed - 1.4, min=0.0)
-        pen_swing = steady * 0.24 * (
+        sw_cap = 0.072 + 0.020 * torch.clamp(self.target_speed - 1.4, min=0.0)
+        pen_swing = steady * 0.34 * (
             torch.clamp((r_min_z - sw_cap) / 0.10, 0.0, 1.5)
             + torch.clamp((l_min_z - sw_cap) / 0.10, 0.0, 1.5)
         )
+        df_h = world_to_heading_batch(ch, sh, lf - rf)
+        pen_stepw = steady * 0.16 * torch.clamp((df_h[:, 1].abs() - 0.10) / 0.10, 0.0, 1.5)
 
         # Natural biomechanical arm-inertia scaling: relaxed ~30deg elbows at Walk -> ~95deg bent runner's elbows at Jog/Run
         tgt_elb = -0.52 - 1.15 * torch.clamp((self.target_speed - 1.40) / 1.40, 0.0, 1.0)
         elb_err2 = 0.5 * ((self.qpos[:, 7 + 12] - tgt_elb) ** 2 + (self.qpos[:, 7 + 17] - tgt_elb) ** 2)
-        r_arm = steady * 0.08 * torch.exp(-4.0 * elb_err2)
+        r_arm = steady * 0.12 * torch.exp(-4.0 * elb_err2)
 
         neck_dq2 = (self.qvel[:, 12:15] ** 2).sum(dim=-1)
         pen_slip = 0.26 * torch.clamp(slip2, max=1.8)
         pen_head = steady * 0.030 * torch.clamp(neck_dq2 * 0.05, max=2.0)
-        pen_sm = 0.08 * rate_sq + 0.03 * effort_sq + 0.055 * torch.clamp(qacc_sq / (110.0 * 110.0), max=1.0)
-        task_rew = torch.clamp(0.56 * r_vel + 0.14 * r_yaw + 0.20 * r_upright + r_plantar + r_gaze + r_arm - pen_lean - pen_heel_only - pen_gaze - pen_swing - pen_slip - pen_head - pen_sm, min=0.0)
+        pen_sm = 0.08 * rate_sq + 0.03 * effort_sq + 0.065 * torch.clamp(qacc_sq / (100.0 * 100.0), max=1.2)
+        task_rew = torch.clamp(0.56 * r_vel + 0.14 * r_yaw + 0.20 * r_upright + r_plantar + r_gaze + r_arm - pen_lean - pen_heel_only - pen_gaze - pen_swing - pen_stepw - pen_slip - pen_head - pen_sm, min=0.0)
         task_rew = torch.where(finite, task_rew, torch.zeros_like(task_rew))
         self.ep_task_rew += task_rew
 

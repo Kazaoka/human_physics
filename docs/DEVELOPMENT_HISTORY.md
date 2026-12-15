@@ -126,3 +126,18 @@
   - 2v2 132-DOF Match: Blue 1 - 1 Red, Blue/RedTouch 100%, SurvNoFall=[100%, 88%, 88%, 100%], qacc=126.5, sat=0.25%.
   - Live Baseball Play: Catch 100% (6/6), Throw 100% (6/6), Surv 100% (6/6), MeanDist1B=0.65m, sat=0.14%.
 - Modified files: .gitignore, phc_motion_sim/README.md, phc_motion_sim/view_amp_autonomous.bat, phc_motion_sim/train/{pareto_gate.py,audit_biomechanics.py,audit_naturalness.py,eval_amp.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,train_amp_gpu.py,train_amp_hybrid.py,champion_amp.json}, checkpoints/amp_v42_hybrid/amp_policy.bin.
+
+
+### 2026-12-16 (02:05–06:00 JST) — 4-Hour Autonomous Improvement Loop: `amp_v45_hybrid` Pareto-Gate Champion (`soft_total: 48.00 → 33.79 → 20.76`, `-56.8%` vs baseline)
+- **User Intent**: Run a continuous 4-hour pure-physics autonomous improvement loop gated strictly by zero-blind-spot Pareto gates (`pareto_gate.py`, `pareto_gate_getup.py`) with zero animation playback and zero physics cheating.
+- **Walk/Jog/Run AMP Breakthrough (`amp_v45_hybrid` — ACCEPT)**:
+  - Replaced ineffective centimeter-scale quadratic penalties on `StepW` / `SwingClear` with `steady`-gated linear 10cm scaling (`clamp((x - cap)/0.10, 0, 1.5)`), added clean straightaway-filtered CMU reference (`--clean-ref`, clips 6..13) with pre-calibrated discriminator, and tightened `smooth_mult_g` / `qacc_tgt_g` in `train_amp_gpu.py` & `train_amp_hybrid.py`.
+  - Progression on `pareto_gate.py`: `amp_rocker_v31_eq` (`48.00`) → `amp_v42_hybrid` (`33.79`, `+29.6%`) → `amp_v43_eq` (`27.34`, `+19.1%`) → **`amp_v45_hybrid` (`20.76`, `+24.1%` over `v43_eq`, `-56.8%` vs `v31`)** with `falls=0`, `morph=7/7`, `push=8/8` (up to `340N`), **ZERO `[ALERT]` body regions** on Jog & Run (`Run`: `Shoulders 0.65, Hips 0.60, Elbows 0.53, Ankles 0.41`), `Walk StepW=11.0cm`, `SwingClear=95.0mm`, `HeadYaw std=2.9°`, `Run SwingClear=95.2mm` (CMU `94.5mm`), `toeOff=24.8%` (CMU `24.5%`).
+  - Follow-ups `amp_v46/v47/v48/v49_hybrid` were strictly REJECTed by `pareto_gate.py` (`24.29 / 26.17 / 31.03 / 25.36`), preserving `amp_v45_hybrid` (`20.76`) as champion.
+- **Get-Up Exploration (`getup_v22..v26`)**:
+  - Identified two key failure modes when fine-tuning `getup_fresh_v16` on GPU: (1) enforcing `--sym-weight > 0` on mirror-symmetric floor poses (`Supine/Prone/AllFours`) mathematically forbids asymmetric leg-tuck/roll strategies, and (2) decaying `std < 0.035` clips PPO surrogate gradients while `l2c2` flattens the actor. Because `v22..v26` did not beat `getup_fresh_v16` on CPU MuJoCo `pareto_gate_getup.py`, **`getup_fresh_v16`** (`std6=6/6`, `morph30=30/30`, `soft_total=5.81`) remains the strictly Gate-Accepted Get-Up champion.
+- **Integration Verification (`amp_v45_hybrid` + `getup_fresh_v16`)**:
+  - `eval_getup_recovery.py --tackle-test`: `150N Foot-Trip StayedUp=True | 280N Shove StayedUp=True | 520N Tackle Knockdown=False | Dist=33.8m | end_pz=0.92m | sat=0.08%`.
+  - `eval_2v2_sports_match.py` (132 active DOF): `BlueTouch=87.5% | RedTouch=100.0% | Score: Blue 2 - 0 Red | LiveGetUps=7 | sat=0.51%`.
+  - `eval_baseball_live_play.py`: `Catch=100.0% (6/6) | Throw=100.0% (6/6) | Surv=100.0% (6/6) | MeanDist1B=0.59m | sat=0.25%`.
+- **Modified files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/view_amp_autonomous.bat`, `phc_motion_sim/train/{train_amp_gpu.py,train_amp_hybrid.py,train_getup_goal_gpu.py,eval_amp.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,audit_naturalness.py,audit_biomechanics.py,champion_amp.json}`, `phc_motion_sim/train/checkpoints/amp_v45_hybrid/amp_policy.bin`.

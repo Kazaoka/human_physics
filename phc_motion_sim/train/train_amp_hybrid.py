@@ -104,6 +104,7 @@ def main() -> None:
     p.add_argument("--qacc-target", type=float, default=65.0)
     p.add_argument("--resume", type=Path, default=None)
     p.add_argument("--clean-ref", action="store_true", help="Use straightaway-filtered locomotion-only CMU refs (no baseball/turns) + fresh discriminator")
+    p.add_argument("--keep-disc", action="store_true", help="Reload converged discriminator from --resume even when --clean-ref is set")
     p.add_argument("--out-dir", type=Path, default=Path("train/checkpoints/amp_hybrid_v17"))
     p.add_argument("--seed", type=int, default=160)
     args = p.parse_args()
@@ -149,7 +150,7 @@ def main() -> None:
     if args.resume is not None and args.resume.exists():
         ck = torch.load(args.resume, map_location=device, weights_only=False)
         ac.load_state_dict(ck["ac"])
-        if "disc" in ck and not args.clean_ref:
+        if "disc" in ck and (not args.clean_ref or args.keep_disc):
             disc.load_state_dict(ck["disc"])
         if "obs_mean" in ck:
             m = ck["obs_mean"].to(device)
@@ -184,7 +185,7 @@ def main() -> None:
 
     obs_g, amp_s_g = gpu_env.get_obs_and_amp()
     # Pre-calibrate fresh discriminator on resumed policy before actor updates (eliminates style-reward shock!)
-    if args.clean_ref and args.resume is not None:
+    if args.clean_ref and args.resume is not None and not args.keep_disc:
         with torch.no_grad():
             pre_s, pre_sn = [], []
             og_p, as_p = obs_g.clone(), amp_s_g.clone()
@@ -254,10 +255,10 @@ def main() -> None:
                     g_logp[t].copy_(logp_const - 0.5 * (z * z).sum(dim=-1))
                     obs_g, amp_s_g, amp_sn_g, trew_g, done_g, info_g = gpu_env.step(act)
                     qacc_rms_g = torch.sqrt((gpu_env.qacc[:, 6:39] ** 2).mean(dim=-1) + 1e-8)
-                    qacc_tgt_g = args.qacc_target + 20.0 * gpu_env.target_speed
+                    qacc_tgt_g = args.qacc_target + 14.0 * gpu_env.target_speed
                     qacc_over_g = torch.clamp(qacc_rms_g - qacc_tgt_g, min=0.0)
-                    pen_qa_g = 0.20 * torch.clamp(qacc_over_g / 100.0, 0.0, 3.0)
-                    smooth_mult_g = 0.78 + 0.22 * torch.exp(-0.00010 * (qacc_over_g ** 2))
+                    pen_qa_g = 0.28 * torch.clamp(qacc_over_g / 100.0, 0.0, 3.0)
+                    smooth_mult_g = 0.72 + 0.28 * torch.exp(-0.00018 * (qacc_over_g ** 2))
                     rf_g = gpu_env.site_xpos[:, int(gpu_env.site_ids[7].item()), :]
                     lf_g = gpu_env.site_xpos[:, int(gpu_env.site_ids[9].item()), :]
                     if t == 0:

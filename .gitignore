@@ -48,6 +48,7 @@ phc_motion_sim/train/checkpoints/*
 !phc_motion_sim/train/checkpoints/amp_rocker_v31_eq/
 !phc_motion_sim/train/checkpoints/amp_gaze_v37_eq/
 !phc_motion_sim/train/checkpoints/amp_v42_hybrid/
+!phc_motion_sim/train/checkpoints/amp_v45_hybrid/
 !phc_motion_sim/train/checkpoints/amp_athletic_v7/
 !phc_motion_sim/train/checkpoints/getup_amp_v1/
 !phc_motion_sim/train/checkpoints/getup_amp_v10_eq/

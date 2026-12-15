@@ -333,7 +333,7 @@ class GpuGoalGetUpEnv:
         l_imp = (l_down_b & (~self.prev_l_down)).float()
         vz_r_imp = torch.clamp((self.prev_rf[:, 2] - rf[:, 2]) * 50.0, 0.0, 3.0)
         vz_l_imp = torch.clamp((self.prev_lf[:, 2] - lf[:, 2]) * 50.0, 0.0, 3.0)
-        pen_bang = 0.75 * (r_imp * (0.32 + vz_r_imp) + l_imp * (0.32 + vz_l_imp))
+        pen_bang = 0.90 * (r_imp * (0.32 + vz_r_imp) + l_imp * (0.32 + vz_l_imp))
         self.prev_r_down.copy_(r_down_b)
         self.prev_l_down.copy_(l_down_b)
 
@@ -343,7 +343,7 @@ class GpuGoalGetUpEnv:
         )
         self.prev_rf.copy_(rf)
         self.prev_lf.copy_(lf)
-        pen_slip = 0.55 * torch.clamp(slip2, max=4.0)
+        pen_slip = 0.70 * torch.clamp(slip2, max=4.0)
 
         R_rf = quat_to_mat_batch(self.xquat[:, self.rf_bid])
         R_lf = quat_to_mat_batch(self.xquat[:, self.lf_bid])
@@ -438,14 +438,21 @@ class GpuGoalGetUpEnv:
         self.prev_qvel.copy_(jqv)
         qacc_rms = torch.sqrt(qacc_sq + 1e-8)
 
-        calm_mult = 0.35 + 0.65 * (
-            torch.exp(-0.00028 * (qacc_rms ** 2))
-            * torch.exp(-0.10 * torch.clamp(qvel_rms - 1.2, min=0.0) ** 2)
-            * torch.exp(-0.60 * torch.clamp(rev_mag, max=4.0))
-            * torch.exp(-1.20 * torch.clamp(jerk_sq, max=2.0))
+        calm_mult = 0.32 + 0.68 * (
+            torch.exp(-0.00022 * (qacc_rms ** 2))
+            * torch.exp(-0.12 * torch.clamp(qvel_rms - 1.15, min=0.0) ** 2)
+            * torch.exp(-0.68 * torch.clamp(rev_mag, max=4.0))
+            * torch.exp(-1.50 * torch.clamp(jerk_sq, max=2.0))
         )
-        sm = torch.where(pz < 0.72, torch.full_like(pz, 0.22), torch.full_like(pz, 1.35))
-        pen_sm = sm * (0.14 * rate_sq + 0.25 * jerk_sq + 0.03 * effort_sq + 0.14 * torch.clamp(qacc_rms / 75.0, max=4.0) + 0.02 * torch.clamp(av2 * 0.04, max=2.0))
+        self.last_calm = calm_mult
+        sm = torch.where(pz < 0.72, torch.full_like(pz, 0.30), torch.full_like(pz, 1.40))
+        pen_sm = sm * (
+            0.18 * rate_sq
+            + 0.34 * jerk_sq
+            + 0.03 * effort_sq
+            + 0.18 * torch.clamp(qacc_rms / 70.0, max=4.0)
+            + 0.02 * torch.clamp(av2 * 0.04, max=2.0)
+        )
 
         pos_rew = (
             0.65 * r_head + 0.45 * r_chest + 0.55 * r_pelv + 0.30 * r_up + r_squat + r_sole * not_bridge
@@ -487,6 +494,7 @@ def main() -> None:
     p.add_argument("--assist-end-frac", type=float, default=0.45)
     p.add_argument("--l2c2-weight", type=float, default=0.18)
     p.add_argument("--sym-weight", type=float, default=8.0)
+    p.add_argument("--amp-weight", type=float, default=0.0, help="Height-gated adaptive real-human CMU GetUp AMP style bonus")
     p.add_argument("--use-dr", action="store_true")
     p.add_argument("--resume", type=Path, default=None)
     p.add_argument("--out-dir", type=Path, default=Path("train/checkpoints/getup_goal_v1"))
@@ -507,9 +515,24 @@ def main() -> None:
     env.use_dr = bool(args.use_dr)
     ac = GoalGetUpActorCritic(OBS_DIM_GOAL, 512, 512).to(device)
     obs_norm = RunningNorm(OBS_DIM_GOAL).to(device)
-    if args.sym_weight > 0.0:
-        from train_getup_amp_gpu import build_getup_mirror_tables
-        obs_p, obs_s, act_p, act_s, _, _ = build_getup_mirror_tables(device)
+    if args.sym_weight > 0.0 or args.amp_weight > 0.0:
+        from train_getup_amp_gpu import (
+            GETUP_AMP_DIM,
+            build_getup_mirror_tables,
+            extract_gpu_amp_feat,
+            load_real_getup_amp_transitions,
+        )
+        obs_p, obs_s, act_p, act_s, amp_p, amp_s = build_getup_mirror_tables(device)
+    if args.amp_weight > 0.0:
+        from train_amp import AmpDiscriminator, RunningNorm as AmpRunningNorm
+        real_np = load_real_getup_amp_transitions(root / "data" / "getup_clips.bin")
+        real_orig = torch.from_numpy(real_np).to(device)
+        real_mirr = torch.cat([real_orig[:, :GETUP_AMP_DIM][:, amp_p] * amp_s, real_orig[:, GETUP_AMP_DIM:][:, amp_p] * amp_s], dim=-1)
+        real_trans = torch.cat([real_orig, real_mirr], dim=0)
+        amp_norm = AmpRunningNorm(GETUP_AMP_DIM * 2, device)
+        amp_norm.update(real_trans)
+        disc = AmpDiscriminator(GETUP_AMP_DIM * 2).to(device)
+        disc_opt = torch.optim.AdamW(disc.parameters(), lr=1.5e-5, weight_decay=1e-3, eps=1e-5)
     if args.resume is not None and args.resume.exists():
         ck = torch.load(args.resume, map_location=device, weights_only=False)
         ac.load_state_dict(ck["ac"])
@@ -527,6 +550,11 @@ def main() -> None:
     logp_b     = torch.empty((T, N), dtype=torch.float32, device=device)
     rew_b      = torch.empty((T, N), dtype=torch.float32, device=device)
     done_b     = torch.empty((T, N), dtype=torch.uint8, device=device)
+    if args.amp_weight > 0.0:
+        amp_s_b  = torch.empty((T, N, GETUP_AMP_DIM), dtype=torch.float32, device=device)
+        amp_sn_b = torch.empty((T, N, GETUP_AMP_DIM), dtype=torch.float32, device=device)
+        grise_b  = torch.empty((T, N), dtype=torch.float32, device=device)
+        amp_s_cur = extract_gpu_amp_feat(env)
 
     obs = env.get_obs()
     print(f"GPU-Warp Goal-Directed Multi-Strategy GetUp-PPO (155D) | envs={N}, T={T}", flush=True)
@@ -561,7 +589,14 @@ def main() -> None:
                 act = mu + std_vec * z
                 act_b[t].copy_(act)
                 logp_b[t].copy_(logp_const - 0.5 * (z * z).sum(dim=-1))
+                if args.amp_weight > 0.0:
+                    amp_s_b[t].copy_(amp_s_cur)
                 obs, rew, done_c, info = env.step(act)
+                if args.amp_weight > 0.0:
+                    amp_sn = extract_gpu_amp_feat(env)
+                    amp_sn_b[t].copy_(amp_sn)
+                    amp_s_cur = amp_sn
+                    grise_b[t].copy_(torch.clamp((env.qpos[:, 2] - 0.18) / 0.65, 0.05, 1.0) * env.last_calm)
                 rew_b[t].copy_(rew)
                 done_b[t].copy_(done_c)
                 if info:
@@ -570,6 +605,12 @@ def main() -> None:
                     rew_hist, pz_hist, ok_hist, yaw_hist, qa_hist = rew_hist[-100:], pz_hist[-100:], ok_hist[-100:], yaw_hist[-100:], qa_hist[-100:]
 
             steps_done += batch_size
+            if args.amp_weight > 0.0:
+                fake_all = torch.cat([amp_s_b.reshape(batch_size, GETUP_AMP_DIM), amp_sn_b.reshape(batch_size, GETUP_AMP_DIM)], dim=-1)
+                fake_n = amp_norm.normalize(fake_all)
+                d_fake_eval = disc(fake_n)
+                r_style = torch.exp(-0.45 * torch.clamp(1.0 - d_fake_eval, min=0.0) ** 2).reshape(T, N)
+                rew_b.add_(args.amp_weight * grise_b * r_style)
             vals = ac.critic(norm_obs_b.reshape(-1, OBS_DIM_GOAL)).reshape(T, N)
             nxt_v = ac.critic(obs_norm.normalize(obs)).squeeze(-1)
             adv = torch.zeros_like(rew_b)
@@ -582,6 +623,19 @@ def main() -> None:
                 last_gae = delta + 0.99 * 0.95 * not_done * last_gae
                 adv[t] = last_gae
             ret = adv + vals
+
+        if args.amp_weight > 0.0:
+            ri = torch.randint(0, real_trans.shape[0], (1024,), device=device)
+            fi = torch.randint(0, batch_size, (1024,), device=device)
+            with torch.no_grad():
+                d_gap = float(disc(amp_norm.normalize(real_trans[ri])).mean() - disc(fake_n[fi]).mean())
+            if d_gap < 0.85:
+                xr = (amp_norm.normalize(real_trans[ri]) + 0.10 * torch.randn((1024, GETUP_AMP_DIM * 2), device=device)).requires_grad_(True)
+                xf = fake_n[fi] + 0.10 * torch.randn((1024, GETUP_AMP_DIM * 2), device=device)
+                dr, df = disc(xr), disc(xf)
+                gp = torch.autograd.grad(dr.sum(), xr, create_graph=True)[0].pow(2).sum(dim=-1).mean()
+                dl = 0.5 * ((dr - 1.0) ** 2).mean() + 0.5 * ((df + 1.0) ** 2).mean() + 10.0 * gp + 0.10 * (dr.pow(2).mean() + df.pow(2).mean())
+                disc_opt.zero_grad(set_to_none=True); dl.backward(); disc_opt.step()
 
         b_obs = norm_obs_b.reshape(batch_size, OBS_DIM_GOAL)
         b_act = act_b.reshape(batch_size, ACT_DIM)
@@ -633,12 +687,13 @@ def main() -> None:
                 flush=True,
             )
             torch.save({"ac": ac.state_dict(), "obs_norm": obs_norm.state_dict(), "step": steps_done, "assist": env.assist_n}, out_dir / "latest_getup.pt")
-            score = m_rew + 1.5 * m_ok + 80.0 * m_yc
-            if env.assist_n <= 0.0 and score > best_score and ok_hist:
+            score = m_rew + 2.5 * m_ok + 60.0 * m_yc - 4.0 * m_qa
+            if env.assist_n <= 0.0 and frac >= 0.20 and score > best_score and ok_hist:
                 best_score = score
                 torch.save({"ac": ac.state_dict(), "obs_norm": obs_norm.state_dict()}, out_dir / "best_getup.pt")
                 export_goal_getw(ac, obs_norm, out_dir / "getup_policy.bin")
 
+    export_goal_getw(ac, obs_norm, out_dir / "latest_policy.bin")
     if not (out_dir / "getup_policy.bin").exists():
         torch.save({"ac": ac.state_dict(), "obs_norm": obs_norm.state_dict()}, out_dir / "best_getup.pt")
         export_goal_getw(ac, obs_norm, out_dir / "getup_policy.bin")
