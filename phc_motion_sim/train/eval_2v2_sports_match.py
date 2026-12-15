@@ -497,7 +497,7 @@ def main() -> None:
 
     root = Path(__file__).resolve().parents[1]
     if args.bin is None:
-        for name in ("amp_rocker_v31_eq", "amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v24_eq", "amp_sym_v20"):
+        for name in ("amp_v42_hybrid", "amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v24_eq", "amp_sym_v20"):
             cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
             if cand.exists():
                 args.bin = cand

@@ -377,7 +377,7 @@ def main() -> None:
         if cand.exists():
             args.roll_bin = cand
     if args.amp_bin is None:
-        for name in ("amp_rocker_v31_eq", "amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v26_eq", "amp_sym_v24_eq", "amp_sym_v20"):
+        for name in ("amp_v42_hybrid", "amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v26_eq", "amp_sym_v24_eq", "amp_sym_v20"):
             cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
             if cand.exists():
                 args.amp_bin = cand

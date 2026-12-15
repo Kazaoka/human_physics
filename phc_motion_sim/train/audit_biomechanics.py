@@ -1,13 +1,20 @@
 """Zero-Blind-Spot Objective Biomechanical Auditor vs Real Human CMU Ground Truth.
 
-Automatically detects ANY deviation from natural human motion  Eeven defects nobody manually flagged  Eby:
+Automatically detects ANY deviation from natural human motion, even defects nobody manually flagged, by:
   1. Measuring Real Human CMU Mocap reference distributions across Walk (1.0-1.8), Jog (1.8-2.9), Run (2.9-4.5), and Get-Up.
   2. Auditing Head & Gaze Stabilization (VOR/VCR: HeadYaw std/max relative to travel heading, HeadPitch, HeadRoll, Neck ang-vel).
-  3. Auditing 3-Point Plantar Rocker (heelOnly, full_sole, toeOff, ballZ, swing foot clearance).
+  3. Auditing 3-Point Plantar Rocker (heelOnly, full_sole, toeOff, ballZ, swing foot clearance, stance floor height).
   4. Auditing Whole-Body Coordination (Arm-Leg anti-phase correlation, Pelvis-Thorax counter-rotation, COM vertical bounce, Step width, L/R symmetry).
-  5. Auditing ALL 12 Anatomical Body Regions (Neck, Spine, L/R Shoulder, L/R Elbow, L/R Hip, L/R Knee, L/R Ankle) via
-     standardized distribution distance (mean + range Z-score vs CMU) and AUTOMATICALLY ranking the Top-5 Most Non-Human Body Parts!
+  5. Auditing ALL anatomical body regions (Spine, Neck, Shoulders, Elbows, Wrists, Hips, Knees, Ankles, Toes) via
+     standardized distribution distance (mean + range Z-score vs CMU) and ranking the most non-human body parts.
   6. Auditing Get-Up Calmness, VanSant Rising Kinematics (half-kneeling / foot planting / zero back-bridge / reversals / HF / torque sat).
+
+Joint index map (qpos[7:40] / qvel[6:39] / ctrl), verified against models/phc_humanoid.xml (MuJoCo DFS order = XML order):
+  0..2  abdomen_z/y/x      3..5  chest_z/y/x      6..8  neck_z/y/x
+  9..11 r_shoulder_y/x/z   12    r_elbow          13    r_wrist_y
+  14..16 l_shoulder_y/x/z  17    l_elbow          18    l_wrist_y
+  19..21 r_hip_y/x/z       22    r_knee           23..24 r_ankle_y/x    25 r_toe_y
+  26..28 l_hip_y/x/z       29    l_knee           30..31 l_ankle_y/x    32 l_toe_y
 """
 
 from __future__ import annotations
@@ -32,12 +39,7 @@ from eval_getup_recovery import (
     _euler_zyx_quat,
 )
 
-# Anatomical joint-index groups in qpos[7:40] (33 DOF):
-#   0..2: abdomen (z,y,x) | 3..5: spine (z,y,x) | 6..8: neck (z,y,x)
-#   9..11: r_shoulder (z,y,x) | 12: r_elbow | 13..15: l_shoulder (z,y,x) | 16: l_elbow
-#   17..19: r_hip (z,y,x) | 20: r_knee | 21..22: r_ankle (y,x) | 23: r_toe
-#   24..26: l_hip (z,y,x) | 27: l_knee | 28..29: l_ankle (y,x) | 30: l_toe
-#   31..32: (r/l wrist or extra DOFs if present)
+# Anatomical joint-index groups in qpos[7:40] (33 DOF), see the module docstring for the full map.
 BODY_REGIONS = [
     ("Spine/Torso", [0, 1, 2, 3, 4, 5]),
     ("Neck/Head",   [6, 7, 8]),
@@ -49,6 +51,11 @@ BODY_REGIONS = [
     ("Ankles",      [23, 24, 30, 31]),
     ("Toes",        [25, 32]),
 ]
+
+# Sole geometry relative to the foot / toe bodies (from phc_humanoid.xml).
+HEEL_OFFSET = np.array([-0.047, 0.0, -0.050])   # rear edge of r_foot_geom, sole bottom
+BALL_OFFSET = np.array([+0.117, 0.0, -0.050])   # front edge of r_foot_geom, sole bottom
+TOE_OFFSET = np.array([+0.032, 0.0, -0.018])    # r_toe_geom center offset, bottom face (half height 0.018)
 
 
 def _quat_to_mat(q: np.ndarray) -> np.ndarray:
@@ -67,11 +74,11 @@ def _wrap_angle(a: float) -> float:
 def _foot_3pts_z(data: mujoco.MjData, foot_bid: int, toe_bid: int) -> tuple[float, float, float]:
     R = data.xmat[foot_bid].reshape(3, 3)
     p = data.xpos[foot_bid]
-    heel_z = float((p + R @ np.array([-0.047, 0.0, -0.050]))[2])
-    ball_z = float((p + R @ np.array([+0.117, 0.0, -0.050]))[2])
+    heel_z = float((p + R @ HEEL_OFFSET)[2])
+    ball_z = float((p + R @ BALL_OFFSET)[2])
     Rt = data.xmat[toe_bid].reshape(3, 3)
     pt = data.xpos[toe_bid]
-    toe_z = float((pt + Rt @ np.array([+0.032, 0.0, -0.015]))[2])
+    toe_z = float((pt + Rt @ TOE_OFFSET)[2])
     return heel_z, ball_z, toe_z
 
 
@@ -79,7 +86,6 @@ def _gaze_angles(data: mujoco.MjData, head_bid: int, chest_bid: int, pel_bid: in
     """Return (head_yaw_rel_travel_deg, head_pitch_deg, head_roll_deg, thorax_pelvis_yaw_deg)."""
     Rh = data.xmat[head_bid].reshape(3, 3)
     fwd_h = Rh[:, 0]
-    up_h = Rh[:, 2]
     hyaw = float(np.arctan2(fwd_h[1], fwd_h[0]))
     dyaw = np.degrees(_wrap_angle(hyaw - travel_yaw))
     hpitch = float(np.degrees(np.arcsin(np.clip(-fwd_h[2], -1.0, 1.0))))
@@ -142,6 +148,9 @@ def compute_loco_metrics(
     hyaws, hpitches, hrolls, twists = [], [], [], []
     cpitches, pzs, sw_clear_r, sw_clear_l, step_widths = [], [], [], [], []
     fs_l, ho_l, to_l, bz_l, slips = [], [], [], [], []
+    # Lowest sole point of feet in stance (stance = min sole height < 0.040 m). Should be ~0 mm if
+    # the floor is at z=0 and the reference is not offset; a positive value points to a kinematic offset.
+    stance_floor_mm = []
     r_hip, l_hip, r_kn, l_kn, r_sh, l_sh = [], [], [], [], [], []
     r_st = l_st = 0
     prf = plf = None
@@ -191,17 +200,20 @@ def compute_loco_metrics(
 
         for fb, tb, is_r in ((rf_b, rt_b, True), (lf_b, lt_b, False)):
             hz, bz, tz = _foot_3pts_z(data, fb, tb)
-            if min(hz, bz, tz) < 0.040:
+            low = min(hz, bz, tz)
+            if low < 0.040:
                 if is_r:
                     r_st += 1
                 else:
                     l_st += 1
+                stance_floor_mm.append(low * 1000.0)
+                # NOTE: bz_l / fs_l / ho_l / to_l are collected for BOTH feet (names kept for compatibility)
                 bz_l.append(bz * 1000.0)
                 fs_l.append(1.0 if (hz < 0.032 and bz < 0.032) else 0.0)
                 ho_l.append(1.0 if (hz < 0.035 and bz > 0.042) else 0.0)
                 to_l.append(1.0 if (bz < 0.035 and hz > 0.042) else 0.0)
             else:
-                (sw_clear_r if is_r else sw_clear_l).append(min(hz, bz, tz) * 1000.0)
+                (sw_clear_r if is_r else sw_clear_l).append(low * 1000.0)
 
         jq = qpos_seq[t, 7:40]
         r_hip.append(float(jq[19])); l_hip.append(float(jq[26]))
@@ -249,6 +261,8 @@ def compute_loco_metrics(
         toe_off=100.0 * float(np.mean(to_l)) if to_l else 0.0,
         ball_z=float(np.mean(bz_l)) if bz_l else 99.0,
         swing_clear_mm=float(np.mean(sw_clear_r + sw_clear_l)) if (sw_clear_r or sw_clear_l) else 0.0,
+        stance_floor_mean_mm=float(np.mean(stance_floor_mm)) if stance_floor_mm else 0.0,
+        stance_floor_max_mm=float(np.max(stance_floor_mm)) if stance_floor_mm else 0.0,
         # Smoothness
         slip=float(np.mean(slips)) if slips else 0.0,
         qacc=qacc_rms,
@@ -303,7 +317,7 @@ def rollout_amp(model: mujoco.MjModel, data: mujoco.MjData, sids: list[int], pol
         act = np.clip(infer_ampw(pol, obs), -1.0, 1.0)
         pa = act.copy()
         for _ in range(4):
-            fa = fa + 0.14 * (act - fa)
+            fa = fa + 0.125 * (act - fa)
             data.ctrl[:] = fa * ACT_SCALE
             mujoco.mj_step(model, data)
         if data.qpos[2] < 0.45:
@@ -345,7 +359,7 @@ def main() -> None:
     sids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES]
 
     refs = build_cmu_reference(model, data, sids, root)
-    ab = args.amp or (root / "train" / "checkpoints" / "amp_rocker_v31_eq" / "amp_policy.bin")
+    ab = args.amp or (root / "train" / "checkpoints" / "amp_v42_hybrid" / "amp_policy.bin")
     pol = load_ampw(ab)
 
     print(f"=== ZERO-BLIND-SPOT BIOMECHANICAL AUDIT ({ab.parent.name} vs Real Human CMU) ===")
@@ -364,7 +378,8 @@ def main() -> None:
         print(f"     L/R Asym(h/k/a)={m['hip_asym']:.1f}/{m['knee_asym']:.1f}/{m['arm_asym']:.1f}% | StanceR={m['stance_ratio']:.2f}")
         print(f"  3) PLANTAR 3-POINT ROCKER & SMOOTHNESS:")
         print(f"     full={m['full_sole']:4.1f}% (CMU {r['full_sole']:4.1f}%) heelOnly={m['heel_only']:4.1f}% (CMU {r['heel_only']:4.1f}%) toeOff={m['toe_off']:4.1f}% (CMU {r['toe_off']:4.1f}%) ballZ={m['ball_z']:4.1f}mm")
-        print(f"     SwingClear={m['swing_clear_mm']:4.1f}mm (CMU {r['swing_clear_mm']:4.1f}mm) | slip={m['slip']:.2f} | qacc={m['qacc']:5.1f} (CMU {r['qacc']:4.1f}) rev={m['rev_hz']:.2f}/s HF={m['hf_pct']:4.1f}%")
+        print(f"     SwingClear={m['swing_clear_mm']:4.1f}mm (CMU {r['swing_clear_mm']:4.1f}mm) | StanceFloor mean={m['stance_floor_mean_mm']:4.1f}mm max={m['stance_floor_max_mm']:4.1f}mm (CMU mean {r['stance_floor_mean_mm']:4.1f}mm max {r['stance_floor_max_mm']:4.1f}mm)")
+        print(f"     slip={m['slip']:.2f} | qacc={m['qacc']:5.1f} (CMU {r['qacc']:4.1f}) rev={m['rev_hz']:.2f}/s HF={m['hf_pct']:4.1f}%")
         print(f"  4) AUTO-DETECTED TOP-4 MOST NON-HUMAN BODY REGIONS (vs CMU):")
         for rname, sc, det in rank_worst_regions(m, r)[:4]:
             flag = " [ALERT]" if sc > 1.2 else ""

@@ -62,25 +62,30 @@ def soft_z(m: dict, r: dict) -> dict[str, float]:
     return out
 
 
-def push_test(model, sids, w, mag: float = 220.0) -> int:
+def push_test(model, sids, w, mag: float = 220.0, warm_steps: int = 250, push_steps: int = 7, hold_steps: int = 250) -> int:
+    """Push recovery from STEADY walking, using the exact control constants of eval_amp/training:
+    CONTROL_DT=0.02, PHYSICS_SUBSTEPS=4, MUSCLE_ALPHA=0.125. 8 directions, force at pelvis for 0.14 s."""
+    from eval_amp import MUSCLE_ALPHA, PHYSICS_SUBSTEPS
     pel = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "pelvis")
     passed = 0
     for k in range(8):
         ang = k * np.pi / 4.0
         d = mujoco.MjData(model)
+        mujoco.mj_resetData(model, d)
         d.qpos[2] = 0.93
+        d.qvel[0] = 1.0
         mujoco.mj_forward(model, d)
         fa = np.zeros(33)
         pa = np.zeros(33)
         ok = True
-        for st in range(300):
-            on = 60 <= st < 68
+        for st in range(warm_steps + push_steps + hold_steps):
+            on = warm_steps <= st < warm_steps + push_steps
             d.xfrc_applied[pel, 0] = mag * np.cos(ang) if on else 0.0
             d.xfrc_applied[pel, 1] = mag * np.sin(ang) if on else 0.0
-            act = infer_ampw(w, build_obs(d, sids, pa, 1.0, 1.0, 1.0, 0.0, 1.4))
+            act = np.clip(infer_ampw(w, build_obs(d, sids, pa, 1.0, 1.0, 1.0, 0.0, 1.4)), -1.0, 1.0)
             pa = act.copy()
-            for _ in range(10):
-                fa = fa + 0.14 * (act - fa)
+            for _ in range(PHYSICS_SUBSTEPS):
+                fa = fa + MUSCLE_ALPHA * (act - fa)
                 d.ctrl[:] = fa * ACT_SCALE
                 mujoco.mj_step(model, d)
             if d.qpos[2] < 0.45:
@@ -89,6 +94,10 @@ def push_test(model, sids, w, mag: float = 220.0) -> int:
         passed += int(ok)
     return passed
 
+
+def push_ladder(model, sids, w) -> dict:
+    """Survival at several magnitudes + a no-push control run (a no-push fall means the policy itself is unstable)."""
+    return {str(m): push_test(model, sids, w, mag=m) for m in (0.0, 180.0, 260.0, 340.0)}
 
 def morph_suite(w) -> int:
     model = mujoco.MjModel.from_xml_path(str(ROOT / "models" / "phc_humanoid.xml"))
@@ -134,7 +143,8 @@ def evaluate(bin_path: Path) -> dict:
         res["speeds"][label] = {"fell": False, "z": z, "raw": raw, "sum": float(sum(z.values()))}
         total += sum(z.values())
     res["soft_total"] = float(total)
-    res["push"] = push_test(model, sids, w)
+    res["push_ladder"] = push_ladder(model, sids, w)
+    res["push"] = res["push_ladder"]["260.0"]
     res["morph"] = morph_suite(w)
     return res
 

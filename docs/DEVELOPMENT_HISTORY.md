@@ -112,3 +112,17 @@
 - Correction: commit 1c3765a had wrongly set amp_gaze_v37_eq as default (it fails the gate). Defaults reverted to amp_rocker_v31_eq in viewers/eval scripts; README corrected.
 - Unresolved: swing_clear metric reads ~200 mm vs CMU ~60 mm and did not respond to a clearance penalty, so the metric definition itself needs verification before trusting it.
 - Version: C++ simulator VERSION unchanged (this work is in phc_motion_sim only).
+
+## 2026-12-16 ? phc_motion_sim: Fixed push-test control rate, Pareto-Gate ACCEPT of amp_v42_hybrid (+29.6%)
+- Root-cause findings:
+  1. Fixed pareto_gate.py push_test bug (was running range(10) = 20 Hz / alpha=0.14 instead of simulator's 50 Hz PHYSICS_SUBSTEPS=4 / MUSCLE_ALPHA=0.125). Under exact simulator constants, v31/v37/v39/v40 all pass 8/8 up to 340-1000 N (no push regression).
+  2. Verified swing_clear_mm metric against CMU foot-min-z distributions (CMU >=40mm mean 102.2mm vs policy 206.2mm); fixed pen_swing from tiny quadratic (~0.029) to linear 10cm scale.
+  3. Identified exact Run.region_dev bottleneck: elbows stayed at -63 deg during Run vs CMU -99 deg (natural runner's arm-inertia flexion). Added steady-gated speed-proportional elbow flexion + --clean-ref pre-calibrated discriminator.
+- Gate results:
+  - amp_v42_hybrid: pareto_gate.py ==> ACCEPT (falls=0, morph=7/7, push=8/8, soft_total 48.00 -> 33.79 = +29.6% gain, ZERO soft regressions, ZERO [ALERT] regions at Walk & Run!).
+  - getup_mc_v21: REJECT (stand=1.8% under fresh multi-critic warmup) -> retained getup_fresh_v16 (30/30, soft_total=5.81).
+- Integration records (amp_v42_hybrid + getup_fresh_v16):
+  - 18s Tackle Sequence: Stayed upright through 150N trip + 280N shove + 520N tackle (Dist=34.8m, sat=0.23%).
+  - 2v2 132-DOF Match: Blue 1 - 1 Red, Blue/RedTouch 100%, SurvNoFall=[100%, 88%, 88%, 100%], qacc=126.5, sat=0.25%.
+  - Live Baseball Play: Catch 100% (6/6), Throw 100% (6/6), Surv 100% (6/6), MeanDist1B=0.65m, sat=0.14%.
+- Modified files: .gitignore, phc_motion_sim/README.md, phc_motion_sim/view_amp_autonomous.bat, phc_motion_sim/train/{pareto_gate.py,audit_biomechanics.py,audit_naturalness.py,eval_amp.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,train_amp_gpu.py,train_amp_hybrid.py,champion_amp.json}, checkpoints/amp_v42_hybrid/amp_policy.bin.
