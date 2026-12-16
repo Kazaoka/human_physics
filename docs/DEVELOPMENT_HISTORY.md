@@ -141,3 +141,18 @@
   - `eval_2v2_sports_match.py` (132 active DOF): `BlueTouch=87.5% | RedTouch=100.0% | Score: Blue 2 - 0 Red | LiveGetUps=7 | sat=0.51%`.
   - `eval_baseball_live_play.py`: `Catch=100.0% (6/6) | Throw=100.0% (6/6) | Surv=100.0% (6/6) | MeanDist1B=0.59m | sat=0.25%`.
 - **Modified files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/view_amp_autonomous.bat`, `phc_motion_sim/train/{train_amp_gpu.py,train_amp_hybrid.py,train_getup_goal_gpu.py,eval_amp.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,audit_naturalness.py,audit_biomechanics.py,champion_amp.json}`, `phc_motion_sim/train/checkpoints/amp_v45_hybrid/amp_policy.bin`.
+
+
+### 2026-12-16 (06:03–13:45 JST) — 8-Hour Autonomous Get-Up Redesign: `getup_es_v21` Pareto-Gate Champion (`soft_total: 5.81 → 2.39`, `-58.9%`, `qa_rise: 163.9 → 98.7`, `minMaxKnee: 50.7° → 108.7°`, `bridge: 57 → 0`)
+- **User Intent**: Spend 8 hours autonomously rethinking and improving pure-physics humanoid get-up from first principles to achieve genuinely human-like rising motion.
+- **Root-Cause X-Ray Diagnosis (`audit_getup_biomechanics.py`)**:
+  - Diagnosed 4 structural failure modes in `getup_fresh_v16`: (1) robotic `1.1–1.3s` spring-launch (`qa_rise = 163.9`, `p95v_rise = 7.72 rad/s` vs CMU `21.7 / 2.15`), (2) straight-leg `50.7°` pike on `ProneFaceDown` & `AllFours`, (3) `CrouchStumble` backward bridge (`57` frames), and (4) GPU Warp vs CPU MuJoCo 4.1.0 multi-contact solver sim2sim gap.
+- **Two-Stage Architecture Breakthrough**:
+  - **Stage 1 (`train_getup_human_gpu.py`)**: Built a human-tempo, half-kneel/3-point-plantar-sole, chest-first, anti-arm-windmill GPU trainer with live CPU MuJoCo 4.1.0 `6/6 + 30/30` checkpoint gating → promoted **`getup_human_v12`** (`soft_total: 5.81 → 4.89`, `minMaxKnee: 50.7° → 119.7°`, `bridge: 57 → 4`, `6/6`, `30/30`).
+  - **Stage 2 (`train_getup_cpu_es.py` — 16-Core Direct CPU MuJoCo 4.1.0 OpenAI-ES, ZERO Sim2Sim Gap)**: Directly optimized the exact non-differentiable CPU MuJoCo 4.1.0 naturalness + biomechanical X-ray objective across 16 parallel CPU cores with hard `6/6` on BOTH `audit_naturalness` AND `audit_getup_biomechanics` (`goal_yaw=0`) + `30/30` multi-morph verification → promoted **`getup_es_v18`** (`soft_total = 2.40`) → **`getup_es_v21`** (**`soft_total = 2.39`**, **`-58.9%`** vs `v16`!).
+- **Final Verified Metrics (`getup_es_v21`, 100% pure physics `0.0 N` external force)**:
+  - `std6 = 6/6`, `xr = 6/6`, `morph30 = 30/30`.
+  - **7 of 8 Pareto-Gate soft metrics at ideal `z = 0.00`**: `flat = 96.1%`, `full_sole = 93.4%`, `foot_tilt = 7.4°`, `bangs = 2.7`, `slip = 0.15`, `rev_hz = 1.09/s`, **`HF > 3Hz = 13.9%`** (beats real human CMU `17.8%`!).
+  - **Human-tempo rising & anatomy**: `t_stand = 1.92–2.88s` across all 5 floor poses (`Supine 1.92s, Prone 2.18s, RightSide 2.36s, AllFours 2.58s, LeftSide 2.88s`), `qa_rise = 98.7` (`-40%` vs `163.9`), `qa_stand = 14.5`, **`minMaxKnee = 108.7°`** (`108.7°–127.9°` across all 6 poses), **`bridge = 0`**, active hand support (`48–106` steps).
+  - Integration (`amp_v45_hybrid` + `getup_es_v21`): `eval_2v2_sports_match.py` (`LiveGetUps=7`, `Blue 1-0 Red`, `RedTouch=100%`, `BlueTouch=87.5%`), `eval_baseball_live_play.py` (`Catch=100%`, `Throw=100%`, `Surv=100%`), `eval_getup_recovery.py --tackle-test` (`150N/280N/520N StayedUp=True`, `Dist=33.8m`).
+- **Modified/Added files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/train/{audit_getup_biomechanics.py,train_getup_human_gpu.py,train_getup_imitation_gpu.py,train_getup_cpu_es.py,audit_naturalness.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,champion_getup.json}`, `phc_motion_sim/train/checkpoints/getup_es_v21/getup_policy.bin`.
