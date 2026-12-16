@@ -223,3 +223,12 @@
     - **`lift_slip = 0.31 m/s`** (CMU `0.28 m/s`; old `1.00 m/s`), `lift` duration `0.82–2.50s` (old `0.18s`).
   - Integration (`amp_es_v54` + `getup_2stage_v2`): `tackle-test` (`150N/280N StayedUp=True`, `520N HandGetUp&Resume=True`, `Dist=16.5m`, `end_pz=0.90m`), `2v2_match` (`LiveGetUps=4`, `sat=0.23%`), `baseball` (`Catch=100%`, `MeanDist1B=0.63m`).
 - **Modified/Added files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/train/{train_stage2_stand_gpu.py,train_getup_human_gpu.py,train_getup_cpu_es.py,eval_getup_recovery.py,audit_getup_biomechanics.py,audit_naturalness.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,champion_getup.json}`, `phc_motion_sim/train/checkpoints/getup_2stage_v2/{getup_policy.bin,stage1_policy.bin,stage2_policy.bin}`.
+
+
+### 2026-12-17 (00:40 JST) — Zero-AI-Credit Local Autonomous Multi-Stage Training Orchestrator (`run_local_autonomous_loop.py` + `.bat` + `docs/AUTONOMOUS_RUN_LOG.md`)
+- **User Intent**: Save AI credits by pre-defining multi-step branching decisions for local-PC-only autonomous training and recording full execution history/metrics for the next AI session.
+- **Implemented**:
+  - `phc_motion_sim/train/run_local_autonomous_loop.py` + `phc_motion_sim/run_local_autonomous_loop.bat`: Runs up to N rounds / H hours locally on CPU + GPU with deterministic branching rules across Get-Up Track A (`Case A1` calmness CPU ES polish, `Case A2` morph30 hardening, `Case A3` anti-compass rollback, `Case A4` GPU Stage-2 Specialist retrain on 2-round ES stall + parallel AMP ES, `Case A5` auto-promotion) and Walk/Jog/Run Track B (`Case B1–B4` annealed CPU ES + convergence detection).
+  - Automatic structured handover logging to `docs/AUTONOMOUS_RUN_LOG.md` and `phc_motion_sim/train/autonomous_run_state.json`.
+  - Verified with `--dry-run` (zero errors; accurately selects `Case A1` for `getup_2stage_v2` and `Case B1` for `amp_es_v54`).
+- **Modified/Added files**: `phc_motion_sim/train/run_local_autonomous_loop.py`, `phc_motion_sim/run_local_autonomous_loop.bat`, `docs/AUTONOMOUS_RUN_LOG.md`, `docs/DEVELOPMENT_HISTORY.md`.
