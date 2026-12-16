@@ -460,11 +460,12 @@ class GpuHumanGetUpEnv:
             + pre_s2 * torch.where(in_stage2, torch.full_like(pz, 1.00), torch.zeros_like(pz))
             + torch.where(just_unlocked, torch.full_like(pz, 20.0), torch.zeros_like(pz))
         )
-        # Hard anti-compass penalty ONLY in 0.35..0.60m (below natural knee-extension zone > 0.60m so rising never hits a brick wall!)
-        lift_mask = ((pz >= 0.35) & (pz <= 0.60)).float()
-        pike_pen_val = torch.clamp((0.95 - max_knee) / 0.55, 0.0, 1.0) * lift_mask
-        far_foot_pen = torch.clamp((min_f_xy - 0.45) / 0.30, 0.0, 1.0) * lift_mask
-        pen_pike = 2.60 * pike_pen_val + 2.00 * far_foot_pen
+        # Smooth anti-compass penalty across 0.35..0.72m: requires >=57 deg at 0.35..0.58m, tapering smoothly to >=34 deg at 0.72m (zero brick wall!)
+        lift_mask = ((pz >= 0.35) & (pz <= 0.72)).float()
+        kn_tgt = 1.00 - 0.40 * torch.clamp((pz - 0.58) / 0.14, 0.0, 1.0)
+        pike_pen_val = torch.clamp((kn_tgt - max_knee) / 0.55, 0.0, 1.0) * lift_mask
+        far_foot_pen = torch.clamp((min_f_xy - 0.44) / 0.30, 0.0, 1.0) * lift_mask
+        pen_pike = 2.80 * pike_pen_val + 2.20 * far_foot_pen
 
         # Core rising progress (strategy-agnostic)
         r_head  = not_bridge * torch.clamp(head_z / 1.58, 0.0, 1.05)
@@ -612,6 +613,7 @@ def main() -> None:
     p.add_argument("--assist-end-frac", type=float, default=0.35)
     p.add_argument("--rsi-start", type=float, default=0.30)
     p.add_argument("--rsi-end", type=float, default=0.15)
+    p.add_argument("--s2-bank", type=Path, default=None, help="Optional .npy bank of Stage-2 handoff qpos states")
     p.add_argument("--l2c2-weight", type=float, default=0.22)
     p.add_argument("--amp-weight", type=float, default=0.45)
     p.add_argument("--use-dr", action="store_true")
@@ -634,6 +636,11 @@ def main() -> None:
     xml_path = root / "models" / "phc_humanoid.xml"
     env = GpuHumanGetUpEnv(xml_path, args.num_envs, device)
     env.use_dr = bool(args.use_dr)
+    if args.s2_bank is not None and args.s2_bank.exists():
+        env.s2_qpos_bank = torch.from_numpy(np.load(args.s2_bank).astype(np.float32)).to(device)
+        print(f"Loaded custom Stage-2 handoff bank ({env.s2_qpos_bank.shape[0]} states) from {args.s2_bank}", flush=True)
+    env.rsi_frac = float(args.rsi_start)
+    env.reset_mask(torch.ones(env.N, dtype=torch.bool, device=device))
     mjm_cpu = mujoco.MjModel.from_xml_path(str(xml_path))
     mjd_cpu = mujoco.MjData(mjm_cpu)
 
@@ -655,6 +662,8 @@ def main() -> None:
         ck = torch.load(args.resume, map_location=device, weights_only=False)
         ac.load_state_dict(ck["ac"])
         obs_norm.load_state_dict(ck["obs_norm"])
+        if args.amp_weight > 0.0 and "disc" in ck:
+            disc.load_state_dict(ck["disc"])
         print(f"Resumed Human-Tempo GetUp from {args.resume}", flush=True)
     elif args.init_bin is not None and args.init_bin.exists():
         from eval_getup_recovery import load_getw
@@ -818,7 +827,10 @@ def main() -> None:
                 f"rew={m_rew:6.1f} | stand_ok={m_ok:5.1f}% | end_pz={m_pz:.2f}m | qa_rise={m_qar:5.1f} | qv_max={m_qvm:4.1f}",
                 flush=True,
             )
-            torch.save({"ac": ac.state_dict(), "obs_norm": obs_norm.state_dict(), "step": steps_done}, out_dir / "latest_getup.pt")
+            ck_save = {"ac": ac.state_dict(), "obs_norm": obs_norm.state_dict(), "step": steps_done}
+            if args.amp_weight > 0.0:
+                ck_save["disc"] = disc.state_dict()
+            torch.save(ck_save, out_dir / "latest_getup.pt")
 
             # Live CPU MuJoCo 4.1.0 6-Pose + Morph30 Gate checkpoint selection (every ~1.6M steps once assist == 0!)
             if env.assist_n <= 0.0 and (it % 50 == 0 or it == n_iters):

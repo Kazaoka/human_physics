@@ -42,6 +42,7 @@ from eval_getup_recovery import (
     _euler_zyx_quat,
     build_getup_obs,
     infer_getw,
+    infer_getw_staged,
     load_getw,
 )
 
@@ -220,10 +221,10 @@ def audit_getup_policy(model, data, getup_bin: Path | dict, verbose: bool = True
         sole_flats, full_soles, pitches, slips, qaccs, qvels = [], [], [], [], [], []
         streak = 0
         stood_t = None
+        g_state: dict = {"s2_cnt": 0, "in_s2": False, "steps": 0}
 
         for st in range(300):
-            obs = build_getup_obs(data, sids, pa, 1.0, 1.0, 1.0, goal_yaw=0.0, obs_dim=obs_dim)
-            act = np.clip(infer_getw(pol, obs), -1.0, 1.0)
+            act = infer_getw_staged(pol, data, sids, pa, 1.0, 1.0, 1.0, g_state, goal_yaw=0.0)
             pa = act.copy()
             for _ in range(PHYSICS_SUBSTEPS):
                 fa += MUSCLE_ALPHA * (act - fa)
@@ -395,7 +396,7 @@ def main() -> None:
 
     audit_real_mocap(model, data, root)
 
-    gb = args.getup_bin or (root / "train" / "checkpoints" / "getup_es_v23" / "getup_policy.bin")
+    gb = args.getup_bin or (root / "train" / "checkpoints" / "getup_2stage_v2" / "getup_policy.bin")
     ab = args.amp_bin or (root / "train" / "checkpoints" / "amp_es_v54" / "amp_policy.bin")
     if gb.exists():
         audit_getup_policy(model, data, gb)

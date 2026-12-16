@@ -349,7 +349,7 @@ def main() -> None:
         args.phc_bin = v11 if v11.exists() else (root / "train" / "checkpoints" / "phc_sports_v6" / "phc_policy.bin")
 
     getup_pol = None
-    for name in ("getup_es_v23", "getup_es_v22", "getup_es_v21", "getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7"):
+    for name in ("getup_2stage_v2", "getup_es_v23", "getup_es_v22", "getup_es_v21", "getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7"):
         cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
         if cand.exists():
             getup_pol = load_getw(cand)

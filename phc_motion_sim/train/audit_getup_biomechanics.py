@@ -29,6 +29,7 @@ from eval_getup_recovery import (
     _quat_to_mat,
     build_getup_obs,
     infer_getw,
+    infer_getw_staged,
     load_getw,
 )
 from train_getup_gpu import ACT_SCALE_NP, MUSCLE_ALPHA, PHYSICS_SUBSTEPS
@@ -90,9 +91,9 @@ def audit_getup_xray(
         stand_streak = 0
         prev_rf = d.site_xpos[sids[7]].copy()
         prev_lf = d.site_xpos[sids[9]].copy()
-        for st in range(250):
-            obs = build_getup_obs(d, sids, pa, 1.0, 1.0, 1.0, goal_yaw=0.0, obs_dim=pol["obs_dim"])
-            act = np.clip(infer_getw(pol, obs), -1.0, 1.0)
+        g_state: dict = {"s2_cnt": 0, "in_s2": False, "steps": 0}
+        for st in range(300):
+            act = infer_getw_staged(pol, d, sids, pa, 1.0, 1.0, 1.0, g_state, goal_yaw=0.0)
             pa = act.copy()
             for _ in range(PHYSICS_SUBSTEPS):
                 fa += MUSCLE_ALPHA * (act - fa)
@@ -198,7 +199,7 @@ def main() -> None:
     p.add_argument("--bin", type=Path, default=None)
     args = p.parse_args()
     root = Path(__file__).resolve().parents[1]
-    gb = args.bin or (root / "train" / "checkpoints" / "getup_es_v23" / "getup_policy.bin")
+    gb = args.bin or (root / "train" / "checkpoints" / "getup_2stage_v2" / "getup_policy.bin")
     audit_getup_xray(gb, verbose=True)
 
 

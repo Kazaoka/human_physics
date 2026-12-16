@@ -205,3 +205,21 @@
   - Upgraded `train_getup_human_gpu.py` with 4-stage sequential single-foot weight-shift gating (`stage2_steps`, `stage2_done`) + Real-Human CMU Stage-2 RSI bank (`0.38 <= pz <= 0.60m`). Initial 80M-step run `getup_rsi_v2_gpu` reached `6/6` with `lift` duration `0.58–1.06s` (vs `0.18s`), `liftKn = 34.0°`, `fpXY = 54.0cm`, `compass = 61.3%` (still rapidly improving at Step 80M → continuing in `getup_rsi_v3_gpu`).
   - Promoted **`amp_es_v54`** (`pareto_gate.py --promote` ACCEPT): **`soft_total = 4.88`** (`-53.3%` vs `v51` `10.46`; **`-89.8%`** vs `v31` `48.00`), `falls = 0`, `morph = 7/7`, `push = 8/8`, **ZERO `[ALERT]` regions**, **`L/R Asym = 0.1–1.4%`**, Walk `StepW = 6.1cm` (CMU `6.1cm` exact), Run `ChestPitch = +14.9°` (CMU `+14.8°`), `ThoraxTwist = 6.1°` (CMU `6.2°`), `qacc = 90.9`.
 - **Modified/Added files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/view_amp_autonomous.bat`, `phc_motion_sim/train/{audit_getup_biomechanics.py,pareto_gate_getup.py,train_getup_human_gpu.py,eval_amp.py,audit_biomechanics.py,audit_naturalness.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,champion_amp.json}`, `phc_motion_sim/train/checkpoints/amp_es_v54/amp_policy.bin`.
+
+
+### 2026-12-16 (22:40–01:05 JST) — 2-Stage Pure-Physics Hierarchical Get-Up Breakthrough: `getup_2stage_v2` (`pareto_gate_getup.py --promote` ACCEPT, `6/6`, `30/30`, `stage2=6/6`, `compass: 95.8% → 9.4%`, `liftKn: -0.9° → 79.8°`, `fpXY: 78.3cm → 38.4cm`, `lSlip: 1.00 → 0.31`)
+- **User Insight & Architectural Breakthrough**:
+  - Following the user's insight ("立ち上がる時片足に重心を移す姿勢を経由するはず。段階を考慮すべきかも" / "You can take more time if it increases improvement probability"), 160M-step training confirmed that a monolithic MLP suffers gradient interference between Stage 1→2 (deep knee-tucked single-foot weight shift) and Stage 2→4 (standing upright).
+  - Implemented a **100% pure-physics (`0.0 N` external force) 2-Stage Hierarchical Controller** (`infer_getw_staged` in `eval_getup_recovery.py`):
+    1. **Stage 1 Specialist (`stage1_policy.bin` from `getup_staged_200m_b`)**: Moves all 6 fallen postures calmly into a deep single-foot weight-shift crouch (`liftKn = 84.7°`, `fpXY = 18.9cm`, `lSlip = 0.10`, `comp = 2.8%`, `stage2 = 6/6`).
+    2. **Stage 2 Specialist (`train_stage2_stand_gpu.py` → `getup_stage2_stand_v4`, `stand_ok = 98.4%` at `0.0 N`)**: Dedicated stand-up specialist trained from 1,618 Stage-1 handoff + CMU Stage-2 states with natural forward torso lean (removing false `hip_first` crouch penalty) and DR across all 5 body morphologies.
+    3. **16-Core Anti-Compass CPU ES Polish (`getup_2stage_v2`)** + automatic Stage-2→Stage-1 physical stumble-reset (`pz < 0.36*hs` or `up_z < 0.25`) achieving `30/30` multi-morphology.
+- **Final Verified Metrics (`getup_2stage_v2`, `pareto_gate_getup.py --promote` ACCEPT, 100% Pure Physics `0.0 N`)**:
+  - `std6 = 6/6`, `morph30 = 30/30`, **`lift_ok = True`** (ALL 5 strict anti-compass hard gates passed!):
+    - **`stage2 = 6/6`** (19–28 frames = `0.38–0.56s` single-foot weight shift per pose; old `0/6`).
+    - **`compass_pct = 9.4%`** (old `95.8%`; Supine `7.2%`, LeftSide `4.2%`, RightSide `0.0%`).
+    - **`lift_knee = 79.8°`** (`68.8°–90.0°`; old `-0.9°`).
+    - **`foot→pelvisXY = 38.4 cm`** (`27.9–47.1 cm`; old `78.3 cm`).
+    - **`lift_slip = 0.31 m/s`** (CMU `0.28 m/s`; old `1.00 m/s`), `lift` duration `0.82–2.50s` (old `0.18s`).
+  - Integration (`amp_es_v54` + `getup_2stage_v2`): `tackle-test` (`150N/280N StayedUp=True`, `520N HandGetUp&Resume=True`, `Dist=16.5m`, `end_pz=0.90m`), `2v2_match` (`LiveGetUps=4`, `sat=0.23%`), `baseball` (`Catch=100%`, `MeanDist1B=0.63m`).
+- **Modified/Added files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/train/{train_stage2_stand_gpu.py,train_getup_human_gpu.py,train_getup_cpu_es.py,eval_getup_recovery.py,audit_getup_biomechanics.py,audit_naturalness.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,champion_getup.json}`, `phc_motion_sim/train/checkpoints/getup_2stage_v2/{getup_policy.bin,stage1_policy.bin,stage2_policy.bin}`.

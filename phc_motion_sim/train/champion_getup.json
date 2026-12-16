@@ -1,26 +1,33 @@
 {
- "bin": "D:\\human_physics\\phc_motion_sim\\train\\checkpoints\\getup_es_v23\\getup_policy.bin",
+ "bin": "D:\\human_physics\\phc_motion_sim\\train\\checkpoints\\getup_2stage_v2\\getup_policy.bin",
  "std6": 6,
  "morph30": 30,
+ "lift_ok": true,
+ "lift_knee": 79.76709917519773,
+ "compass_pct": 9.414446372341109,
+ "lift_fp_xy": 38.42311778891827,
+ "lift_slip": 0.3070054289092078,
+ "stage2_poses": 6,
+ "qa_rise": 123.79223847479643,
  "z": {
-  "qacc": 2.110650416051283,
-  "rev_hz": 0.0,
-  "hf_pct": 0.0,
-  "slip": 0.0,
-  "foot_tilt": 0.0,
-  "bangs": 0.0,
-  "unflat": 0.0,
-  "unfull": 0.0
+  "qacc": 3.244920456615513,
+  "rev_hz": 1.5920634920634917,
+  "hf_pct": 1.1056755751540315,
+  "slip": 0.6329226272263735,
+  "foot_tilt": 0.10946269115495291,
+  "bangs": 0.6666666666666666,
+  "unflat": 0.5030655257413258,
+  "unfull": 0.5346423197580734
  },
  "raw": {
-  "qacc": 74.46626040128207,
-  "rev_hz": 1.0615079365079365,
-  "hf_pct": 12.388145670888308,
-  "slip": 0.14753609072870894,
-  "foot_tilt": 6.741455151739934,
-  "bangs": 2.6666666666666665,
-  "unflat": 4.275448244997406,
-  "unfull": 6.5644470608777254
+  "qacc": 102.82301141538782,
+  "rev_hz": 1.9960317460317458,
+  "hf_pct": 20.528377875770158,
+  "slip": 0.21329226272263735,
+  "foot_tilt": 8.547313455774765,
+  "bangs": 5.0,
+  "unflat": 7.515327628706629,
+  "unfull": 15.346423197580734
  },
- "soft_total": 2.110650416051283
+ "soft_total": 8.38941935438043
 }

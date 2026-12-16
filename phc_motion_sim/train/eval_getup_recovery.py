@@ -35,7 +35,7 @@ from eval_amp import (
 from eval_phc import apply_morphology
 
 
-def load_getw(bin_path: Path) -> dict[str, np.ndarray]:
+def _load_getw_single(bin_path: Path) -> dict[str, np.ndarray]:
     with bin_path.open("rb") as f:
         magic = f.read(4)
         if magic != b"GETW":
@@ -53,6 +53,58 @@ def load_getw(bin_path: Path) -> dict[str, np.ndarray]:
         "obs_dim": obs_dim, "obs_mean": obs_mean, "obs_inv_std": obs_inv_std,
         "w0": w0, "b0": b0, "w1": w1, "b1": b1, "w2": w2, "b2": b2,
     }
+
+
+def load_getw(bin_path: Path) -> dict:
+    pol = _load_getw_single(bin_path)
+    s1_p = bin_path.parent / "stage1_policy.bin"
+    s2_p = bin_path.parent / "stage2_policy.bin"
+    if s1_p.exists() and s2_p.exists():
+        pol["stage1"] = _load_getw_single(s1_p)
+        pol["stage2"] = _load_getw_single(s2_p)
+    return pol
+
+
+def infer_getw_staged(
+    pol: dict,
+    data: mujoco.MjData,
+    site_ids: list[int],
+    prev_act: np.ndarray,
+    hs: float,
+    ms: float,
+    ss: float,
+    state: dict,
+    goal_yaw: float = 0.0,
+) -> np.ndarray:
+    """2-Stage pure-physics get-up controller: Stage 1 (floor -> single-foot weight-shift) -> Stage 2 (stand up)."""
+    if "stage1" in pol and "stage2" in pol:
+        pz = float(data.qpos[2])
+        up_z = float(_quat_to_mat(data.qpos[3:7])[2, 2])
+        if state.get("in_s2", False) and (pz < 0.36 * hs or up_z < 0.25):
+            state["in_s2"] = False
+            state["s2_cnt"] = 0
+            state["steps"] = 0
+        if not state.get("in_s2", False):
+            rf = data.site_xpos[site_ids[7]]
+            lf = data.site_xpos[site_ids[9]]
+            rk = float(np.rad2deg(data.qpos[7 + 22]))
+            lk = float(np.rad2deg(data.qpos[7 + 29]))
+            d_rf = float(np.hypot(rf[0] - data.qpos[0], rf[1] - data.qpos[1]))
+            d_lf = float(np.hypot(lf[0] - data.qpos[0], lf[1] - data.qpos[1]))
+            r_s2 = (rf[2] < 0.095) and (d_rf < 0.35 * hs) and (rk > 55.0)
+            l_s2 = (lf[2] < 0.095) and (d_lf < 0.35 * hs) and (lk > 55.0)
+            if 0.35 * hs <= pz <= 0.70 * hs and (r_s2 or l_s2):
+                state["s2_cnt"] = state.get("s2_cnt", 0) + 1
+                if state["s2_cnt"] >= 12 and pz >= 0.48 * hs:
+                    state["in_s2"] = True
+            state["steps"] = state.get("steps", 0) + 1
+            if state["steps"] >= 140:
+                state["in_s2"] = True
+        sub = pol["stage2"] if state.get("in_s2", False) else pol["stage1"]
+    else:
+        sub = pol
+    obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss, goal_yaw=goal_yaw, obs_dim=int(sub["obs_dim"]))
+    return np.clip(infer_getw(sub, obs), -1.0, 1.0)
 
 
 def _silu(x: np.ndarray) -> np.ndarray:
@@ -158,6 +210,7 @@ def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll:
     max_bridge_pz = 0.0
     mode = "GETUP"
     qaccs, sats = [], []
+    g_state: dict = {"s2_cnt": 0, "in_s2": False, "steps": 0}
 
     total_steps = int(9.0 / CONTROL_DT) if amp_pol is not None else int(7.0 / CONTROL_DT)
     for st in range(total_steps):
@@ -167,8 +220,7 @@ def eval_getup_pose(model, data, site_ids, max_f, getup_pol, pitch: float, roll:
                 obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss, obs_dim=int(roll_pol["obs_dim"]))
                 act = np.clip(infer_getw(roll_pol, obs), -1.0, 1.0)
             else:
-                obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss, goal_yaw=goal_yaw, obs_dim=g_obs_dim)
-                act = np.clip(infer_getw(getup_pol, obs), -1.0, 1.0)
+                act = infer_getw_staged(getup_pol, data, site_ids, prev_act, hs, ms, ss, g_state, goal_yaw=goal_yaw)
         else:
             # Resume autonomous running toward goal_yaw after standing up!
             obs = build_amp_obs(data, site_ids, prev_act, goal_yaw, 1.8 * hs, hs, ms, ss)
@@ -260,11 +312,13 @@ def eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 
     recovered_from_tackle = False
     used_hands = False
     qaccs, sats = [], []
+    g_state: dict = {"s2_cnt": 0, "in_s2": False, "steps": 0}
 
     for st in range(int(18.0 / CONTROL_DT)):
         t0 = time.perf_counter()
         t = st * CONTROL_DT
         if mode == "RUN":
+            g_state["s2_cnt"] = 0; g_state["in_s2"] = False; g_state["steps"] = 0
             obs = build_amp_obs(data, site_ids, prev_act, 0.0, 2.2 * hs, hs, ms, ss)
             act = np.clip(infer_ampw(amp_pol, obs), -1.0, 1.0)
         else:
@@ -273,8 +327,7 @@ def eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 
                 obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss, obs_dim=int(roll_pol["obs_dim"]))
                 act = np.clip(infer_getw(roll_pol, obs), -1.0, 1.0)
             else:
-                obs = build_getup_obs(data, site_ids, prev_act, hs, ms, ss, goal_yaw=0.0, obs_dim=g_obs_dim)
-                act = np.clip(infer_getw(getup_pol, obs), -1.0, 1.0)
+                act = infer_getw_staged(getup_pol, data, site_ids, prev_act, hs, ms, ss, g_state, goal_yaw=0.0)
         prev_act = act
 
         data.xfrc_applied[:] = 0.0
@@ -367,7 +420,7 @@ def main() -> None:
 
     root = Path(__file__).resolve().parents[1]
     if args.getup_bin is None:
-        for name in ("getup_es_v23", "getup_es_v22", "getup_es_v21", "getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7", "getup_amp_v1", "getup_goal_v3"):
+        for name in ("getup_2stage_v2", "getup_es_v23", "getup_es_v22", "getup_es_v21", "getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7", "getup_amp_v1", "getup_goal_v3"):
             cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
             if cand.exists():
                 args.getup_bin = cand

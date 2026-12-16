@@ -91,11 +91,21 @@ def _init_worker(xml_str: str, base_bin_str: str) -> None:
     _W_BASE = load_getw(Path(base_bin_str))
 
 
-def _eval_morph_task(args_tuple: tuple[np.ndarray, np.ndarray, float, float, float, float, float, float]) -> int:
-    w2_c, b2_c, hs, ms, ss, pit, rol, z0 = args_tuple
-    pol = dict(_W_BASE)
+def _apply_head(base_pol: dict, w2_c: np.ndarray, b2_c: np.ndarray) -> dict:
+    pol = dict(base_pol)
     pol["w2"] = w2_c
     pol["b2"] = b2_c
+    if "stage2" in base_pol:
+        s2 = dict(base_pol["stage2"])
+        s2["w2"] = w2_c
+        s2["b2"] = b2_c
+        pol["stage2"] = s2
+    return pol
+
+
+def _eval_morph_task(args_tuple: tuple[np.ndarray, np.ndarray, float, float, float, float, float, float]) -> int:
+    w2_c, b2_c, hs, ms, ss, pit, rol, z0 = args_tuple
+    pol = _apply_head(_W_BASE, w2_c, b2_c)
     mf = apply_morphology(_W_MODEL, _W_DATA, _W_BASE_MODEL, hs, ms, ss)
     r = eval_getup_pose(_W_MODEL, _W_DATA, _W_SIDS, mf, pol, pit, rol, z0, hs, ms, ss, amp_pol=None, roll_pol=None)
     apply_morphology(_W_MODEL, _W_DATA, _W_BASE_MODEL, 1.0, 1.0, 1.0)
@@ -110,9 +120,11 @@ def _eval_candidate(args_tuple: tuple[int, np.ndarray, np.ndarray, float, int]) 
     dw2 = rng.standard_normal(w2_center.shape, dtype=np.float32)
     db2 = rng.standard_normal(b2_center.shape, dtype=np.float32)
 
-    pol = dict(_W_BASE)
-    pol["w2"] = (w2_center + (sign * sigma) * dw2).astype(np.float32)
-    pol["b2"] = (b2_center + (sign * sigma) * db2).astype(np.float32)
+    pol = _apply_head(
+        _W_BASE,
+        (w2_center + (sign * sigma) * dw2).astype(np.float32),
+        (b2_center + (sign * sigma) * db2).astype(np.float32),
+    )
 
     apply_morphology(_W_MODEL, _W_DATA, _W_BASE_MODEL, 1.0, 1.0, 1.0)
     s = audit_getup_policy(_W_MODEL, _W_DATA, pol, verbose=False)
@@ -144,8 +156,23 @@ def _eval_candidate(args_tuple: tuple[int, np.ndarray, np.ndarray, float, int]) 
                 p95_r = float(xr["p95v_rise"])
                 min_kn = float(xr["min_max_knee"])
                 br = int(xr["total_bridge"])
+                comp = float(xr["compass_pct"])
+                l_kn = float(xr["lift_knee"])
+                l_xy = float(xr["lift_fp_xy"])
+                l_slp = float(xr["lift_slip"])
+                s2_p = int(xr["stage2_poses"])
                 hf_pen = 0.30 * max(0.0, hf - 14.5)
-                bio_pen = 0.015 * max(0.0, qa_r - 60.0) + 0.14 * max(0.0, p95_r - 3.8) + 0.04 * max(0.0, 90.0 - min_kn) + 0.20 * br
+                bio_pen = (
+                    0.015 * max(0.0, qa_r - 60.0)
+                    + 0.14 * max(0.0, p95_r - 3.8)
+                    + 0.04 * max(0.0, 90.0 - min_kn)
+                    + 0.20 * br
+                    + 0.25 * max(0.0, comp - 10.0)
+                    + 0.15 * max(0.0, 65.0 - l_kn)
+                    + 0.15 * max(0.0, l_xy - 40.0)
+                    + 4.0 * max(0.0, l_slp - 0.40)
+                    + 2.5 * max(0, 6 - s2_p)
+                )
                 fit = -2.0 * soft - hf_pen - bio_pen
     return cand_idx, float(fit), soft, passed, qacc, hf
 
@@ -256,7 +283,7 @@ def main() -> None:
             b2 = (b2 + lr_now * mh_b2 / (np.sqrt(vh_b2) + eps_a)).astype(np.float32)
 
             if gen % 10 == 0 or gen == args.generations:
-                pol_c = dict(pol); pol_c["w2"] = w2; pol_c["b2"] = b2
+                pol_c = _apply_head(pol, w2, b2)
                 pc, xpc, mc, sc, qac, hfc, qarc, mknc, brc = eval_center(pol_c, pool)
                 el = time.perf_counter() - t0
                 n6 = int((passes == 6).sum())
@@ -267,9 +294,12 @@ def main() -> None:
                     flush=True,
                 )
                 key = (pc, xpc, mc, -sc)
-                if key > best_key and hfc <= 16.0 and brc == 0:
+                if key > best_key and ("stage2" in pol or (hfc <= 16.0 and brc == 0)):
                     best_key = key
                     _save_getw_dict(pol_c, best_bin)
+                    if "stage1" in pol_c and "stage2" in pol_c:
+                        _save_getw_dict(pol_c["stage1"], out_dir / "stage1_policy.bin")
+                        _save_getw_dict(pol_c["stage2"], out_dir / "stage2_policy.bin")
                     print(f"  >>> NEW BEST CPU-ES CHAMPION SAVED: {pc}/6 xr={xpc}/6 m30={mc}/30 soft={sc:.2f} qacc={qac:.1f} HF={hfc:.1f}% qa_r={qarc:.1f} minKn={mknc:.1f}d!", flush=True)
 
     print(f"Done CPU-ES! Total time: {time.perf_counter() - t0:.1f}s | Best: {best_key} -> {best_bin}", flush=True)
