@@ -265,6 +265,22 @@ def main() -> None:
         amp_log = amp_out_dir / "train.log"
 
         if g_act == "GPU_STAGE1_ZEROBRIDGE":
+            # Run Track B (Clinical Gait Walk/Jog/Run AMP ES) in parallel on CPU while GPU trains Zero-Bridge Stage-1!
+            if a_act == "CPU_ES_AMP":
+                amp_out_dir.mkdir(parents=True, exist_ok=True)
+                amp_cmd = [
+                    PY_EXE, str(TRAIN_DIR / "train_amp_cpu_es.py"),
+                    "--base-bin", str(Path(champ_a["bin"])),
+                    "--out-dir", str(amp_out_dir),
+                    "--generations", str(a_cfg["gens"]),
+                    "--pop-pairs", "10", "--workers", "10",
+                    "--sigma", f"{a_cfg['sigma']:.5f}",
+                    "--lr", f"{a_cfg['lr']:.5f}",
+                    "--seed", str(a_cfg["seed"]),
+                ]
+                print(f"  [Parallel CPU+GPU] Launching Clinical Gait AMP ES ({amp_out_dir.name}) alongside GPU Zero-Bridge Stage-1!", flush=True)
+                amp_proc = subprocess.Popen(amp_cmd, stdout=amp_log.open("w", encoding="utf-8"), stderr=subprocess.STDOUT)
+
             s1_dir = CKPT_DIR / f"getup_zerobridge_s1_r{r_idx:02d}"
             s1_cmd = [
                 PY_EXE, str(TRAIN_DIR / "train_getup_human_gpu.py"),

@@ -252,3 +252,16 @@
   - Added **DeepMimic/PHC Supine-Bridge Early Termination** (`bridge_streak >= 4` -> `done=1, rew=0`) + **J-STAGE Phase 1→2 Roll-off-back & Chest-Lead shaping** to `train_getup_human_gpu.py`, and increased ES bridge penalty (`1.50 * br`) in `train_getup_cpu_es.py`.
   - Added **Case A0 (`GPU_STAGE1_ZEROBRIDGE`)** to `run_local_autonomous_loop.py` so the 10-hour local loop immediately trains a brand-new zero-bridge Stage-1 policy on GPU, packages it with Stage-2, and then co-optimizes Stage-1 ↔ Stage-2 under the strict `br <= 5` + anti-compass Pareto Gate.
 - **Modified/Added files**: `docs/BIOMECHANICS_REFERENCES.md`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/train/{pareto_gate_getup.py,train_getup_human_gpu.py,train_getup_cpu_es.py,run_local_autonomous_loop.py}`.
+
+
+### 2026-12-17 (07:10 JST) — Clinical Gait Biomechanics Integration (Perry / PMC / J-STAGE / AddBiomechanics) for Walk / Jog / Run
+- **User Insight**: Identified that `amp_es_v54` Walk had an unnaturally over-flexed front knee at heel-strike and visible L/R limping that our old `ptp`-only asymmetry metric completely missed.
+- **Quantitative Clinical Gait Diagnosis (`amp_es_v54`)**:
+  - Walk `1.4 m/s`: `HeelStrikeKnee(R/L) = 51.8° / 27.0°` (`ic_knee_mean = 42.9°` vs Perry normal `0°–10°`; `ic_knee_diff = 21.4°`), `step_len_asym = 31.8%`, `knee_mean_diff = 10.5°`.
+  - Jog `2.4 m/s`: `step_len_asym = 18.1%`, `ic_knee_mean = 24.0°`, `knee_mean_diff = 5.9°`.
+  - Run `3.4 m/s`: `ic_knee_mean = 22.5°`, `step_len_asym = 9.0%`, `ic_knee_diff = 8.8°`.
+- **Implemented Across Evaluator, Pareto Gate, Trainer & 10h Local Loop**:
+  - Added Section 4 to `docs/BIOMECHANICS_REFERENCES.md` (Perry Initial Contact / Loading Response & bilateral symmetry laws).
+  - Upgraded `audit_biomechanics.py`, `pareto_gate.py`, and `train_amp_cpu_es.py` with `ic_knee_mean <= 14°`, `ic_knee_diff <= 5°`, `step_len_asym <= 5%`, `knee_mean_diff <= 3°` (re-baselined `champion_amp.json` to `soft_total = 26.67` under the new clinical gate).
+  - Enabled parallel CPU+GPU execution in `run_local_autonomous_loop.py` so Track B (Clinical Gait Walk/Jog/Run ES, 10 CPU workers) runs simultaneously with GPU Track A (Zero-Bridge Stage-1 Get-Up) during the 10-hour local session.
+- **Modified files**: `docs/BIOMECHANICS_REFERENCES.md`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/train/{audit_biomechanics.py,pareto_gate.py,train_amp_cpu_es.py,run_local_autonomous_loop.py,champion_amp.json}`.

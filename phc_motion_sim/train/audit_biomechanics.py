@@ -152,6 +152,8 @@ def compute_loco_metrics(
     # the floor is at z=0 and the reference is not offset; a positive value points to a kinematic offset.
     stance_floor_mm = []
     r_hip, l_hip, r_kn, l_kn, r_sh, l_sh = [], [], [], [], [], []
+    r_ic_kn, l_ic_kn, r_steps, l_steps = [], [], [], []
+    prev_r_dn = prev_l_dn = False
     r_st = l_st = 0
     prf = plf = None
 
@@ -201,11 +203,18 @@ def compute_loco_metrics(
         for fb, tb, is_r in ((rf_b, rt_b, True), (lf_b, lt_b, False)):
             hz, bz, tz = _foot_3pts_z(data, fb, tb)
             low = min(hz, bz, tz)
-            if low < 0.040:
+            is_dn = low < 0.040
+            if is_dn:
                 if is_r:
                     r_st += 1
+                    if not prev_r_dn:
+                        r_ic_kn.append(float(np.degrees(qpos_seq[t, 7 + 22])))
+                        r_steps.append(float(ct * (rf[0] - lf[0]) + st_ * (rf[1] - lf[1])))
                 else:
                     l_st += 1
+                    if not prev_l_dn:
+                        l_ic_kn.append(float(np.degrees(qpos_seq[t, 7 + 29])))
+                        l_steps.append(float(ct * (lf[0] - rf[0]) + st_ * (lf[1] - rf[1])))
                 stance_floor_mm.append(low * 1000.0)
                 # NOTE: bz_l / fs_l / ho_l / to_l are collected for BOTH feet (names kept for compatibility)
                 bz_l.append(bz * 1000.0)
@@ -214,6 +223,10 @@ def compute_loco_metrics(
                 to_l.append(1.0 if (bz < 0.035 and hz > 0.042) else 0.0)
             else:
                 (sw_clear_r if is_r else sw_clear_l).append(low * 1000.0)
+            if is_r:
+                prev_r_dn = is_dn
+            else:
+                prev_l_dn = is_dn
 
         jq = qpos_seq[t, 7:40]
         r_hip.append(float(jq[19])); l_hip.append(float(jq[26]))
@@ -238,6 +251,13 @@ def compute_loco_metrics(
         ra, rb = float(np.ptp(a)), float(np.ptp(b))
         return 100.0 * abs(ra - rb) / max(0.5 * (ra + rb), 1e-4)
 
+    r_ic_m = float(np.mean(r_ic_kn)) if r_ic_kn else 0.0
+    l_ic_m = float(np.mean(l_ic_kn)) if l_ic_kn else 0.0
+    r_sl_cm = float(np.mean(r_steps) * 100.0) if r_steps else 0.0
+    l_sl_cm = float(np.mean(l_steps) * 100.0) if l_steps else 0.0
+    sl_asym = 100.0 * abs(r_sl_cm - l_sl_cm) / max(0.5 * (abs(r_sl_cm) + abs(l_sl_cm)), 1e-3)
+    kn_mean_diff = float(abs(np.degrees(np.mean(r_kn)) - np.degrees(np.mean(l_kn))))
+
     return dict(
         # Gaze & Head
         head_yaw_std=float(np.std(hyaws)),
@@ -255,6 +275,15 @@ def compute_loco_metrics(
         knee_asym=_asym(r_kn, l_kn),
         arm_asym=_asym(r_sh, l_sh),
         stance_ratio=float(r_st / max(l_st, 1)),
+        # Clinical Gait (Perry / J-STAGE): Heel-Strike Knee & True L/R Limp Symmetry
+        ic_knee_r=r_ic_m,
+        ic_knee_l=l_ic_m,
+        ic_knee_mean=0.5 * (r_ic_m + l_ic_m),
+        ic_knee_diff=abs(r_ic_m - l_ic_m),
+        step_len_r_cm=r_sl_cm,
+        step_len_l_cm=l_sl_cm,
+        step_len_asym=float(sl_asym),
+        knee_mean_diff=kn_mean_diff,
         # Plantar Rocker
         full_sole=100.0 * float(np.mean(fs_l)) if fs_l else 0.0,
         heel_only=100.0 * float(np.mean(ho_l)) if ho_l else 0.0,
@@ -376,6 +405,7 @@ def main() -> None:
         print(f"     ChestPitch={m['chest_pitch']:+4.1f}d (CMU {r['chest_pitch']:+4.1f}d) | ThoraxTwist={m['twist_amp']:4.1f}d (CMU {r['twist_amp']:4.1f}d)")
         print(f"     ArmLegAntiPhase={m['arm_leg_corr']:+.2f} (CMU {r['arm_leg_corr']:+.2f}) | COMBounce={m['com_bounce_mm']:4.1f}mm (CMU {r['com_bounce_mm']:4.1f}mm) | StepW={m['step_width_cm']:4.1f}cm (CMU {r['step_width_cm']:4.1f}cm)")
         print(f"     L/R Asym(h/k/a)={m['hip_asym']:.1f}/{m['knee_asym']:.1f}/{m['arm_asym']:.1f}% | StanceR={m['stance_ratio']:.2f}")
+        print(f"     Clinical Gait (Perry): HeelStrikeKn(R/L)={m['ic_knee_r']:.1f}/{m['ic_knee_l']:.1f}d (diff={m['ic_knee_diff']:.1f}d) | StepLen(R/L)={m['step_len_r_cm']:.1f}/{m['step_len_l_cm']:.1f}cm (asym={m['step_len_asym']:.1f}%) | MeanKnDiff={m['knee_mean_diff']:.1f}d")
         print(f"  3) PLANTAR 3-POINT ROCKER & SMOOTHNESS:")
         print(f"     full={m['full_sole']:4.1f}% (CMU {r['full_sole']:4.1f}%) heelOnly={m['heel_only']:4.1f}% (CMU {r['heel_only']:4.1f}%) toeOff={m['toe_off']:4.1f}% (CMU {r['toe_off']:4.1f}%) ballZ={m['ball_z']:4.1f}mm")
         print(f"     SwingClear={m['swing_clear_mm']:4.1f}mm (CMU {r['swing_clear_mm']:4.1f}mm) | StanceFloor mean={m['stance_floor_mean_mm']:4.1f}mm max={m['stance_floor_max_mm']:4.1f}mm (CMU mean {r['stance_floor_mean_mm']:4.1f}mm max {r['stance_floor_max_mm']:4.1f}mm)")

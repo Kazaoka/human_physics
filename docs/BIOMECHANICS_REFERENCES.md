@@ -40,3 +40,18 @@ Every Get-Up champion MUST pass ALL 7 hard gates at **100% pure physics (`0.0 N`
 5. **`lift_knee >= 60.0°`** (Deep knee flexion during lift; CMU `117°–138°`)
 6. **`lift_fp_xy <= 45.0 cm`** & **`lift_slip <= 0.45 m/s`** (Feet planted under COM without dragging)
 7. **`stage2_poses >= 5/6`** (Genuine single-foot weight-shift phase traversed)
+
+
+---
+
+## 4. Clinical Gait Biomechanics Laws for Walk / Jog / Run (Perry / PMC / J-STAGE / AddBiomechanics)
+1. **Initial Contact (Heel Strike, 0–2% Gait Cycle) — Near-Extended Front Knee**:
+   - Real human Initial Contact knee flexion is **`0°–10°`** (nearly extended for stable heel-rocker weight acceptance), followed by controlled eccentric **Loading Response flexion (`~15°–20°`)** for shock absorption.
+   - Over-flexed heel-strike (`> 25°–50°`, crouch gait) is clinically pathological and visually unnatural.
+   - **Code Mapping**: `ic_knee_mean <= 14.0°` in `audit_biomechanics.py`, `pareto_gate.py`, and `train_amp_cpu_es.py`.
+2. **True Bilateral Gait Symmetry (Eliminating Limp / びっこ)**:
+   - Peak-to-peak amplitude (`ptp`) alone CANNOT detect a limp (a limb bent `10°` more on average can have `0%` `ptp` asymmetry!).
+   - Must enforce **all 3 clinical symmetry criteria**:
+     1. **Step-Length Asymmetry (`step_len_asym <= 5.0%`)**: Right-foot-forward vs Left-foot-forward stride distance in travel frame.
+     2. **Initial-Contact Knee L/R Difference (`ic_knee_diff <= 5.0°`)**: Both legs must strike the ground with matching knee extension.
+     3. **Mean Knee Angle L/R Offset (`knee_mean_diff <= 3.0°`)**: Eliminates persistent single-side crouch/limp bias.

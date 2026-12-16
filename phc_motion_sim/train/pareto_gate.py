@@ -45,6 +45,11 @@ SOFT_SPEC = [
     ("hf_pct",         ("max", 20.0), 8.0),
     ("slip",           ("max", 0.15), 0.15),
     ("region_dev",     ("max", 0.8),  0.5),
+    # Clinical Gait (Perry / J-STAGE): Straight-knee heel-strike & zero-limp bilateral symmetry
+    ("ic_knee_mean",   ("max", 14.0), 10.0),
+    ("ic_knee_diff",   ("max", 5.0),  5.0),
+    ("step_len_asym",  ("max", 5.0),  5.0),
+    ("knee_mean_diff", ("max", 3.0),  3.0),
 ]
 
 

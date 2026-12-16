@@ -87,6 +87,10 @@ def _eval_candidate(args_tuple: tuple[int, np.ndarray, np.ndarray, float, int]) 
         asym_pen += (
             0.14 * (float(m["hip_asym"]) + float(m["knee_asym"]) + 0.55 * float(m["arm_asym"]))
             + 6.0 * abs(float(m["stance_ratio"]) - 1.0)
+            + 0.25 * max(0.0, float(m["step_len_asym"]) - 4.0)
+            + 0.30 * max(0.0, float(m["ic_knee_diff"]) - 4.0)
+            + 0.35 * max(0.0, float(m["knee_mean_diff"]) - 2.5)
+            + 0.18 * max(0.0, float(m["ic_knee_mean"]) - 12.0)
         )
         if label in _W_CHAMP_Z:
             for k, zv in z.items():
