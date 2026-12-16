@@ -539,6 +539,7 @@ def main() -> None:
     p.add_argument("--amp-weight", type=float, default=0.45)
     p.add_argument("--use-dr", action="store_true")
     p.add_argument("--resume", type=Path, default=None)
+    p.add_argument("--init-bin", type=Path, default=None, help="Warm-start actor + obs_norm directly from a GETW .bin champion")
     p.add_argument("--out-dir", type=Path, default=Path("train/checkpoints/getup_human_v1"))
     p.add_argument("--seed", type=int, default=201)
     args = p.parse_args()
@@ -578,8 +579,24 @@ def main() -> None:
         ac.load_state_dict(ck["ac"])
         obs_norm.load_state_dict(ck["obs_norm"])
         print(f"Resumed Human-Tempo GetUp from {args.resume}", flush=True)
+    elif args.init_bin is not None and args.init_bin.exists():
+        from eval_getup_recovery import load_getw
+        bp = load_getw(args.init_bin)
+        with torch.no_grad():
+            obs_norm.mean.copy_(torch.from_numpy(bp["obs_mean"]).to(device))
+            obs_norm.var.copy_(torch.from_numpy((1.0 / np.maximum(bp["obs_inv_std"], 1e-6)) ** 2).to(device))
+            obs_norm.count.fill_(1e6)
+            ac.actor_fc0.weight.copy_(torch.from_numpy(bp["w0"]).to(device))
+            ac.actor_fc0.bias.copy_(torch.from_numpy(bp["b0"]).to(device))
+            ac.actor_fc1.weight.copy_(torch.from_numpy(bp["w1"]).to(device))
+            ac.actor_fc1.bias.copy_(torch.from_numpy(bp["b1"]).to(device))
+            ac.actor_out.weight.copy_(torch.from_numpy(bp["w2"]).to(device))
+            ac.actor_out.bias.copy_(torch.from_numpy(bp["b2"]).to(device))
+            ac.log_std.fill_(float(np.log(args.std_start)))
+        print(f"Warm-started Human-Tempo GetUp (ALL 3 layers) from GETW {args.init_bin}", flush=True)
 
     opt = torch.optim.Adam(ac.parameters(), lr=args.lr, eps=1e-5, fused=True)
+    critic_warmup = 25 if (args.init_bin is not None and args.init_bin.exists()) else 0
     N, T = args.num_envs, args.rollout_steps
     batch_size = N * T
     n_iters = max(1, (args.timesteps + batch_size - 1) // batch_size)
@@ -702,13 +719,14 @@ def main() -> None:
                 ratio = torch.exp(torch.clamp(lp - b_olp[sl], -10.0, 10.0))
                 p_loss = torch.max(-b_adv[sl] * ratio, -b_adv[sl] * torch.clamp(ratio, 0.8, 1.2)).mean()
                 v_loss = 0.5 * ((v_pred - b_ret[sl]) ** 2).mean()
-                loss = p_loss + 0.5 * v_loss + args.l2c2_weight * l2c2
+                loss = v_loss if it <= critic_warmup else (p_loss + 0.5 * v_loss + args.l2c2_weight * l2c2)
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(ac.parameters(), 0.5)
                 opt.step()
 
-        obs_norm.update(raw_obs_b)
+        if it > critic_warmup:
+            obs_norm.update(raw_obs_b)
 
         if it % 50 == 0 or it == n_iters:
             fps = steps_done / max(time.perf_counter() - t_start, 1e-3)

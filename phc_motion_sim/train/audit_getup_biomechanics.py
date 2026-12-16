@@ -43,17 +43,34 @@ POSES = [
 ]
 
 
-def audit_getup_xray(getup_bin: Path, verbose: bool = True) -> dict:
-    root = Path(__file__).resolve().parents[1]
-    m = mujoco.MjModel.from_xml_path(str(root / "models" / "phc_humanoid.xml"))
-    d = mujoco.MjData(m)
-    sids = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES]
-    max_f = np.maximum(m.actuator_forcerange[:, 1].copy(), 1.0)
-    pol = load_getw(getup_bin)
+def audit_getup_xray(
+    getup_bin: Path | dict,
+    verbose: bool = True,
+    model: mujoco.MjModel | None = None,
+    data: mujoco.MjData | None = None,
+    sids: list[int] | None = None,
+    max_f: np.ndarray | None = None,
+) -> dict:
+    if model is None or data is None:
+        root = Path(__file__).resolve().parents[1]
+        m = mujoco.MjModel.from_xml_path(str(root / "models" / "phc_humanoid.xml"))
+        d = mujoco.MjData(m)
+    else:
+        m, d = model, data
+    if sids is None:
+        sids = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES]
+    if max_f is None:
+        max_f = np.maximum(m.actuator_forcerange[:, 1].copy(), 1.0)
+    if isinstance(getup_bin, dict):
+        pol = getup_bin
+        label_name = "in-memory"
+    else:
+        pol = load_getw(getup_bin)
+        label_name = getup_bin.parent.name
 
     rows = []
     if verbose:
-        print(f"=== GET-UP BIOMECHANICS X-RAY ({getup_bin.parent.name}, obs={pol['obs_dim']}D vs CMU qa=21.7 p95v=2.15) ===")
+        print(f"=== GET-UP BIOMECHANICS X-RAY ({label_name}, obs={pol['obs_dim']}D vs CMU qa=21.7 p95v=2.15) ===")
     for name, pit, rol, z0 in POSES:
         mujoco.mj_resetData(m, d)
         d.qpos[2] = z0
@@ -144,7 +161,7 @@ def main() -> None:
     p.add_argument("--bin", type=Path, default=None)
     args = p.parse_args()
     root = Path(__file__).resolve().parents[1]
-    gb = args.bin or (root / "train" / "checkpoints" / "getup_es_v22" / "getup_policy.bin")
+    gb = args.bin or (root / "train" / "checkpoints" / "getup_es_v23" / "getup_policy.bin")
     audit_getup_xray(gb, verbose=True)
 
 

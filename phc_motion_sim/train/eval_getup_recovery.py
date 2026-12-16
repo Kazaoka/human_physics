@@ -367,7 +367,7 @@ def main() -> None:
 
     root = Path(__file__).resolve().parents[1]
     if args.getup_bin is None:
-        for name in ("getup_es_v22", "getup_es_v21", "getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7", "getup_amp_v1", "getup_goal_v3"):
+        for name in ("getup_es_v23", "getup_es_v22", "getup_es_v21", "getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7", "getup_amp_v1", "getup_goal_v3"):
             cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
             if cand.exists():
                 args.getup_bin = cand

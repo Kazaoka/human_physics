@@ -175,8 +175,13 @@ def audit_real_mocap(model, data, root: Path) -> None:
                 )
 
 
-def audit_getup_policy(model, data, getup_bin: Path) -> dict:
-    pol = load_getw(getup_bin)
+def audit_getup_policy(model, data, getup_bin: Path | dict, verbose: bool = True) -> dict:
+    if isinstance(getup_bin, dict):
+        pol = getup_bin
+        label_name = "in-memory"
+    else:
+        pol = load_getw(getup_bin)
+        label_name = getup_bin.parent.name
     obs_dim = int(pol["obs_dim"])
     sids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES]
     rf_b = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "r_foot")
@@ -193,7 +198,8 @@ def audit_getup_policy(model, data, getup_bin: Path) -> dict:
         ("CrouchStumble",  0.55,  0.20, 0.48),
     ]
 
-    print(f"\n=== OBJECTIVE GET-UP NATURALNESS & CALMNESS AUDIT ({getup_bin.parent.name}, obs={obs_dim}D) ===")
+    if verbose:
+        print(f"\n=== OBJECTIVE GET-UP NATURALNESS & CALMNESS AUDIT ({label_name}, obs={obs_dim}D) ===")
     all_sf, all_fs, all_pt, all_bg, all_sl, all_qa, all_rv, all_hf, all_pz, all_ek = [], [], [], [], [], [], [], [], [], []
     passed = 0
     for pname, pit, rol, z0 in poses:
@@ -266,10 +272,11 @@ def audit_getup_policy(model, data, getup_bin: Path) -> dict:
         all_sf.append(sf); all_fs.append(fs); all_pt.append(pt); all_bg.append(bangs)
         all_sl.append(sl); all_qa.append(qa); all_rv.append(rv); all_hf.append(hf)
         all_pz.append(end_pz); all_ek.append(end_kn)
-        print(
-            f"  {pname:14s} | {'PASS' if ok else 'FAIL'} | flat={sf:4.1f}% full={fs:4.1f}% tilt={pt:4.1f}d | "
-            f"bangs={bangs:2d} slip={sl:.2f} | qacc={qa:5.1f} rev={rv:.2f}/s HF={hf:4.1f}% p95v={p9:4.1f} | pz={end_pz:.2f}m kn={end_kn:4.1f}d"
-        )
+        if verbose:
+            print(
+                f"  {pname:14s} | {'PASS' if ok else 'FAIL'} | flat={sf:4.1f}% full={fs:4.1f}% tilt={pt:4.1f}d | "
+                f"bangs={bangs:2d} slip={sl:.2f} | qacc={qa:5.1f} rev={rv:.2f}/s HF={hf:4.1f}% p95v={p9:4.1f} | pz={end_pz:.2f}m kn={end_kn:4.1f}d"
+            )
 
     s = dict(
         passed=passed, sole_flat=float(np.mean(all_sf)), full_sole=float(np.mean(all_fs)),
@@ -277,7 +284,8 @@ def audit_getup_policy(model, data, getup_bin: Path) -> dict:
         qacc=float(np.mean(all_qa)), rev_hz=float(np.mean(all_rv)), hf_pct=float(np.mean(all_hf)),
         end_pz=float(np.mean(all_pz)), end_knee=float(np.mean(all_ek)),
     )
-    print(
+    if verbose:
+        print(
         f"--> GET-UP SUMMARY: {passed}/6 | flat={s['sole_flat']:.1f}% full_sole={s['full_sole']:.1f}% tilt={s['foot_tilt']:.1f}d | "
         f"bangs={s['bangs']:.1f} slip={s['slip']:.2f} | qacc={s['qacc']:.1f} (<=65) rev={s['rev_hz']:.2f}/s (<=1.2) HF={s['hf_pct']:.1f}% (<=15%) | pz={s['end_pz']:.2f}m kn={s['end_knee']:.1f}d"
     )
@@ -387,7 +395,7 @@ def main() -> None:
 
     audit_real_mocap(model, data, root)
 
-    gb = args.getup_bin or (root / "train" / "checkpoints" / "getup_es_v22" / "getup_policy.bin")
+    gb = args.getup_bin or (root / "train" / "checkpoints" / "getup_es_v23" / "getup_policy.bin")
     ab = args.amp_bin or (root / "train" / "checkpoints" / "amp_es_v51" / "amp_policy.bin")
     if gb.exists():
         audit_getup_policy(model, data, gb)

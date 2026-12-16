@@ -179,3 +179,18 @@
     - `eval_2v2_sports_match.py` (132 DOF): `BlueTouch=100.0% | RedTouch=100.0% | LiveGetUps=2 | TeamSep=1.20m | qacc=123.0 | sat=0.64%`.
     - `eval_baseball_live_play.py`: `Catch=100.0% (6/6) | Throw=100.0% (6/6) | Surv=83.3% | MeanDist1B=0.63m | qacc=92.0 | sat=0.49%`.
 - **Modified/Added files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/view_amp_autonomous.bat`, `phc_motion_sim/train/{train_getup_cpu_es.py,train_amp_cpu_es.py,eval_amp.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,audit_biomechanics.py,audit_getup_biomechanics.py,audit_naturalness.py,champion_getup.json,champion_amp.json}`, `phc_motion_sim/train/checkpoints/getup_es_v22/getup_policy.bin`, `phc_motion_sim/train/checkpoints/amp_es_v51/amp_policy.bin`.
+
+
+### 2026-12-16 (19:57–20:32 JST) — Zero-I/O CPU+GPU Full-Utilization Pipeline (`CPU 90–96%` + `GPU 91–95%`) & New Get-Up Champion `getup_es_v23` (`soft_total: 2.26 → 2.11`, `-6.4%`, `qacc: 78.1 → 74.5`, `HF: 12.8% → 12.4%`)
+- **User Intent**: Eliminate low CPU & GPU utilization during training and run full simultaneous CPU+GPU training (Option 2) to further improve motion quality.
+- **Performance & Architecture Fixes**:
+  - Eliminated all per-candidate disk I/O and XML re-parsing in `train_getup_cpu_es.py` by adding in-memory `pol: dict` + cached `model/data` support to `audit_naturalness.py` and `audit_getup_biomechanics.py`.
+  - Fixed BLAS thread oversubscription (`OMP/OPENBLAS/MKL/NUMEXPR_NUM_THREADS=1`) in `train_getup_cpu_es.py` & `train_amp_cpu_es.py`, and parallelized `eval_morph30` across the worker pool.
+  - Added `--init-bin` + 25-iter critic warmup to `train_getup_human_gpu.py`.
+  - Verified simultaneous **CPU 90.0–95.7%** (i5-13400F 12-worker zero-I/O ES) + **GPU 91–95%** (RTX 3060 Ti 4096+2048 env Warp PPO, `5.1/8.2 GB VRAM`, `59°C`).
+- **Final Verified Metrics (`getup_es_v23`, `pareto_gate_getup.py --promote` ACCEPT)**:
+  - `std6 = 6/6`, `xr = 6/6`, `morph30 = 30/30` (100% pure physics `0.0 N`).
+  - **`soft_total = 2.11`** (`-6.4%` vs `getup_es_v22` `2.26`; **`-63.7%`** vs `getup_fresh_v16` `5.81`).
+  - **`qacc = 74.5`** (vs `v22` `78.1`), **`HF > 3Hz = 12.4%`** (SupineFaceUp **`10.5%`**), `rev = 1.06/s`, `flat = 95.7%`, `full_sole = 93.4%`, `tilt = 6.7°`, `bangs = 2.7`, `minMaxKnee = 94.2°`, `bridge = 0`, `t_stand = 2.28–3.04s`.
+  - Integration (`amp_es_v51` + `getup_es_v23`): `tackle-test` (`150N/280N StayedUp=True`, `520N HandGetUp&Resume=True`, `Dist=25.4m`, `qacc=124.5`), `2v2_match` (`LiveGetUps=3`, `qacc=120.5`), `baseball` (`Catch=100%`, `Throw=83.3%`, `qacc=88.4`).
+- **Modified/Added files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/train/{audit_getup_biomechanics.py,audit_naturalness.py,train_getup_cpu_es.py,train_amp_cpu_es.py,train_getup_human_gpu.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,champion_getup.json}`, `phc_motion_sim/train/checkpoints/getup_es_v23/getup_policy.bin`.

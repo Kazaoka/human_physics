@@ -9,6 +9,10 @@ Directly optimizes the EXACT non-differentiable pareto_gate.py objective on CPU 
 
 from __future__ import annotations
 
+import os
+for _env_k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_env_k, "1")
+
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 import json

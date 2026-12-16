@@ -11,11 +11,13 @@ Directly optimizes the EXACT non-differentiable CPU MuJoCo 4.1.0 naturalness & c
 
 from __future__ import annotations
 
+import os
+for _env_k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_env_k, "1")
+
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-import contextlib
-import io
 import struct
 import time
 
@@ -33,9 +35,25 @@ MAGIC_GETW = b"GETW"
 _W_MODEL = None
 _W_DATA = None
 _W_SIDS = None
+_W_MAX_F = None
 _W_BASE_MODEL = None
 _W_BASE = None
-_W_TMP = None
+
+_ALL_MORPHS = [
+    (1.00, 1.00, 1.00),
+    (0.90, 0.74, 0.80),
+    (1.10, 1.05, 0.95),
+    (1.04, 1.32, 1.25),
+    (1.00, 1.00, 0.75),
+]
+_ALL_POSES = [
+    (-1.55,  0.05, 0.28),
+    ( 1.55,  0.05, 0.28),
+    ( 0.10,  1.50, 0.28),
+    (-0.10, -1.50, 0.28),
+    ( 1.25,  0.00, 0.36),
+    ( 0.55,  0.20, 0.48),
+]
 
 # 4 toughest morphology x pose guards so ES NEVER drifts off 30/30 multi-morph!
 _MORPH_GUARDS = [
@@ -57,11 +75,12 @@ def _save_getw_dict(pol: dict, out_path: Path) -> None:
             f.write(np.ascontiguousarray(pol[k], dtype="<f4").tobytes())
 
 
-def _init_worker(xml_str: str, base_bin_str: str, tmp_dir_str: str) -> None:
-    global _W_MODEL, _W_DATA, _W_SIDS, _W_BASE_MODEL, _W_BASE, _W_TMP
+def _init_worker(xml_str: str, base_bin_str: str) -> None:
+    global _W_MODEL, _W_DATA, _W_SIDS, _W_MAX_F, _W_BASE_MODEL, _W_BASE
     _W_MODEL = mujoco.MjModel.from_xml_path(xml_str)
     _W_DATA = mujoco.MjData(_W_MODEL)
     _W_SIDS = [mujoco.mj_name2id(_W_MODEL, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES]
+    _W_MAX_F = np.maximum(_W_MODEL.actuator_forcerange[:, 1].copy(), 1.0)
     _W_BASE_MODEL = {
         "body_pos": _W_MODEL.body_pos.copy(), "body_mass": _W_MODEL.body_mass.copy(),
         "body_inertia": _W_MODEL.body_inertia.copy(), "geom_pos": _W_MODEL.geom_pos.copy(),
@@ -70,11 +89,21 @@ def _init_worker(xml_str: str, base_bin_str: str, tmp_dir_str: str) -> None:
         "max_force": _W_MODEL.actuator_forcerange[:, 1].copy(),
     }
     _W_BASE = load_getw(Path(base_bin_str))
-    _W_TMP = Path(tmp_dir_str)
+
+
+def _eval_morph_task(args_tuple: tuple[np.ndarray, np.ndarray, float, float, float, float, float, float]) -> int:
+    w2_c, b2_c, hs, ms, ss, pit, rol, z0 = args_tuple
+    pol = dict(_W_BASE)
+    pol["w2"] = w2_c
+    pol["b2"] = b2_c
+    mf = apply_morphology(_W_MODEL, _W_DATA, _W_BASE_MODEL, hs, ms, ss)
+    r = eval_getup_pose(_W_MODEL, _W_DATA, _W_SIDS, mf, pol, pit, rol, z0, hs, ms, ss, amp_pol=None, roll_pol=None)
+    apply_morphology(_W_MODEL, _W_DATA, _W_BASE_MODEL, 1.0, 1.0, 1.0)
+    return int(r["stood"])
 
 
 def _eval_candidate(args_tuple: tuple[int, np.ndarray, np.ndarray, float, int]) -> tuple[int, float, float, int, float, float]:
-    """Evaluate a single (+ or -) perturbed head on exact CPU MuJoCo 4.1.0 with morph guards."""
+    """Evaluate a single (+ or -) perturbed head on exact CPU MuJoCo 4.1.0 (ZERO disk I/O, ZERO XML reload)."""
     cand_idx, w2_center, b2_center, sigma, seed = args_tuple
     sign = 1.0 if (cand_idx % 2 == 0) else -1.0
     rng = np.random.default_rng(seed)
@@ -85,11 +114,8 @@ def _eval_candidate(args_tuple: tuple[int, np.ndarray, np.ndarray, float, int]) 
     pol["w2"] = (w2_center + (sign * sigma) * dw2).astype(np.float32)
     pol["b2"] = (b2_center + (sign * sigma) * db2).astype(np.float32)
 
-    tmp_p = _W_TMP / f"_es_w_{cand_idx}.bin"
-    _save_getw_dict(pol, tmp_p)
     apply_morphology(_W_MODEL, _W_DATA, _W_BASE_MODEL, 1.0, 1.0, 1.0)
-    with contextlib.redirect_stdout(io.StringIO()):
-        s = audit_getup_policy(_W_MODEL, _W_DATA, tmp_p)
+    s = audit_getup_policy(_W_MODEL, _W_DATA, pol, verbose=False)
     s["unflat"] = max(0.0, 100.0 - s["sole_flat"])
     s["unfull"] = max(0.0, 100.0 - s["full_sole"])
     soft = float(sum(max(0.0, s[k] - ref) / sc for k, ref, sc in SOFT_SPEC))
@@ -101,7 +127,7 @@ def _eval_candidate(args_tuple: tuple[int, np.ndarray, np.ndarray, float, int]) 
     if passed < 6:
         fit = -100.0 + 10.0 * passed - soft
     else:
-        xr = audit_getup_xray(tmp_p, verbose=False)
+        xr = audit_getup_xray(pol, verbose=False, model=_W_MODEL, data=_W_DATA, sids=_W_SIDS, max_f=_W_MAX_F)
         if int(xr["passed"]) < 6:
             fit = -80.0 + 10.0 * int(xr["passed"]) - soft
         else:
@@ -140,8 +166,6 @@ def main() -> None:
     xml_path = root / "models" / "phc_humanoid.xml"
     out_dir = args.out_dir if args.out_dir.is_absolute() else (root / args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    tmp_dir = out_dir / "_tmp"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
 
     pol = load_getw(args.base_bin)
     w2 = pol["w2"].copy().astype(np.float32)
@@ -154,30 +178,33 @@ def main() -> None:
 
     mjm = mujoco.MjModel.from_xml_path(str(xml_path))
     mjd = mujoco.MjData(mjm)
+    sids_m = [mujoco.mj_name2id(mjm, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES]
+    max_f_m = np.maximum(mjm.actuator_forcerange[:, 1].copy(), 1.0)
     best_bin = out_dir / "getup_policy.bin"
     _save_getw_dict(pol, best_bin)
 
-    def eval_center(path: Path) -> tuple[int, int, int, float, float, float, float, float, int]:
-        with contextlib.redirect_stdout(io.StringIO()):
-            s = audit_getup_policy(mjm, mjd, path)
+    def eval_center(pol_c: dict, pool: ProcessPoolExecutor) -> tuple[int, int, int, float, float, float, float, float, int]:
+        s = audit_getup_policy(mjm, mjd, pol_c, verbose=False)
         s["unflat"] = max(0.0, 100.0 - s["sole_flat"])
         s["unfull"] = max(0.0, 100.0 - s["full_sole"])
         soft = float(sum(max(0.0, s[k] - ref) / sc for k, ref, sc in SOFT_SPEC))
-        xr = audit_getup_xray(path, verbose=False)
-        m30 = eval_morph30(path) if (int(s["passed"]) == 6 and int(xr["passed"]) == 6) else 0
-        return int(s["passed"]), int(xr["passed"]), int(m30), soft, float(s["qacc"]), float(s["hf_pct"]), float(xr["qa_rise"]), float(xr["min_max_knee"]), int(xr["total_bridge"])
-
-    p0, xp0, m0, soft0, qa0, hf0, qar0, mkn0, br0 = eval_center(best_bin)
-    best_key = (p0, xp0, m0, -soft0)
-    print(f"=== CPU-ES START ({args.base_bin.parent.name}) | {p0}/6 xr={xp0}/6 m30={m0}/30 soft={soft0:.2f} qacc={qa0:.1f} HF={hf0:.1f}% qa_rise={qar0:.1f} minKn={mkn0:.1f}d br={br0} ===", flush=True)
+        xr = audit_getup_xray(pol_c, verbose=False, model=mjm, data=mjd, sids=sids_m, max_f=max_f_m)
+        if int(s["passed"]) == 6 and int(xr["passed"]) == 6:
+            mtasks = [(pol_c["w2"], pol_c["b2"], hs, ms, ss, pit, rol, z0) for hs, ms, ss in _ALL_MORPHS for pit, rol, z0 in _ALL_POSES]
+            m30 = int(sum(pool.map(_eval_morph_task, mtasks)))
+        else:
+            m30 = 0
+        return int(s["passed"]), int(xr["passed"]), m30, soft, float(s["qacc"]), float(s["hf_pct"]), float(xr["qa_rise"]), float(xr["min_max_knee"]), int(xr["total_bridge"])
 
     t0 = time.perf_counter()
-    center_tmp = tmp_dir / "_center.bin"
     with ProcessPoolExecutor(
         max_workers=args.workers,
         initializer=_init_worker,
-        initargs=(str(xml_path), str(args.base_bin), str(tmp_dir)),
+        initargs=(str(xml_path), str(args.base_bin)),
     ) as pool:
+        p0, xp0, m0, soft0, qa0, hf0, qar0, mkn0, br0 = eval_center(pol, pool)
+        best_key = (p0, xp0, m0, -soft0)
+        print(f"=== CPU-ES START ({args.base_bin.parent.name}, workers={args.workers}, ZERO-IO) | {p0}/6 xr={xp0}/6 m30={m0}/30 soft={soft0:.2f} qacc={qa0:.1f} HF={hf0:.1f}% qa_rise={qar0:.1f} minKn={mkn0:.1f}d br={br0} ===", flush=True)
         for gen in range(1, args.generations + 1):
             frac = (gen - 1) / max(args.generations - 1, 1)
             sigma_now = args.sigma * (0.35 + 0.65 * (1.0 - frac))
@@ -230,8 +257,7 @@ def main() -> None:
 
             if gen % 10 == 0 or gen == args.generations:
                 pol_c = dict(pol); pol_c["w2"] = w2; pol_c["b2"] = b2
-                _save_getw_dict(pol_c, center_tmp)
-                pc, xpc, mc, sc, qac, hfc, qarc, mknc, brc = eval_center(center_tmp)
+                pc, xpc, mc, sc, qac, hfc, qarc, mknc, brc = eval_center(pol_c, pool)
                 el = time.perf_counter() - t0
                 n6 = int((passes == 6).sum())
                 best_pop_soft = float(softs[passes == 6].min()) if n6 > 0 else 99.9
