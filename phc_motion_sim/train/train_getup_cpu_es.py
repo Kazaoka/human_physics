@@ -38,6 +38,7 @@ _W_SIDS = None
 _W_MAX_F = None
 _W_BASE_MODEL = None
 _W_BASE = None
+_W_TARGET_STAGE = "stage2"
 
 _ALL_MORPHS = [
     (1.00, 1.00, 1.00),
@@ -75,8 +76,8 @@ def _save_getw_dict(pol: dict, out_path: Path) -> None:
             f.write(np.ascontiguousarray(pol[k], dtype="<f4").tobytes())
 
 
-def _init_worker(xml_str: str, base_bin_str: str) -> None:
-    global _W_MODEL, _W_DATA, _W_SIDS, _W_MAX_F, _W_BASE_MODEL, _W_BASE
+def _init_worker(xml_str: str, base_bin_str: str, target_stage: str = "stage2") -> None:
+    global _W_MODEL, _W_DATA, _W_SIDS, _W_MAX_F, _W_BASE_MODEL, _W_BASE, _W_TARGET_STAGE
     _W_MODEL = mujoco.MjModel.from_xml_path(xml_str)
     _W_DATA = mujoco.MjData(_W_MODEL)
     _W_SIDS = [mujoco.mj_name2id(_W_MODEL, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES]
@@ -89,23 +90,30 @@ def _init_worker(xml_str: str, base_bin_str: str) -> None:
         "max_force": _W_MODEL.actuator_forcerange[:, 1].copy(),
     }
     _W_BASE = load_getw(Path(base_bin_str))
+    _W_TARGET_STAGE = target_stage
 
 
-def _apply_head(base_pol: dict, w2_c: np.ndarray, b2_c: np.ndarray) -> dict:
+def _apply_head(base_pol: dict, w2_c: np.ndarray, b2_c: np.ndarray, target_stage: str = "stage2") -> dict:
     pol = dict(base_pol)
-    pol["w2"] = w2_c
-    pol["b2"] = b2_c
-    if "stage2" in base_pol:
-        s2 = dict(base_pol["stage2"])
-        s2["w2"] = w2_c
-        s2["b2"] = b2_c
-        pol["stage2"] = s2
+    if target_stage == "stage1" and "stage1" in base_pol:
+        s1 = dict(base_pol["stage1"])
+        s1["w2"] = w2_c
+        s1["b2"] = b2_c
+        pol["stage1"] = s1
+    else:
+        pol["w2"] = w2_c
+        pol["b2"] = b2_c
+        if "stage2" in base_pol:
+            s2 = dict(base_pol["stage2"])
+            s2["w2"] = w2_c
+            s2["b2"] = b2_c
+            pol["stage2"] = s2
     return pol
 
 
 def _eval_morph_task(args_tuple: tuple[np.ndarray, np.ndarray, float, float, float, float, float, float]) -> int:
     w2_c, b2_c, hs, ms, ss, pit, rol, z0 = args_tuple
-    pol = _apply_head(_W_BASE, w2_c, b2_c)
+    pol = _apply_head(_W_BASE, w2_c, b2_c, _W_TARGET_STAGE)
     mf = apply_morphology(_W_MODEL, _W_DATA, _W_BASE_MODEL, hs, ms, ss)
     r = eval_getup_pose(_W_MODEL, _W_DATA, _W_SIDS, mf, pol, pit, rol, z0, hs, ms, ss, amp_pol=None, roll_pol=None)
     apply_morphology(_W_MODEL, _W_DATA, _W_BASE_MODEL, 1.0, 1.0, 1.0)
@@ -124,6 +132,7 @@ def _eval_candidate(args_tuple: tuple[int, np.ndarray, np.ndarray, float, int]) 
         _W_BASE,
         (w2_center + (sign * sigma) * dw2).astype(np.float32),
         (b2_center + (sign * sigma) * db2).astype(np.float32),
+        _W_TARGET_STAGE,
     )
 
     apply_morphology(_W_MODEL, _W_DATA, _W_BASE_MODEL, 1.0, 1.0, 1.0)
@@ -186,6 +195,7 @@ def main() -> None:
     p.add_argument("--workers", type=int, default=16)
     p.add_argument("--sigma", type=float, default=0.0035)
     p.add_argument("--lr", type=float, default=0.0012)
+    p.add_argument("--target-stage", type=str, default="stage2", choices=("stage1", "stage2"))
     p.add_argument("--seed", type=int, default=501)
     args = p.parse_args()
 
@@ -195,8 +205,12 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     pol = load_getw(args.base_bin)
-    w2 = pol["w2"].copy().astype(np.float32)
-    b2 = pol["b2"].copy().astype(np.float32)
+    if args.target_stage == "stage1" and "stage1" in pol:
+        w2 = pol["stage1"]["w2"].copy().astype(np.float32)
+        b2 = pol["stage1"]["b2"].copy().astype(np.float32)
+    else:
+        w2 = pol["w2"].copy().astype(np.float32)
+        b2 = pol["b2"].copy().astype(np.float32)
 
     # Adam state for ES gradient
     m_w2, v_w2 = np.zeros_like(w2), np.zeros_like(w2)
@@ -209,15 +223,18 @@ def main() -> None:
     max_f_m = np.maximum(mjm.actuator_forcerange[:, 1].copy(), 1.0)
     best_bin = out_dir / "getup_policy.bin"
     _save_getw_dict(pol, best_bin)
+    if "stage1" in pol and "stage2" in pol:
+        _save_getw_dict(pol["stage1"], out_dir / "stage1_policy.bin")
+        _save_getw_dict(pol["stage2"], out_dir / "stage2_policy.bin")
 
-    def eval_center(pol_c: dict, pool: ProcessPoolExecutor) -> tuple[int, int, int, float, float, float, float, float, int]:
+    def eval_center(pol_c: dict, w2_cur: np.ndarray, b2_cur: np.ndarray, pool: ProcessPoolExecutor) -> tuple[int, int, int, float, float, float, float, float, int]:
         s = audit_getup_policy(mjm, mjd, pol_c, verbose=False)
         s["unflat"] = max(0.0, 100.0 - s["sole_flat"])
         s["unfull"] = max(0.0, 100.0 - s["full_sole"])
         soft = float(sum(max(0.0, s[k] - ref) / sc for k, ref, sc in SOFT_SPEC))
         xr = audit_getup_xray(pol_c, verbose=False, model=mjm, data=mjd, sids=sids_m, max_f=max_f_m)
         if int(s["passed"]) == 6 and int(xr["passed"]) == 6:
-            mtasks = [(pol_c["w2"], pol_c["b2"], hs, ms, ss, pit, rol, z0) for hs, ms, ss in _ALL_MORPHS for pit, rol, z0 in _ALL_POSES]
+            mtasks = [(w2_cur, b2_cur, hs, ms, ss, pit, rol, z0) for hs, ms, ss in _ALL_MORPHS for pit, rol, z0 in _ALL_POSES]
             m30 = int(sum(pool.map(_eval_morph_task, mtasks)))
         else:
             m30 = 0
@@ -227,11 +244,11 @@ def main() -> None:
     with ProcessPoolExecutor(
         max_workers=args.workers,
         initializer=_init_worker,
-        initargs=(str(xml_path), str(args.base_bin)),
+        initargs=(str(xml_path), str(args.base_bin), args.target_stage),
     ) as pool:
-        p0, xp0, m0, soft0, qa0, hf0, qar0, mkn0, br0 = eval_center(pol, pool)
+        p0, xp0, m0, soft0, qa0, hf0, qar0, mkn0, br0 = eval_center(pol, w2, b2, pool)
         best_key = (p0, xp0, m0, -soft0)
-        print(f"=== CPU-ES START ({args.base_bin.parent.name}, workers={args.workers}, ZERO-IO) | {p0}/6 xr={xp0}/6 m30={m0}/30 soft={soft0:.2f} qacc={qa0:.1f} HF={hf0:.1f}% qa_rise={qar0:.1f} minKn={mkn0:.1f}d br={br0} ===", flush=True)
+        print(f"=== CPU-ES START ({args.base_bin.parent.name}, stage={args.target_stage}, workers={args.workers}, ZERO-IO) | {p0}/6 xr={xp0}/6 m30={m0}/30 soft={soft0:.2f} qacc={qa0:.1f} HF={hf0:.1f}% qa_rise={qar0:.1f} minKn={mkn0:.1f}d br={br0} ===", flush=True)
         for gen in range(1, args.generations + 1):
             frac = (gen - 1) / max(args.generations - 1, 1)
             sigma_now = args.sigma * (0.35 + 0.65 * (1.0 - frac))
@@ -283,8 +300,8 @@ def main() -> None:
             b2 = (b2 + lr_now * mh_b2 / (np.sqrt(vh_b2) + eps_a)).astype(np.float32)
 
             if gen % 10 == 0 or gen == args.generations:
-                pol_c = _apply_head(pol, w2, b2)
-                pc, xpc, mc, sc, qac, hfc, qarc, mknc, brc = eval_center(pol_c, pool)
+                pol_c = _apply_head(pol, w2, b2, args.target_stage)
+                pc, xpc, mc, sc, qac, hfc, qarc, mknc, brc = eval_center(pol_c, w2, b2, pool)
                 el = time.perf_counter() - t0
                 n6 = int((passes == 6).sum())
                 best_pop_soft = float(softs[passes == 6].min()) if n6 > 0 else 99.9

@@ -59,6 +59,7 @@ phc_motion_sim/train/checkpoints/*
 !phc_motion_sim/train/checkpoints/getup_es_v22/
 !phc_motion_sim/train/checkpoints/getup_es_v23/
 !phc_motion_sim/train/checkpoints/getup_2stage_v2/
+!phc_motion_sim/train/checkpoints/getup_auto_r03/
 !phc_motion_sim/train/checkpoints/getup_goal_v1/
 !phc_motion_sim/train/checkpoints/getup_goal_v3/
 !phc_motion_sim/train/checkpoints/getup_natural_v7/

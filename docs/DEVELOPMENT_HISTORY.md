@@ -232,3 +232,13 @@
   - Automatic structured handover logging to `docs/AUTONOMOUS_RUN_LOG.md` and `phc_motion_sim/train/autonomous_run_state.json`.
   - Verified with `--dry-run` (zero errors; accurately selects `Case A1` for `getup_2stage_v2` and `Case B1` for `amp_es_v54`).
 - **Modified/Added files**: `phc_motion_sim/train/run_local_autonomous_loop.py`, `phc_motion_sim/run_local_autonomous_loop.bat`, `docs/AUTONOMOUS_RUN_LOG.md`, `docs/DEVELOPMENT_HISTORY.md`.
+
+
+### 2026-12-17 (06:26 JST) — Wire Overnight Auto-Promoted Champion `getup_auto_r03` (`soft_total: 8.39 → 5.41`, `-35.6%`, `full_sole=90.6%`) & Upgrade Local Autonomous Loop with Stage-1 ↔ Stage-2 Co-Optimization (10h Run)
+- **Overnight Local Autonomous Run Results (`02:35–04:41 JST`, 8 rounds, 0 AI credits)**:
+  - Auto-promoted **`getup_auto_r03`** across 3 consecutive `ACCEPT` rounds (`8.39 → 5.97 → 5.61 → 5.41`, **`-35.6%`**), maintaining `std6 = 6/6`, `morph30 = 30/30`, `lift_ok = True` (`stage2 = 6/6`, `compass = 12.9%`, `liftKn = 74.5°`, `fpXY = 41.7cm`, `lSlip = 0.32`), `full_sole = 90.6%` (`z=0.00`), `foot_tilt = 7.8°` (`z=0.00`), `slip = 0.15`, `qacc = 92.8`, `rev = 1.54/s`, `HF = 19.8%`.
+  - Integration (`amp_es_v54` + `getup_auto_r03`): `tackle-test` (`150N/280N StayedUp=True`, `520N HandGetUp&Resume=True`, `Dist=18.9m`), `2v2_match` (`LiveGetUps=6`, `qacc=121.3`, `sat=0.23%`), `baseball` (`Catch=100%`, `MeanDist1B=0.63m`).
+- **Upgrades for Next 10-Hour Local Run**:
+  - Added `--target-stage {stage1,stage2}` to `train_getup_cpu_es.py` (and fixed initial 2-stage checkpoint preservation so rejected rounds never degrade to single-stage).
+  - Updated `run_local_autonomous_loop.py` & `run_local_autonomous_loop.bat` (`--rounds 30 --max-hours 10.0 --workers 14`) to alternate Stage-1 and Stage-2 ES co-optimization (`stage1 ↔ stage2`) with automatic GPU Stage-2 retrain on 3-round stall.
+- **Modified/Added files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `docs/AUTONOMOUS_RUN_LOG.md`, `phc_motion_sim/run_local_autonomous_loop.bat`, `phc_motion_sim/train/{train_getup_cpu_es.py,run_local_autonomous_loop.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,audit_getup_biomechanics.py,audit_naturalness.py,champion_getup.json,autonomous_run_state.json}`, `phc_motion_sim/train/checkpoints/getup_auto_r03/{getup_policy.bin,stage1_policy.bin,stage2_policy.bin}`.

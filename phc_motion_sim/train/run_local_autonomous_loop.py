@@ -129,40 +129,41 @@ def eval_amp_gate(cand_bin: Path, promote: bool = False) -> tuple[bool, dict, st
 
 
 def decide_getup_action(champ: dict, state: dict) -> tuple[str, str, dict]:
-    """Deterministic decision tree for Track A (Get-Up)."""
+    """Deterministic decision tree for Track A (Get-Up) with alternating Stage-1 <-> Stage-2 co-optimization."""
     stalls = int(state.get("getup_stalls", 0))
     sigma = float(state.get("getup_sigma", 0.0028))
     lr = float(state.get("getup_lr", 0.0010))
     seed = int(state.get("next_seed", 2001))
+    stage_turn = str(state.get("getup_stage_turn", "stage1"))
     soft = float(champ.get("soft_total", 99.0))
     lift_ok = bool(champ.get("lift_ok", False))
     m30 = int(champ.get("morph30", 0))
     hf = float(champ.get("raw", {}).get("hf_pct", 99.0))
     qacc = float(champ.get("raw", {}).get("qacc", 999.0))
 
-    if stalls >= 2:
+    if stalls >= 3:
         reason = (
-            f"Case A4 (ES Stalled {stalls} rounds): Switching strategy to GPU Stage-2 Specialist Retrain "
+            f"Case A4 (Both Stage-1 & Stage-2 ES stalled {stalls} rounds): Switching strategy to GPU Stage-2 Specialist Retrain "
             f"(train_stage2_stand_gpu.py, 50M steps, seed={seed}) to escape local basin and package with stage1_policy.bin."
         )
         return "GPU_STAGE2_RETRAIN", reason, {"seed": seed, "timesteps": 50_000_000}
 
     if not lift_ok:
         reason = (
-            f"Case A3 (lift_ok=False): Tightening sigma ({sigma:.4f}) on CPU ES to restore "
+            f"Case A3 (lift_ok=False): Running Stage-1 anti-compass CPU ES (sigma={sigma*0.65:.4f}) to restore "
             f"compass<=15%, liftKn>=60d, fpXY<=45cm, lSlip<=0.45, stage2>=5/6."
         )
-        return "CPU_ES_GETUP", reason, {"sigma": max(0.0012, sigma * 0.65), "lr": max(0.0004, lr * 0.70), "gens": 140, "seed": seed}
+        return "CPU_ES_GETUP", reason, {"target_stage": "stage1", "sigma": max(0.0012, sigma * 0.65), "lr": max(0.0004, lr * 0.70), "gens": 140, "seed": seed}
 
     if m30 < 30:
-        reason = f"Case A2 (morph30={m30}/30 < 30): Running morphology-guarded CPU ES with reduced sigma={sigma*0.7:.4f}."
-        return "CPU_ES_GETUP", reason, {"sigma": max(0.0014, sigma * 0.70), "lr": max(0.0005, lr * 0.75), "gens": 140, "seed": seed}
+        reason = f"Case A2 (morph30={m30}/30 < 30): Running morphology-guarded Stage-2 CPU ES with sigma={sigma*0.7:.4f}."
+        return "CPU_ES_GETUP", reason, {"target_stage": "stage2", "sigma": max(0.0014, sigma * 0.70), "lr": max(0.0005, lr * 0.75), "gens": 140, "seed": seed}
 
     reason = (
         f"Case A1 (lift_ok=True, morph30=30/30, soft={soft:.2f}, qacc={qacc:.1f}, HF={hf:.1f}%): "
-        f"Running 16-core Zero-IO CPU ES polish on Stage-2 head (sigma={sigma:.4f}, lr={lr:.4f}) to drive soft_total -> <4.5 & HF -> <=15%."
+        f"Co-optimizing [{stage_turn.upper()}] via 14-core Zero-IO CPU ES (sigma={sigma:.4f}, lr={lr:.4f}) to drive soft_total -> <3.5 & HF -> <=15%."
     )
-    return "CPU_ES_GETUP", reason, {"sigma": sigma, "lr": lr, "gens": 140, "seed": seed}
+    return "CPU_ES_GETUP", reason, {"target_stage": stage_turn, "sigma": sigma, "lr": lr, "gens": 140, "seed": seed}
 
 
 def decide_amp_action(champ: dict, state: dict) -> tuple[str, str, dict]:
@@ -297,6 +298,7 @@ def main() -> None:
                 PY_EXE, str(TRAIN_DIR / "train_getup_cpu_es.py"),
                 "--base-bin", str(base_g_bin),
                 "--out-dir", str(g_out_dir),
+                "--target-stage", str(g_cfg.get("target_stage", "stage2")),
                 "--generations", str(g_cfg["gens"]),
                 "--pop-pairs", str(args.workers),
                 "--workers", str(args.workers),
@@ -315,15 +317,21 @@ def main() -> None:
             g_verdict = "ACCEPT" if acc else "REJECT"
             if acc:
                 state["getup_stalls"] = 0
-                state["getup_sigma"] = max(0.0012, float(state["getup_sigma"]) * 0.85)
-                state["getup_lr"] = max(0.0004, float(state["getup_lr"]) * 0.85)
+                state["getup_sigma"] = max(0.0012, float(state["getup_sigma"]) * 0.88)
+                state["getup_lr"] = max(0.0004, float(state["getup_lr"]) * 0.88)
+                # Alternate Stage-1 <-> Stage-2 after each improvement to co-optimize both phases!
+                cur_st = str(g_cfg.get("target_stage", "stage2"))
+                state["getup_stage_turn"] = "stage2" if cur_st == "stage1" else "stage1"
             else:
                 if g_act == "GPU_STAGE2_RETRAIN":
                     state["getup_stalls"] = 0
-                    state["getup_sigma"] = 0.0024
+                    state["getup_sigma"] = 0.0026
+                    state["getup_stage_turn"] = "stage1"
                 else:
                     state["getup_stalls"] = int(state["getup_stalls"]) + 1
-                    state["getup_sigma"] = max(0.0012, float(state["getup_sigma"]) * 0.72)
+                    state["getup_sigma"] = max(0.0012, float(state["getup_sigma"]) * 0.78)
+                    cur_st = str(g_cfg.get("target_stage", "stage2"))
+                    state["getup_stage_turn"] = "stage2" if cur_st == "stage1" else "stage1"
         else:
             state["getup_stalls"] = int(state["getup_stalls"]) + 1
 
