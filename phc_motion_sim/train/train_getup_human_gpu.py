@@ -110,6 +110,7 @@ class GpuHumanGetUpEnv:
         self.goal_dir_w = torch.zeros((self.N, 3), dtype=torch.float32, device=device)
         self.ep_steps = torch.zeros(self.N, dtype=torch.int32, device=device)
         self.stand_streak = torch.zeros(self.N, dtype=torch.int32, device=device)
+        self.bridge_streak = torch.zeros(self.N, dtype=torch.int32, device=device)
         self.stage2_steps = torch.zeros(self.N, dtype=torch.int32, device=device)
         self.stage2_done = torch.zeros(self.N, dtype=torch.bool, device=device)
         self.ep_rew = torch.zeros(self.N, dtype=torch.float32, device=device)
@@ -238,6 +239,7 @@ class GpuHumanGetUpEnv:
         self.filt_act[idx] = a0
         self.ep_steps[idx] = 0
         self.stand_streak[idx] = 0
+        self.bridge_streak[idx] = 0
         self.ep_rew[idx] = 0.0
         self.ep_qacc_rise_sum[idx] = 0.0
         self.ep_rise_cnt[idx] = 0
@@ -543,21 +545,32 @@ class GpuHumanGetUpEnv:
             + 0.02 * torch.clamp(av2 * 0.04, max=2.0)
         )
 
+        # DeepMimic/PHC Supine-Bridge Early Termination + J-STAGE Roll -> On-Elbow/On-Hand Shaping!
+        # Any supine back-bridge (face-up m6>0.30 with pelvis lifted pz>0.27m while chest<pz+0.12m) terminates!
+        bridge_hard = (m6 > 0.30) & (pz > 0.27) & (chest_z < pz + 0.12) & (up_z < 0.78)
+        self.bridge_streak = torch.where(bridge_hard, self.bridge_streak + 1, torch.zeros_like(self.bridge_streak))
+        bridge_term = (self.bridge_streak >= 4) & (self.assist_n <= 10.0)
+
+        # J-STAGE Phase 1->2 Roll & On-Elbow/On-Hand reward: when low (pz < 0.42m), reward rolling off back (m6 < 0.2) + chest above pelvis!
+        low_zone = (pz < 0.42).float()
+        r_roll_off_back = low_zone * 0.85 * torch.clamp((0.35 - m6) / 0.70, 0.0, 1.0)
+        r_chest_lead = low_zone * 0.75 * torch.clamp((chest_z - pz - 0.05) / 0.20, 0.0, 1.0)
+
         pos_rew = (
             0.65 * r_head + 0.45 * r_chest + 0.55 * r_pelv + 0.35 * r_up + r_pace
-            + r_halfkneel + r_sole * not_bridge + r_hand + r_goal_yaw + r_com + r_stand
+            + r_halfkneel + r_sole * not_bridge + r_hand + r_roll_off_back + r_chest_lead + r_goal_yaw + r_com + r_stand
         )
         rew = torch.clamp(
             pos_rew * tempo_mult - pen_bridge - pen_pike - pen_toe - pen_bang - pen_slip - pen_hyper - pen_sm,
             min=0.0,
         )
-        rew = torch.where(finite, rew, torch.zeros_like(rew))
+        rew = torch.where(finite & (~bridge_term), rew, torch.zeros_like(rew))
         self.ep_rew += rew
 
         timeout = self.ep_steps >= 350
-        done_mask = (~finite) | timeout
+        done_mask = (~finite) | bridge_term | timeout
         done_code = torch.where(
-            ~finite,
+            (~finite) | bridge_term,
             torch.ones(self.N, dtype=torch.uint8, device=self.device),
             torch.where(timeout, torch.full((self.N,), 2, dtype=torch.uint8, device=self.device), torch.zeros(self.N, dtype=torch.uint8, device=self.device)),
         )
@@ -837,9 +850,9 @@ def main() -> None:
                 export_goal_getw(ac, obs_norm, tmp_bin)
                 cg = eval_cpu_gate_fast(mjm_cpu, mjd_cpu, tmp_bin)
                 hf_ok = int(cg["hf_pct"] <= 22.0)
-                lift_ok = int(cg["compass_pct"] <= 15.0 and cg["lift_knee"] >= 60.0 and cg["lift_fp_xy"] <= 45.0 and cg["stage2_poses"] >= 5)
+                lift_ok = int(cg["bridge"] <= 5 and cg["compass_pct"] <= 15.0 and cg["lift_knee"] >= 60.0 and cg["lift_fp_xy"] <= 45.0 and cg["stage2_poses"] >= 5)
                 m30 = eval_morph30(tmp_bin) if (cg["passed"] == 6 and lift_ok) else 0
-                cpu_key = (lift_ok, cg["stage2_poses"], cg["passed"], m30, hf_ok, -(cg["soft_total"] + 0.05 * cg["compass_pct"] + 0.05 * cg["lift_fp_xy"]))
+                cpu_key = (lift_ok, int(cg["bridge"] <= 5), cg["stage2_poses"], cg["passed"], m30, -(cg["soft_total"] + 0.05 * cg["compass_pct"] + 0.05 * cg["lift_fp_xy"] + 0.25 * cg["bridge"]))
                 print(
                     f"  [CPU-GATE] {cg['passed']}/6 s2={cg['stage2_poses']}/6 lift_ok={lift_ok} m30={m30}/30 | "
                     f"comp={cg['compass_pct']:.1f}% liftKn={cg['lift_knee']:.1f}d fpXY={cg['lift_fp_xy']:.1f}cm lSlip={cg['lift_slip']:.2f} | "

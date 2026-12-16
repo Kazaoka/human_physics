@@ -175,7 +175,7 @@ def _eval_candidate(args_tuple: tuple[int, np.ndarray, np.ndarray, float, int]) 
                     0.015 * max(0.0, qa_r - 60.0)
                     + 0.14 * max(0.0, p95_r - 3.8)
                     + 0.04 * max(0.0, 90.0 - min_kn)
-                    + 0.20 * br
+                    + 1.50 * br
                     + 0.25 * max(0.0, comp - 10.0)
                     + 0.15 * max(0.0, 65.0 - l_kn)
                     + 0.15 * max(0.0, l_xy - 40.0)

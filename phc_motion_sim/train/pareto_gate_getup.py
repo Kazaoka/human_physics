@@ -75,7 +75,8 @@ def evaluate(getup_bin: Path) -> dict:
     raw = {k: float(s[k]) for k, _, _ in SOFT_SPEC}
     morph30 = eval_morph30(getup_bin)
     lift_ok = (
-        xr["compass_pct"] <= 15.0
+        xr["total_bridge"] <= 5
+        and xr["compass_pct"] <= 15.0
         and xr["lift_knee"] >= 60.0
         and xr["lift_fp_xy"] <= 45.0
         and xr["lift_slip"] <= 0.45
@@ -86,6 +87,7 @@ def evaluate(getup_bin: Path) -> dict:
         "std6": int(s["passed"]),
         "morph30": int(morph30),
         "lift_ok": bool(lift_ok),
+        "total_bridge": int(xr["total_bridge"]),
         "lift_knee": float(xr["lift_knee"]),
         "compass_pct": float(xr["compass_pct"]),
         "lift_fp_xy": float(xr["lift_fp_xy"]),
@@ -112,12 +114,12 @@ def main() -> None:
     print(f"=== GETUP PARETO GATE ===")
     if ch:
         print(f"  CHAMP ({Path(ch['bin']).parent.name}): std6={ch['std6']}/6 morph30={ch['morph30']}/30 soft_total={ch['soft_total']:.2f}")
-    print(f"  CAND  ({Path(c['bin']).parent.name}): std6={c['std6']}/6 morph30={c['morph30']}/30 soft_total={c['soft_total']:.2f} | lift_ok={c['lift_ok']} (comp={c['compass_pct']:.1f}% liftKn={c['lift_knee']:.1f}d fpXY={c['lift_fp_xy']:.1f}cm lSlip={c['lift_slip']:.2f} s2={c['stage2_poses']}/6)")
+    print(f"  CAND  ({Path(c['bin']).parent.name}): std6={c['std6']}/6 morph30={c['morph30']}/30 soft_total={c['soft_total']:.2f} | lift_ok={c['lift_ok']} (br={c['total_bridge']} comp={c['compass_pct']:.1f}% liftKn={c['lift_knee']:.1f}d fpXY={c['lift_fp_xy']:.1f}cm lSlip={c['lift_slip']:.2f} s2={c['stage2_poses']}/6)")
 
     ok = (c["std6"] == 6) and (c["morph30"] == 30) and c["lift_ok"]
     if not ok:
-        print(f"   - HARD FAIL: std6={c['std6']}/6, morph30={c['morph30']}/30, lift_ok={c['lift_ok']} (need comp<=15%, liftKn>=60d, fpXY<=45cm, lSlip<=0.45, s2>=5/6)")
-    elif ch is not None and not args.set_champion and ch.get("lift_ok", False):
+        print(f"   - HARD FAIL: std6={c['std6']}/6, morph30={c['morph30']}/30, lift_ok={c['lift_ok']} (need br<=5, comp<=15%, liftKn>=60d, fpXY<=45cm, lSlip<=0.45, s2>=5/6)")
+    elif ch is not None and not args.set_champion and ch.get("lift_ok", False) and ch.get("total_bridge", 999) <= 5:
         gain = (ch["soft_total"] - c["soft_total"]) / max(ch["soft_total"], 1e-6)
         print(f"   - soft_total {ch['soft_total']:.2f} -> {c['soft_total']:.2f} (gain {100*gain:+.1f}%)")
         if gain < args.min_gain:

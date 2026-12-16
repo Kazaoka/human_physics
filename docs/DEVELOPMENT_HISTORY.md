@@ -242,3 +242,13 @@
   - Added `--target-stage {stage1,stage2}` to `train_getup_cpu_es.py` (and fixed initial 2-stage checkpoint preservation so rejected rounds never degrade to single-stage).
   - Updated `run_local_autonomous_loop.py` & `run_local_autonomous_loop.bat` (`--rounds 30 --max-hours 10.0 --workers 14`) to alternate Stage-1 and Stage-2 ES co-optimization (`stage1 ↔ stage2`) with automatic GPU Stage-2 retrain on 3-round stall.
 - **Modified/Added files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `docs/AUTONOMOUS_RUN_LOG.md`, `phc_motion_sim/run_local_autonomous_loop.bat`, `phc_motion_sim/train/{train_getup_cpu_es.py,run_local_autonomous_loop.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,audit_getup_biomechanics.py,audit_naturalness.py,champion_getup.json,autonomous_run_state.json}`, `phc_motion_sim/train/checkpoints/getup_auto_r03/{getup_policy.bin,stage1_policy.bin,stage2_policy.bin}`.
+
+
+### 2026-12-17 (06:42 JST) — Scientific Literature Integration (PMC/VanSant, J-STAGE 起居動作, DeepMimic/PHC/AMP/HoST, CMU/KIT/AddBiomechanics/SimTK) & Zero-Bridge Hard Gate + Early Termination
+- **User Insight**: Identified that current 2-stage get-up (`getup_auto_r03`) still exhibited supine back-bridging (`bridge = 188` frames) because the basic biomechanics of human rising were not strictly enforced, and provided 10 authoritative biomechanics datasets & literature links.
+- **Literature-Backed Engineering Upgrades**:
+  - Created `docs/BIOMECHANICS_REFERENCES.md` mapping VanSant (PMC), J-STAGE BOS/COM floor-to-stand phase chain (寝返り→側臥位→オンエルボー→オンハンド→片膝立ち→立位), DeepMimic/PHC Early Termination, AMP/ASE, HoST, and CMU/KIT/AddBiomechanics/SimTK directly to simulator rules.
+  - Enforced **`total_bridge <= 5`** as a mandatory hard gate inside `pareto_gate_getup.py` (verified to `REJECT` `getup_auto_r03` with `br=188`).
+  - Added **DeepMimic/PHC Supine-Bridge Early Termination** (`bridge_streak >= 4` -> `done=1, rew=0`) + **J-STAGE Phase 1→2 Roll-off-back & Chest-Lead shaping** to `train_getup_human_gpu.py`, and increased ES bridge penalty (`1.50 * br`) in `train_getup_cpu_es.py`.
+  - Added **Case A0 (`GPU_STAGE1_ZEROBRIDGE`)** to `run_local_autonomous_loop.py` so the 10-hour local loop immediately trains a brand-new zero-bridge Stage-1 policy on GPU, packages it with Stage-2, and then co-optimizes Stage-1 ↔ Stage-2 under the strict `br <= 5` + anti-compass Pareto Gate.
+- **Modified/Added files**: `docs/BIOMECHANICS_REFERENCES.md`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/train/{pareto_gate_getup.py,train_getup_human_gpu.py,train_getup_cpu_es.py,run_local_autonomous_loop.py}`.

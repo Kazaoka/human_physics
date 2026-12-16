@@ -137,9 +137,18 @@ def decide_getup_action(champ: dict, state: dict) -> tuple[str, str, dict]:
     stage_turn = str(state.get("getup_stage_turn", "stage1"))
     soft = float(champ.get("soft_total", 99.0))
     lift_ok = bool(champ.get("lift_ok", False))
+    total_bridge = int(champ.get("total_bridge", 999))
     m30 = int(champ.get("morph30", 0))
     hf = float(champ.get("raw", {}).get("hf_pct", 99.0))
     qacc = float(champ.get("raw", {}).get("qacc", 999.0))
+
+    if total_bridge > 5:
+        reason = (
+            f"Case A0 (Supine Bridge Detected: total_bridge={total_bridge} > 5): "
+            f"Training brand-new ZERO-BRIDGE Stage-1 on GPU (train_getup_human_gpu.py with DeepMimic/PHC Supine-Bridge Early Termination "
+            f"+ J-STAGE Roll->On-Elbow/On-Hand->Half-Kneel, 65M steps, seed={seed}) and packaging with Stage-2!"
+        )
+        return "GPU_STAGE1_ZEROBRIDGE", reason, {"seed": seed, "timesteps": 65_000_000}
 
     if stalls >= 3:
         reason = (
@@ -255,7 +264,38 @@ def main() -> None:
         amp_out_dir = CKPT_DIR / f"amp_auto_r{r_idx:02d}"
         amp_log = amp_out_dir / "train.log"
 
-        if g_act == "GPU_STAGE2_RETRAIN":
+        if g_act == "GPU_STAGE1_ZEROBRIDGE":
+            s1_dir = CKPT_DIR / f"getup_zerobridge_s1_r{r_idx:02d}"
+            s1_cmd = [
+                PY_EXE, str(TRAIN_DIR / "train_getup_human_gpu.py"),
+                "--num-envs", "2048",
+                "--timesteps", str(g_cfg["timesteps"]),
+                "--assist-start", "660.0",
+                "--assist-end-frac", "0.25",
+                "--rsi-start", "0.45",
+                "--rsi-end", "0.15",
+                "--std-start", "0.28",
+                "--std-end", "0.055",
+                "--lr", "2.0e-4",
+                "--min-lr", "2.0e-5",
+                "--amp-weight", "0.90",
+                "--l2c2-weight", "0.28",
+                "--use-dr",
+                "--out-dir", str(s1_dir),
+                "--seed", str(g_cfg["seed"]),
+            ]
+            rc, _out, dt = run_cmd(s1_cmd, s1_dir / "train.log")
+            g_out_dir.mkdir(parents=True, exist_ok=True)
+            s1_src = s1_dir / "getup_policy.bin"
+            s2_src = base_g_bin.parent / "stage2_policy.bin"
+            if not s2_src.exists():
+                s2_src = CKPT_DIR / "getup_stage2_stand_v4" / "getup_policy.bin"
+            if rc == 0 and s1_src.exists() and s2_src.exists():
+                shutil.copy2(s1_src, g_out_dir / "stage1_policy.bin")
+                shutil.copy2(s2_src, g_out_dir / "stage2_policy.bin")
+                shutil.copy2(s2_src, g_out_dir / "getup_policy.bin")
+            g_cand = g_out_dir / "getup_policy.bin"
+        elif g_act == "GPU_STAGE2_RETRAIN":
             # Simultaneous GPU (Get-Up Stage-2) + CPU (AMP ES) if AMP not converged!
             if a_act == "CPU_ES_AMP":
                 amp_out_dir.mkdir(parents=True, exist_ok=True)
@@ -323,7 +363,7 @@ def main() -> None:
                 cur_st = str(g_cfg.get("target_stage", "stage2"))
                 state["getup_stage_turn"] = "stage2" if cur_st == "stage1" else "stage1"
             else:
-                if g_act == "GPU_STAGE2_RETRAIN":
+                if g_act in ("GPU_STAGE2_RETRAIN", "GPU_STAGE1_ZEROBRIDGE"):
                     state["getup_stalls"] = 0
                     state["getup_sigma"] = 0.0026
                     state["getup_stage_turn"] = "stage1"
