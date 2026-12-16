@@ -234,7 +234,7 @@ def main() -> None:
     args = p.parse_args()
 
     root = Path(__file__).resolve().parent.parent
-    pol_path = args.bin or (root / "train" / "checkpoints" / "amp_v45_hybrid" / "amp_policy.bin")
+    pol_path = args.bin or (root / "train" / "checkpoints" / "amp_es_v51" / "amp_policy.bin")
     pol = load_ampw(pol_path)
     model = mujoco.MjModel.from_xml_path(str(root / "models" / "phc_humanoid.xml"))
     data = mujoco.MjData(model)

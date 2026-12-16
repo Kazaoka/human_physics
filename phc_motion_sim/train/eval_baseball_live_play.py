@@ -339,7 +339,7 @@ def main() -> None:
 
     root = Path(__file__).resolve().parents[1]
     if args.amp_bin is None:
-        for name in ("amp_v45_hybrid", "amp_v42_hybrid", "amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v24_eq", "amp_sym_v20"):
+        for name in ("amp_es_v51", "amp_v45_hybrid", "amp_v42_hybrid", "amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v24_eq", "amp_sym_v20"):
             cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
             if cand.exists():
                 args.amp_bin = cand
@@ -349,7 +349,7 @@ def main() -> None:
         args.phc_bin = v11 if v11.exists() else (root / "train" / "checkpoints" / "phc_sports_v6" / "phc_policy.bin")
 
     getup_pol = None
-    for name in ("getup_es_v21", "getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7"):
+    for name in ("getup_es_v22", "getup_es_v21", "getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7"):
         cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
         if cand.exists():
             getup_pol = load_getw(cand)

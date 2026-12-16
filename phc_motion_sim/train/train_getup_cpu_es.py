@@ -24,7 +24,7 @@ import numpy as np
 
 from audit_getup_biomechanics import audit_getup_xray
 from audit_naturalness import audit_getup_policy
-from eval_getup_recovery import KEYPOINT_SITES, load_getw
+from eval_getup_recovery import KEYPOINT_SITES, apply_morphology, eval_getup_pose, load_getw
 from pareto_gate_getup import SOFT_SPEC, eval_morph30
 
 MAGIC_GETW = b"GETW"
@@ -32,8 +32,18 @@ MAGIC_GETW = b"GETW"
 # Per-worker cached MuJoCo model/data & base weights
 _W_MODEL = None
 _W_DATA = None
+_W_SIDS = None
+_W_BASE_MODEL = None
 _W_BASE = None
 _W_TMP = None
+
+# 4 toughest morphology x pose guards so ES NEVER drifts off 30/30 multi-morph!
+_MORPH_GUARDS = [
+    (1.00, 1.00, 0.75, -0.10, -1.50, 0.28),  # Weak x RightSide
+    (1.00, 1.00, 0.75, -1.55,  0.05, 0.28),  # Weak x Supine
+    (1.04, 1.32, 1.25,  1.55,  0.05, 0.28),  # Heavy x Prone
+    (0.90, 0.74, 0.80,  0.10,  1.50, 0.28),  # Small x LeftSide
+]
 
 
 def _save_getw_dict(pol: dict, out_path: Path) -> None:
@@ -48,15 +58,23 @@ def _save_getw_dict(pol: dict, out_path: Path) -> None:
 
 
 def _init_worker(xml_str: str, base_bin_str: str, tmp_dir_str: str) -> None:
-    global _W_MODEL, _W_DATA, _W_BASE, _W_TMP
+    global _W_MODEL, _W_DATA, _W_SIDS, _W_BASE_MODEL, _W_BASE, _W_TMP
     _W_MODEL = mujoco.MjModel.from_xml_path(xml_str)
     _W_DATA = mujoco.MjData(_W_MODEL)
+    _W_SIDS = [mujoco.mj_name2id(_W_MODEL, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES]
+    _W_BASE_MODEL = {
+        "body_pos": _W_MODEL.body_pos.copy(), "body_mass": _W_MODEL.body_mass.copy(),
+        "body_inertia": _W_MODEL.body_inertia.copy(), "geom_pos": _W_MODEL.geom_pos.copy(),
+        "geom_size": _W_MODEL.geom_size.copy(), "site_pos": _W_MODEL.site_pos.copy(),
+        "kp": _W_MODEL.actuator_gainprm[:, 0].copy(), "kv": (-_W_MODEL.actuator_biasprm[:, 2]).copy(),
+        "max_force": _W_MODEL.actuator_forcerange[:, 1].copy(),
+    }
     _W_BASE = load_getw(Path(base_bin_str))
     _W_TMP = Path(tmp_dir_str)
 
 
 def _eval_candidate(args_tuple: tuple[int, np.ndarray, np.ndarray, float, int]) -> tuple[int, float, float, int, float, float]:
-    """Evaluate a single (+ or -) perturbed head on exact CPU MuJoCo 4.1.0."""
+    """Evaluate a single (+ or -) perturbed head on exact CPU MuJoCo 4.1.0 with morph guards."""
     cand_idx, w2_center, b2_center, sigma, seed = args_tuple
     sign = 1.0 if (cand_idx % 2 == 0) else -1.0
     rng = np.random.default_rng(seed)
@@ -69,6 +87,7 @@ def _eval_candidate(args_tuple: tuple[int, np.ndarray, np.ndarray, float, int]) 
 
     tmp_p = _W_TMP / f"_es_w_{cand_idx}.bin"
     _save_getw_dict(pol, tmp_p)
+    apply_morphology(_W_MODEL, _W_DATA, _W_BASE_MODEL, 1.0, 1.0, 1.0)
     with contextlib.redirect_stdout(io.StringIO()):
         s = audit_getup_policy(_W_MODEL, _W_DATA, tmp_p)
     s["unflat"] = max(0.0, 100.0 - s["sole_flat"])
@@ -78,8 +97,7 @@ def _eval_candidate(args_tuple: tuple[int, np.ndarray, np.ndarray, float, int]) 
     qacc = float(s["qacc"])
     hf = float(s["hf_pct"])
 
-    # Fitness to MAXIMIZE: HARD 6/6 on BOTH audit_naturalness AND audit_getup_xray (zero gaming!),
-    # minimizes soft_total + rising qa_rise + p95v_rise + bridge + knee>=85d!
+    # Fitness to MAXIMIZE: HARD 6/6 on audit_naturalness + 6/6 on audit_getup_xray + 4/4 morph guards!
     if passed < 6:
         fit = -100.0 + 10.0 * passed - soft
     else:
@@ -87,13 +105,22 @@ def _eval_candidate(args_tuple: tuple[int, np.ndarray, np.ndarray, float, int]) 
         if int(xr["passed"]) < 6:
             fit = -80.0 + 10.0 * int(xr["passed"]) - soft
         else:
-            qa_r = float(xr["qa_rise"])
-            p95_r = float(xr["p95v_rise"])
-            min_kn = float(xr["min_max_knee"])
-            br = int(xr["total_bridge"])
-            hf_pen = 0.30 * max(0.0, hf - 14.8)
-            bio_pen = 0.010 * max(0.0, qa_r - 85.0) + 0.10 * max(0.0, p95_r - 5.0) + 0.04 * max(0.0, 85.0 - min_kn) + 0.15 * br
-            fit = -1.6 * soft - hf_pen - bio_pen
+            mg_ok = 0
+            for hs, ms, ss, pit, rol, z0 in _MORPH_GUARDS:
+                mf = apply_morphology(_W_MODEL, _W_DATA, _W_BASE_MODEL, hs, ms, ss)
+                r = eval_getup_pose(_W_MODEL, _W_DATA, _W_SIDS, mf, pol, pit, rol, z0, hs, ms, ss, amp_pol=None, roll_pol=None)
+                mg_ok += int(r["stood"])
+            apply_morphology(_W_MODEL, _W_DATA, _W_BASE_MODEL, 1.0, 1.0, 1.0)
+            if mg_ok < len(_MORPH_GUARDS):
+                fit = -40.0 + 8.0 * mg_ok - soft
+            else:
+                qa_r = float(xr["qa_rise"])
+                p95_r = float(xr["p95v_rise"])
+                min_kn = float(xr["min_max_knee"])
+                br = int(xr["total_bridge"])
+                hf_pen = 0.30 * max(0.0, hf - 14.5)
+                bio_pen = 0.015 * max(0.0, qa_r - 60.0) + 0.14 * max(0.0, p95_r - 3.8) + 0.04 * max(0.0, 90.0 - min_kn) + 0.20 * br
+                fit = -2.0 * soft - hf_pen - bio_pen
     return cand_idx, float(fit), soft, passed, qacc, hf
 
 

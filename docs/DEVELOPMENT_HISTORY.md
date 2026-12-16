@@ -156,3 +156,26 @@
   - **Human-tempo rising & anatomy**: `t_stand = 1.92–2.88s` across all 5 floor poses (`Supine 1.92s, Prone 2.18s, RightSide 2.36s, AllFours 2.58s, LeftSide 2.88s`), `qa_rise = 98.7` (`-40%` vs `163.9`), `qa_stand = 14.5`, **`minMaxKnee = 108.7°`** (`108.7°–127.9°` across all 6 poses), **`bridge = 0`**, active hand support (`48–106` steps).
   - Integration (`amp_v45_hybrid` + `getup_es_v21`): `eval_2v2_sports_match.py` (`LiveGetUps=7`, `Blue 1-0 Red`, `RedTouch=100%`, `BlueTouch=87.5%`), `eval_baseball_live_play.py` (`Catch=100%`, `Throw=100%`, `Surv=100%`), `eval_getup_recovery.py --tackle-test` (`150N/280N/520N StayedUp=True`, `Dist=33.8m`).
 - **Modified/Added files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/train/{audit_getup_biomechanics.py,train_getup_human_gpu.py,train_getup_imitation_gpu.py,train_getup_cpu_es.py,audit_naturalness.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,champion_getup.json}`, `phc_motion_sim/train/checkpoints/getup_es_v21/getup_policy.bin`.
+
+
+### 2026-12-16 (19:06–20:05 JST) — Dual 16-Core Direct CPU ES Breakthrough: `getup_es_v22` (`soft_total: 2.39 → 2.26`, `qa_rise: 98.7 → 75.3`) + `amp_es_v51` (`soft_total: 20.76 → 10.46`, `-49.6%`, L/R Asym `0.2–2.1%`)
+- **User Intent**: Further improve ALL motions — centered on Get-Up, plus Walk/Jog/Run — maintaining 100% pure MuJoCo physics (`0.0 N` external force) and strict Pareto-gate non-regression.
+- **Root-Cause & Architecture Upgrades**:
+  1. **Get-Up (`train_getup_cpu_es.py` → `getup_es_v22`)**: Added 4 worst-case morphology guards (`Weak 0.75x RightSide/Supine`, `Heavy 1.32x Prone`, `Small LeftSide`) directly inside the 16-core CPU MuJoCo 4.1.0 OpenAI-ES fitness loop + tuned `qa_rise` / `p95v_rise` / `minMaxKnee` weights so ES optimizes rising calmness without ever sacrificing `30/30` multi-morph generalization.
+  2. **Walk / Jog / Run (`train_amp_cpu_es.py` → `amp_es_v51`)**: Built a new 16-core Direct CPU MuJoCo 4.1.0 OpenAI-ES trainer for autonomous locomotion (`OBS=149D`, `ACT=33D`) targeting the exact `pareto_gate.py` & `audit_biomechanics.py` CMU biomechanics objective, guarded by explicit L/R symmetry (`hip_asym`, `knee_asym`, `arm_asym`, `stance_ratio`, `maxAsym <= 10%`) and single-metric non-regression constraints.
+- **Final Verified Metrics (100% Pure Physics `0.0 N` External Force)**:
+  - **Get-Up Champion `getup_es_v22` (`pareto_gate_getup.py --promote` ACCEPT)**:
+    - `std6 = 6/6`, `xr = 6/6`, `morph30 = 30/30`.
+    - **`soft_total = 2.26`** (`-5.6%` vs `getup_es_v21` `2.39`; **`-61.1%`** vs `getup_fresh_v16` `5.81`).
+    - **`qa_rise = 75.3`** (vs `v21` `98.7`, `v16` `163.9`), **`p95v_rise = 4.81 rad/s`** (vs `v21` `5.59`), `t_stand = 2.44–3.30s` across all 5 floor poses, `minMaxKnee = 94.8°`, `bridge = 0`, `HF > 3Hz = 12.8%` (every pose `<15%`, beating CMU `17.8%`), `flat = 95.6%`, `full_sole = 92.1%`, `tilt = 6.9°`, `rev = 1.08/s`, `qacc = 78.1`.
+  - **Walk / Jog / Run Champion `amp_es_v51` (`pareto_gate.py --promote` ACCEPT)**:
+    - `falls = 0`, `morph = 7/7`, `push = 8/8` (260N 8-dir), **ZERO `[ALERT]` body regions**.
+    - **`soft_total = 10.46`** (**`-49.6%`** vs `amp_v45_hybrid` `20.76`; **`-78.2%`** vs `amp_rocker_v31_eq` `48.00`!).
+    - **Walk 1.4 m/s** (`sum = 3.46` vs `5.74`): `HeadYaw std=3.7°`, `ThoraxTwist=8.9°` (CMU `9.2°`), `ArmLegAntiPhase=+0.94` (CMU `+0.93`), `StepW=7.3cm` (CMU `6.1cm`), **`L/R Asym = 1.0/0.3/0.6%`**, `qacc=63.0`, `HF=9.1%`.
+    - **Jog 2.4 m/s** (`sum = 4.00` vs `6.27`): `HeadYaw std=4.3°`, `ChestPitch=+10.3°`, `ThoraxTwist=7.9°` (CMU `7.8°`), `StepW=8.5cm` (CMU `9.7cm`), **`L/R Asym = 0.9/0.4/0.5%`**, `qacc=115.0`, `HF=13.3%`.
+    - **Run 3.4 m/s** (`sum = 3.00` vs `8.74`): `HeadYaw std=4.4°`, `ChestPitch=+13.2°`, **`ThoraxTwist=6.2°` (CMU `6.2°` exact!)**, `StepW=11.4cm` (CMU `10.6cm`), **`L/R Asym = 0.2/2.1/2.1%`**, `qacc=124.8`, `HF=14.9%`.
+  - **Integration Suite (`amp_es_v51` + `getup_es_v22`)**:
+    - `eval_getup_recovery.py --tackle-test`: `150N Foot-Trip StayedUp=True | 280N Shove StayedUp=True | 520N Tackle Knockdown=True -> HandGetUp&Resume=True (hands=True) | Dist=25.2m | sat=0.99%`.
+    - `eval_2v2_sports_match.py` (132 DOF): `BlueTouch=100.0% | RedTouch=100.0% | LiveGetUps=2 | TeamSep=1.20m | qacc=123.0 | sat=0.64%`.
+    - `eval_baseball_live_play.py`: `Catch=100.0% (6/6) | Throw=100.0% (6/6) | Surv=83.3% | MeanDist1B=0.63m | qacc=92.0 | sat=0.49%`.
+- **Modified/Added files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/view_amp_autonomous.bat`, `phc_motion_sim/train/{train_getup_cpu_es.py,train_amp_cpu_es.py,eval_amp.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,audit_biomechanics.py,audit_getup_biomechanics.py,audit_naturalness.py,champion_getup.json,champion_amp.json}`, `phc_motion_sim/train/checkpoints/getup_es_v22/getup_policy.bin`, `phc_motion_sim/train/checkpoints/amp_es_v51/amp_policy.bin`.

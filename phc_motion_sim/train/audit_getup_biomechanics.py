@@ -144,7 +144,7 @@ def main() -> None:
     p.add_argument("--bin", type=Path, default=None)
     args = p.parse_args()
     root = Path(__file__).resolve().parents[1]
-    gb = args.bin or (root / "train" / "checkpoints" / "getup_es_v21" / "getup_policy.bin")
+    gb = args.bin or (root / "train" / "checkpoints" / "getup_es_v22" / "getup_policy.bin")
     audit_getup_xray(gb, verbose=True)
 
 

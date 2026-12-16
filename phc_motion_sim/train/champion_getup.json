@@ -1,26 +1,26 @@
 {
- "bin": "D:\\human_physics\\phc_motion_sim\\train\\checkpoints\\getup_es_v21\\getup_policy.bin",
+ "bin": "D:\\human_physics\\phc_motion_sim\\train\\checkpoints\\getup_es_v22\\getup_policy.bin",
  "std6": 6,
  "morph30": 30,
  "z": {
-  "qacc": 2.3462154046335604,
+  "qacc": 2.255080450852447,
   "rev_hz": 0.0,
   "hf_pct": 0.0,
-  "slip": 0.04374211431463548,
+  "slip": 0.0,
   "foot_tilt": 0.0,
   "bangs": 0.0,
   "unflat": 0.0,
   "unfull": 0.0
  },
  "raw": {
-  "qacc": 80.35538511583901,
-  "rev_hz": 1.0873015873015872,
-  "hf_pct": 13.8656318517492,
-  "slip": 0.15437421143146354,
-  "foot_tilt": 7.42280403676768,
-  "bangs": 2.6666666666666665,
-  "unflat": 3.9389217939650933,
-  "unfull": 6.580281856533176
+  "qacc": 78.07701127131118,
+  "rev_hz": 1.0753968253968254,
+  "hf_pct": 12.792568912401999,
+  "slip": 0.14984869040376775,
+  "foot_tilt": 6.937726763330812,
+  "bangs": 2.8333333333333335,
+  "unflat": 4.433184329368302,
+  "unfull": 7.871050924114385
  },
- "soft_total": 2.389957518948196
+ "soft_total": 2.255080450852447
 }
