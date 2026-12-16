@@ -15,6 +15,7 @@ from pathlib import Path
 
 import mujoco
 
+from audit_getup_biomechanics import audit_getup_xray
 from audit_naturalness import audit_getup_policy
 from eval_getup_recovery import KEYPOINT_SITES, apply_morphology, eval_getup_pose, load_getw
 
@@ -67,15 +68,30 @@ def evaluate(getup_bin: Path) -> dict:
     model = mujoco.MjModel.from_xml_path(str(ROOT / "models" / "phc_humanoid.xml"))
     data = mujoco.MjData(model)
     s = audit_getup_policy(model, data, getup_bin)
+    xr = audit_getup_xray(getup_bin, verbose=True, model=model, data=data)
     s["unflat"] = max(0.0, 100.0 - s["sole_flat"])
     s["unfull"] = max(0.0, 100.0 - s["full_sole"])
     z = {k: float(max(0.0, s[k] - ref) / sc) for k, ref, sc in SOFT_SPEC}
     raw = {k: float(s[k]) for k, _, _ in SOFT_SPEC}
     morph30 = eval_morph30(getup_bin)
+    lift_ok = (
+        xr["compass_pct"] <= 15.0
+        and xr["lift_knee"] >= 60.0
+        and xr["lift_fp_xy"] <= 45.0
+        and xr["lift_slip"] <= 0.45
+        and xr["stage2_poses"] >= 5
+    )
     return {
         "bin": str(getup_bin),
         "std6": int(s["passed"]),
         "morph30": int(morph30),
+        "lift_ok": bool(lift_ok),
+        "lift_knee": float(xr["lift_knee"]),
+        "compass_pct": float(xr["compass_pct"]),
+        "lift_fp_xy": float(xr["lift_fp_xy"]),
+        "lift_slip": float(xr["lift_slip"]),
+        "stage2_poses": int(xr["stage2_poses"]),
+        "qa_rise": float(xr["qa_rise"]),
         "z": z,
         "raw": raw,
         "soft_total": float(sum(z.values())),
@@ -96,12 +112,12 @@ def main() -> None:
     print(f"=== GETUP PARETO GATE ===")
     if ch:
         print(f"  CHAMP ({Path(ch['bin']).parent.name}): std6={ch['std6']}/6 morph30={ch['morph30']}/30 soft_total={ch['soft_total']:.2f}")
-    print(f"  CAND  ({Path(c['bin']).parent.name}): std6={c['std6']}/6 morph30={c['morph30']}/30 soft_total={c['soft_total']:.2f}")
+    print(f"  CAND  ({Path(c['bin']).parent.name}): std6={c['std6']}/6 morph30={c['morph30']}/30 soft_total={c['soft_total']:.2f} | lift_ok={c['lift_ok']} (comp={c['compass_pct']:.1f}% liftKn={c['lift_knee']:.1f}d fpXY={c['lift_fp_xy']:.1f}cm lSlip={c['lift_slip']:.2f} s2={c['stage2_poses']}/6)")
 
-    ok = (c["std6"] == 6) and (c["morph30"] == 30)
+    ok = (c["std6"] == 6) and (c["morph30"] == 30) and c["lift_ok"]
     if not ok:
-        print(f"   - HARD FAIL: std6={c['std6']}/6, morph30={c['morph30']}/30")
-    elif ch is not None and not args.set_champion:
+        print(f"   - HARD FAIL: std6={c['std6']}/6, morph30={c['morph30']}/30, lift_ok={c['lift_ok']} (need comp<=15%, liftKn>=60d, fpXY<=45cm, lSlip<=0.45, s2>=5/6)")
+    elif ch is not None and not args.set_champion and ch.get("lift_ok", False):
         gain = (ch["soft_total"] - c["soft_total"]) / max(ch["soft_total"], 1e-6)
         print(f"   - soft_total {ch['soft_total']:.2f} -> {c['soft_total']:.2f} (gain {100*gain:+.1f}%)")
         if gain < args.min_gain:

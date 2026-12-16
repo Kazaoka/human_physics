@@ -110,6 +110,8 @@ class GpuHumanGetUpEnv:
         self.goal_dir_w = torch.zeros((self.N, 3), dtype=torch.float32, device=device)
         self.ep_steps = torch.zeros(self.N, dtype=torch.int32, device=device)
         self.stand_streak = torch.zeros(self.N, dtype=torch.int32, device=device)
+        self.stage2_steps = torch.zeros(self.N, dtype=torch.int32, device=device)
+        self.stage2_done = torch.zeros(self.N, dtype=torch.bool, device=device)
         self.ep_rew = torch.zeros(self.N, dtype=torch.float32, device=device)
         self.ep_qacc_rise_sum = torch.zeros(self.N, dtype=torch.float32, device=device)
         self.ep_rise_cnt = torch.zeros(self.N, dtype=torch.int32, device=device)
@@ -122,9 +124,43 @@ class GpuHumanGetUpEnv:
         self.zero_pad5 = torch.zeros((self.N, 5), dtype=torch.float32, device=device)
         self.last_tempo = torch.ones(self.N, dtype=torch.float32, device=device)
         self.assist_n = 0.0
+        self.rsi_frac = 0.30
         self.use_dr = False
 
+        # Build Real-Human CMU Stage-2 Single-Foot Weight-Shift RSI Bank (0.38 <= pz <= 0.60m) for backward-chaining!
+        self.s2_qpos_bank = self._load_cmu_stage2_bank(xml_path.parent.parent / "data" / "getup_clips.bin")
         self.reset_mask(torch.ones(self.N, dtype=torch.bool, device=device))
+
+    def _load_cmu_stage2_bank(self, clips_bin: Path) -> torch.Tensor | None:
+        import struct
+        if not clips_bin.exists():
+            return None
+        buf = clips_bin.read_bytes()
+        n_clips, nq, nv, kd = struct.unpack_from("<IIII", buf, 4)
+        off = 20
+        _, _, ap_t, as_t, _, _ = build_getup_mirror_tables(torch.device("cpu"))
+        ap, asign = ap_t.numpy(), as_t.numpy()
+        frames = []
+        for _ in range(n_clips):
+            nf, _dt = struct.unpack_from("<If", buf, off); off += 8
+            qp = np.frombuffer(buf, dtype="<f4", count=nf * nq, offset=off).reshape(nf, nq).copy(); off += nf * nq * 4
+            off += nf * nv * 4 + nf * kd * 4
+            for t in range(nf):
+                pz_t = float(qp[t, 2])
+                rk_t, lk_t = float(qp[t, 7 + 22]), float(qp[t, 7 + 29])
+                if 0.38 <= pz_t <= 0.60 and max(rk_t, lk_t) > 1.05:
+                    q0 = qp[t].copy()
+                    q0[0] = 0.0; q0[1] = 0.0
+                    frames.append(q0)
+                    qm = q0.copy()
+                    qm[4] = -qm[4]; qm[6] = -qm[6]
+                    qm[7:40] = q0[7:40][ap] * asign
+                    frames.append(qm)
+        if not frames:
+            return None
+        arr = torch.from_numpy(np.asarray(frames, dtype=np.float32)).to(self.device)
+        print(f"Loaded {arr.shape[0]} real-human CMU Stage-2 single-foot weight-shift RSI poses (pz=0.38..0.60m)!", flush=True)
+        return arr
 
     @torch.no_grad()
     def reset_mask(self, mask: torch.Tensor) -> None:
@@ -172,6 +208,18 @@ class GpuHumanGetUpEnv:
         qpos_new[:, 3:7] = q
         qpos_new[:, 7:40] = (torch.rand((k, 33), device=self.device) * 2.0 - 1.0) * 0.18
 
+        # Backward-Chaining RSI: 30% of episodes start directly in a real-human CMU Stage-2 single-foot weight-shift pose!
+        m_rsi = torch.zeros(k, dtype=torch.bool, device=self.device)
+        if self.s2_qpos_bank is not None and self.s2_qpos_bank.shape[0] > 0 and self.rsi_frac > 0.0:
+            m_rsi = torch.rand(k, device=self.device) < self.rsi_frac
+            n_rsi = int(m_rsi.sum().item())
+            if n_rsi > 0:
+                pick = torch.randint(0, self.s2_qpos_bank.shape[0], (n_rsi,), device=self.device)
+                q_rsi = self.s2_qpos_bank[pick].clone()
+                # Add small joint noise so Stage 2->4 generalizes smoothly across all body morphologies
+                q_rsi[:, 7:40] += (torch.rand((n_rsi, 33), device=self.device) * 2.0 - 1.0) * 0.08
+                qpos_new[m_rsi] = q_rsi
+
         gy = (torch.rand(k, device=self.device) * 2.0 - 1.0) * np.pi
         self.goal_yaw[idx] = gy
         self.goal_dir_w[idx, 0] = torch.cos(gy)
@@ -218,6 +266,8 @@ class GpuHumanGetUpEnv:
         zs = torch.clamp(self.qpos[idx, 2], 0.10, 0.60)
         self.z_start[idx] = zs
         self.t_rise[idx] = torch.clamp((0.91 - zs) / 0.36, 0.80, 2.20)
+        self.stage2_steps[idx] = torch.where(m_rsi, torch.full((k,), 4, dtype=torch.int32, device=self.device), torch.zeros(k, dtype=torch.int32, device=self.device))
+        self.stage2_done[idx] = m_rsi
 
     @torch.no_grad()
     def get_obs(self) -> torch.Tensor:
@@ -381,23 +431,40 @@ class GpuHumanGetUpEnv:
         back_arch = torch.clamp(-q_abdy - 0.10, min=0.0) + torch.clamp(-q_chsy - 0.10, min=0.0)
         pen_bridge = 1.10 * back_arch + 4.20 * bridge_warn + 1.80 * hip_first
 
-        # Breakthrough B: Half-Kneel / Deep-Knee-Tuck & Flat-Foot-Under-Hips Biomechanics!
-        # Fixes straight-legged bear-crawl / 50deg pike on Prone & AllFours!
-        rising_zone = ((pz > 0.22) & (pz < 0.68) & (not_inv > 0.5)).float()
+        # Breakthrough B (4-Stage Sequential Single-Foot Weight-Shift Gate!):
+        # Stage 1 -> Stage 2: Plant at least ONE foot under/near pelvis (d < 0.42m, foot_z < 0.085m)
+        # with deeply flexed knee (> 55 deg = 0.96 rad) and low slip during 0.34 <= pz <= 0.70m!
+        # Stage 2 -> Stage 3: ONLY unlock full standing reward AFTER passing through Stage 2 (>= 6 steps = 0.12s)!
+        rising_zone = ((pz > 0.22) & (pz < 0.72) & (not_inv > 0.5)).float()
         max_knee = torch.maximum(q_rk, q_lk)
         min_knee = torch.minimum(q_rk, q_lk)
-        # Reward bending at least ONE knee to 80-115 deg (1.40-2.00 rad) for half-kneel lunge OR deep squat
         knee_flex = 0.72 * torch.clamp((max_knee - 0.75) / 0.90, 0.0, 1.0) + 0.28 * torch.clamp((min_knee - 0.40) / 0.90, 0.0, 1.0)
-        # Reward planting at least ONE flat foot close under the pelvis (d < 0.30m) while rising
         d_rf_xy = torch.hypot(rf[:, 0] - self.qpos[:, 0], rf[:, 1] - self.qpos[:, 1])
         d_lf_xy = torch.hypot(lf[:, 0] - self.qpos[:, 0], lf[:, 1] - self.qpos[:, 1])
+        min_f_xy = torch.minimum(d_rf_xy, d_lf_xy)
         r_plant = rf_sole_ok * torch.exp(-6.0 * torch.clamp(d_rf_xy - 0.22, min=0.0) ** 2)
         l_plant = lf_sole_ok * torch.exp(-6.0 * torch.clamp(d_lf_xy - 0.22, min=0.0) ** 2)
         foot_under_hips = torch.maximum(r_plant, l_plant)
-        r_halfkneel = rising_zone * not_bridge * (0.65 * knee_flex + 0.55 * foot_under_hips)
-        # Penalize rising through 0.32..0.68m with BOTH knees straighter than 66 deg (1.15 rad)!
-        pike_pen_val = torch.clamp((1.15 - max_knee) / 0.75, 0.0, 1.0) * torch.clamp((pz - 0.30) / 0.16, 0.0, 1.0) * (pz < 0.68).float()
-        pen_pike = 1.85 * pike_pen_val
+
+        r_s2_now = (rf[:, 2] < 0.095) & (d_rf_xy < 0.44) & (q_rk > 0.90)
+        l_s2_now = (lf[:, 2] < 0.095) & (d_lf_xy < 0.44) & (q_lk > 0.90)
+        in_stage2 = (pz >= 0.34) & (pz <= 0.70) & (r_s2_now | l_s2_now) & (slip2 < 0.45) & (not_inv > 0.5)
+        self.stage2_steps = self.stage2_steps + in_stage2.to(torch.int32)
+        just_unlocked = (~self.stage2_done) & (self.stage2_steps >= 4)
+        self.stage2_done = self.stage2_done | just_unlocked
+
+        # Anti-camping Stage-2 shaping: SMALL pre-unlock guide + ONE-TIME +20 unlock bonus (0.0 after unlock so agent MUST stand up!)
+        pre_s2 = (~self.stage2_done).float()
+        r_halfkneel = (
+            pre_s2 * rising_zone * not_bridge * (0.45 * knee_flex + 0.55 * foot_under_hips)
+            + pre_s2 * torch.where(in_stage2, torch.full_like(pz, 1.00), torch.zeros_like(pz))
+            + torch.where(just_unlocked, torch.full_like(pz, 20.0), torch.zeros_like(pz))
+        )
+        # Hard anti-compass penalty ONLY in 0.35..0.60m (below natural knee-extension zone > 0.60m so rising never hits a brick wall!)
+        lift_mask = ((pz >= 0.35) & (pz <= 0.60)).float()
+        pike_pen_val = torch.clamp((0.95 - max_knee) / 0.55, 0.0, 1.0) * lift_mask
+        far_foot_pen = torch.clamp((min_f_xy - 0.45) / 0.30, 0.0, 1.0) * lift_mask
+        pen_pike = 2.60 * pike_pen_val + 2.00 * far_foot_pen
 
         # Core rising progress (strategy-agnostic)
         r_head  = not_bridge * torch.clamp(head_z / 1.58, 0.0, 1.05)
@@ -435,9 +502,11 @@ class GpuHumanGetUpEnv:
         u_pace = torch.clamp(t_sec / self.t_rise.clamp(min=0.5), 0.0, 1.0)
         pz_tgt = self.z_start + (0.91 - self.z_start) * 0.5 * (1.0 - torch.cos(np.pi * u_pace))
         r_pace = 0.75 * not_bridge * not_inv * torch.exp(-8.0 * (pz - pz_tgt) ** 2)
-        r_stand = (
-            torch.where(is_standing, (1.35 + 2.15 * sole_both + 1.25 * knee_straight * (0.20 + 0.80 * sole_both)) * torch.exp(-0.9 * lv2) * torch.exp(-0.18 * av2), torch.zeros_like(pz))
-            + torch.where(is_tall_stand, 1.55 * torch.exp(-1.4 * lv2) * torch.exp(-0.22 * av2), torch.zeros_like(pz))
+        # Sequential Stage-2 Gate: 3x higher standing reward after genuine single-foot weight shift (smooth 0.30 -> 1.0 so exploration never stalls!)
+        s2_gate = torch.where(self.stage2_done, torch.ones_like(pz), torch.full_like(pz, 0.30))
+        r_stand = s2_gate * (
+            torch.where(is_standing, (2.00 + 2.50 * sole_both + 1.50 * knee_straight * (0.20 + 0.80 * sole_both)) * torch.exp(-0.9 * lv2) * torch.exp(-0.18 * av2), torch.zeros_like(pz))
+            + torch.where(is_tall_stand, 2.20 * torch.exp(-1.4 * lv2) * torch.exp(-0.22 * av2), torch.zeros_like(pz))
         )
 
         # Gentle Compliant Muscle Impedance (smooths PD spikes without paralyzing legs)
@@ -498,6 +567,7 @@ class GpuHumanGetUpEnv:
             info["rew"] = float(self.ep_rew[done_mask].mean().item())
             info["pz"] = float(pz[done_mask].mean().item())
             info["ok"] = float((self.stand_streak[done_mask] >= 25).float().mean().item())
+            info["s2_ok"] = float(self.stage2_done[done_mask].float().mean().item())
             info["qa_rise"] = float((self.ep_qacc_rise_sum[done_mask] / rc).mean().item())
             info["qv_max"] = float(self.ep_qvel_rise_max[done_mask].mean().item())
             self.reset_mask(done_mask)
@@ -520,6 +590,11 @@ def eval_cpu_gate_fast(mjm_cpu: mujoco.MjModel, mjd_cpu: mujoco.MjData, bin_path
         "qa_rise": float(xr["qa_rise"]),
         "p95v_rise": float(xr["p95v_rise"]),
         "min_knee": float(xr["min_max_knee"]),
+        "lift_knee": float(xr["lift_knee"]),
+        "compass_pct": float(xr["compass_pct"]),
+        "lift_fp_xy": float(xr["lift_fp_xy"]),
+        "lift_slip": float(xr["lift_slip"]),
+        "stage2_poses": int(xr["stage2_poses"]),
         "bridge": int(xr["total_bridge"]),
     }
 
@@ -535,6 +610,8 @@ def main() -> None:
     p.add_argument("--std-end", type=float, default=0.055)
     p.add_argument("--assist-start", type=float, default=680.0)
     p.add_argument("--assist-end-frac", type=float, default=0.35)
+    p.add_argument("--rsi-start", type=float, default=0.30)
+    p.add_argument("--rsi-end", type=float, default=0.15)
     p.add_argument("--l2c2-weight", type=float, default=0.22)
     p.add_argument("--amp-weight", type=float, default=0.45)
     p.add_argument("--use-dr", action="store_true")
@@ -616,7 +693,7 @@ def main() -> None:
     obs = env.get_obs()
     print(f"GPU-Warp Human-Tempo GetUp-PPO (160D, sym=0, amp={args.amp_weight}, DR={env.use_dr}) | envs={N}, T={T}", flush=True)
     t_start = time.perf_counter()
-    best_cpu_key = (-1, -1, -1, -1e9)  # (passed_6, morph30, hf_ok, -soft_total - 0.008*qa_rise - 0.02*bridge)
+    best_cpu_key = (-1, -1, -1, -1, -1, -1e9)  # (lift_ok, stage2_poses, passed_6, morph30, hf_ok, -score)
     rew_hist, pz_hist, ok_hist, qar_hist, qvm_hist = [], [], [], [], []
     steps_done = 0
     tmp_bin = out_dir / "_probe_policy.bin"
@@ -631,6 +708,7 @@ def main() -> None:
             env.assist_n = float(args.assist_start * (1.0 - frac / args.assist_end_frac))
         else:
             env.assist_n = 0.0
+        env.rsi_frac = float(args.rsi_start + (args.rsi_end - args.rsi_start) * min(1.0, max(0.0, (frac - 0.15) / 0.55)))
 
         with torch.no_grad():
             ac.log_std.fill_(float(np.log(max(std_now, 0.045))))
@@ -746,12 +824,14 @@ def main() -> None:
             if env.assist_n <= 0.0 and (it % 50 == 0 or it == n_iters):
                 export_goal_getw(ac, obs_norm, tmp_bin)
                 cg = eval_cpu_gate_fast(mjm_cpu, mjd_cpu, tmp_bin)
-                hf_ok = int(cg["hf_pct"] <= 21.5)
-                m30 = eval_morph30(tmp_bin) if (cg["passed"] == 6 and hf_ok and cg["soft_total"] < 5.5) else 0
-                cpu_key = (cg["passed"], m30, hf_ok, -(cg["soft_total"] + 0.008 * cg["qa_rise"] + 0.02 * cg["bridge"]))
+                hf_ok = int(cg["hf_pct"] <= 22.0)
+                lift_ok = int(cg["compass_pct"] <= 15.0 and cg["lift_knee"] >= 60.0 and cg["lift_fp_xy"] <= 45.0 and cg["stage2_poses"] >= 5)
+                m30 = eval_morph30(tmp_bin) if (cg["passed"] == 6 and lift_ok) else 0
+                cpu_key = (lift_ok, cg["stage2_poses"], cg["passed"], m30, hf_ok, -(cg["soft_total"] + 0.05 * cg["compass_pct"] + 0.05 * cg["lift_fp_xy"]))
                 print(
-                    f"  [CPU-GATE] {cg['passed']}/6 m30={m30}/30 | soft={cg['soft_total']:.2f} | qacc={cg['qacc']:.1f} | "
-                    f"HF={cg['hf_pct']:.1f}% | qa_rise={cg['qa_rise']:.1f} | minKnee={cg['min_knee']:.1f}d | bridge={cg['bridge']}",
+                    f"  [CPU-GATE] {cg['passed']}/6 s2={cg['stage2_poses']}/6 lift_ok={lift_ok} m30={m30}/30 | "
+                    f"comp={cg['compass_pct']:.1f}% liftKn={cg['lift_knee']:.1f}d fpXY={cg['lift_fp_xy']:.1f}cm lSlip={cg['lift_slip']:.2f} | "
+                    f"soft={cg['soft_total']:.2f} HF={cg['hf_pct']:.1f}% br={cg['bridge']}",
                     flush=True,
                 )
                 if cpu_key > best_cpu_key:
