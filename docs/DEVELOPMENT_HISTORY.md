@@ -275,3 +275,15 @@
   - **Run (`3.4 m/s`)**: `ic_knee_mean` `22.5° -> 10.0°`, `ic_knee_diff` `0.6°`, `step_len_asym` `9.0% -> 1.1%`, `full=40.5%` (CMU `40.8%`), `heelOnly=11.8%` (CMU `12.0%`).
 - **Wired Across All Viewers & Evals**: Updated `view_amp_autonomous.bat`, `eval_amp.py`, `audit_biomechanics.py`, `audit_naturalness.py`, `eval_2v2_sports_match.py`, `eval_baseball_live_play.py`, `eval_getup_recovery.py`, and `.gitignore`.
 - **Modified files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/view_amp_autonomous.bat`, `phc_motion_sim/train/{eval_amp.py,audit_biomechanics.py,audit_naturalness.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,eval_getup_recovery.py}`, `phc_motion_sim/train/checkpoints/{champion_amp.json,amp_auto_r15/*}`.
+
+
+### 2026-12-17 (21:58 JST) — Fixed Zero-Bridge Get-Up Collapse (`min=0.0` Reward Dead-Zone + Floor-Camping + Supine Spotter Pull) & Added 3-Strike Circuit Breaker
+- **Root Cause Diagnosis (Rounds 9–55 `0/6` `pz=0.10–0.17m` Collapse)**:
+  1. Subtractive penalties (`pen_pike=5.0 + pen_bridge=7.1 + pen_sm`) exceeded `pos_rew * tempo_mult` for `pz > 0.35m`, creating a `clamp(..., min=0.0)` dead zone where standing with assist earned `rew=0.3` while lying flat at `pz=0.20m` earned `rew=78.8` (260x higher!).
+  2. `r_roll_off_back` paid `+0.85/step` while `pz < 0.42m` (floor-camping exploit), and `bridge_term` turned on abruptly at `assist_n <= 10.0` after the HoST spotter belt had already pulled face-up supine bodies upward.
+  3. `run_local_autonomous_loop.py` reset `getup_stalls=0` on every `GPU_STAGE1_ZEROBRIDGE` reject, causing 47 consecutive identical GPU retries.
+- **Verified Fixes**:
+  - `train_getup_human_gpu.py`: Switched to **DeepMimic/HoST multiplicative quality gating** (`pos_rew * tempo_mult * pike_mult * clean_mult`), zeroed floor-resting height reward (`pz - 0.24`, `head_z - 0.28`, `chest_z - 0.24`), replaced per-step `r_roll_off_back` with a ONE-TIME `+8.0` roll-off-back unlock bonus, gated HoST spotter assist to `(m6_pre < 0.25) | (pz_pre > 0.50)`, enabled `bridge_term` (`streak >= 10`) from step 0, and lowered `r_sole` foot-plant ramp to `pz = 0.32m` with stronger `r_stand`.
+  - **20M-Step GPU Smoke Verification (`getup_zerobridge_verify2`)**: Broke out of the `pz=0.10m` floor collapse immediately — achieved **zero bridge on Supine/Prone/LeftSide/AllFours (`br=0/0/0/0`, total=10)**, **`liftKn=114.8°`** (CMU `127°`), **`compass=2.5%`**, and **`qa_rise=58.5`** (half of `getup_auto_r03`'s `118.9`) up to deep-knee crouch (`pz=0.45m`) in just 5 minutes.
+  - `run_local_autonomous_loop.py`: Added `a0_fails` 3-strike circuit breaker (halts Track A after 3 consecutive `GPU_STAGE1_ZEROBRIDGE` failures instead of burning GPU electricity) and `--assist-end-frac 0.32`.
+- **Modified files**: `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/train/{train_getup_human_gpu.py,run_local_autonomous_loop.py}`.

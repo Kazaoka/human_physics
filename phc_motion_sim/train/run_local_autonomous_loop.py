@@ -143,10 +143,17 @@ def decide_getup_action(champ: dict, state: dict) -> tuple[str, str, dict]:
     qacc = float(champ.get("raw", {}).get("qacc", 999.0))
 
     if total_bridge > 5:
+        a0_fails = int(state.get("a0_fails", 0))
+        if a0_fails >= 3:
+            reason = (
+                f"Case A0 CIRCUIT BREAKER ({a0_fails} consecutive GPU_STAGE1_ZEROBRIDGE failures): "
+                f"Skipping Track A to avoid wasting GPU electricity; inspect train.log before resuming."
+            )
+            return "SKIP", reason, {}
         reason = (
-            f"Case A0 (Supine Bridge Detected: total_bridge={total_bridge} > 5): "
-            f"Training brand-new ZERO-BRIDGE Stage-1 on GPU (train_getup_human_gpu.py with DeepMimic/PHC Supine-Bridge Early Termination "
-            f"+ J-STAGE Roll->On-Elbow/On-Hand->Half-Kneel, 65M steps, seed={seed}) and packaging with Stage-2!"
+            f"Case A0 (Supine Bridge Detected: total_bridge={total_bridge} > 5, attempt {a0_fails+1}/3): "
+            f"Training brand-new ZERO-BRIDGE Stage-1 on GPU (train_getup_human_gpu.py with Step-0 Supine-Bridge Early Termination "
+            f"+ Anti-Camping J-STAGE Roll->On-Elbow/On-Hand->Half-Kneel, 65M steps, seed={seed}) and packaging with Stage-2!"
         )
         return "GPU_STAGE1_ZEROBRIDGE", reason, {"seed": seed, "timesteps": 65_000_000}
 
@@ -257,6 +264,10 @@ def main() -> None:
         print(f"  [Track A GetUp] {g_act}: {g_reason}", flush=True)
         print(f"  [Track B AMP]   {a_act}: {a_reason}", flush=True)
 
+        if g_act == "SKIP" and a_act == "SKIP":
+            print("  [Circuit Breaker / Converged] Both Track A and Track B are SKIP. Exiting cleanly!", flush=True)
+            break
+
         # ---- Execute Track A (Get-Up) + optional concurrent Track B (AMP) when Track A uses GPU ----
         base_g_bin = Path(champ_g["bin"])
         g_out_dir = CKPT_DIR / f"getup_auto_r{r_idx:02d}"
@@ -264,7 +275,10 @@ def main() -> None:
         amp_out_dir = CKPT_DIR / f"amp_auto_r{r_idx:02d}"
         amp_log = amp_out_dir / "train.log"
 
-        if g_act == "GPU_STAGE1_ZEROBRIDGE":
+        if g_act == "SKIP":
+            rc, dt = 0, 0.0
+            g_cand = Path("__skip__")
+        elif g_act == "GPU_STAGE1_ZEROBRIDGE":
             # Run Track B (Clinical Gait Walk/Jog/Run AMP ES) in parallel on CPU while GPU trains Zero-Bridge Stage-1!
             if a_act == "CPU_ES_AMP":
                 amp_out_dir.mkdir(parents=True, exist_ok=True)
@@ -287,7 +301,7 @@ def main() -> None:
                 "--num-envs", "2048",
                 "--timesteps", str(g_cfg["timesteps"]),
                 "--assist-start", "660.0",
-                "--assist-end-frac", "0.25",
+                "--assist-end-frac", "0.32",
                 "--rsi-start", "0.45",
                 "--rsi-end", "0.15",
                 "--std-start", "0.28",
@@ -373,13 +387,19 @@ def main() -> None:
             g_verdict = "ACCEPT" if acc else "REJECT"
             if acc:
                 state["getup_stalls"] = 0
+                state["a0_fails"] = 0
                 state["getup_sigma"] = max(0.0012, float(state["getup_sigma"]) * 0.88)
                 state["getup_lr"] = max(0.0004, float(state["getup_lr"]) * 0.88)
                 # Alternate Stage-1 <-> Stage-2 after each improvement to co-optimize both phases!
                 cur_st = str(g_cfg.get("target_stage", "stage2"))
                 state["getup_stage_turn"] = "stage2" if cur_st == "stage1" else "stage1"
             else:
-                if g_act in ("GPU_STAGE2_RETRAIN", "GPU_STAGE1_ZEROBRIDGE"):
+                if g_act == "GPU_STAGE1_ZEROBRIDGE":
+                    state["a0_fails"] = int(state.get("a0_fails", 0)) + 1
+                    state["getup_stalls"] = 0
+                    state["getup_sigma"] = 0.0026
+                    state["getup_stage_turn"] = "stage1"
+                elif g_act == "GPU_STAGE2_RETRAIN":
                     state["getup_stalls"] = 0
                     state["getup_sigma"] = 0.0026
                     state["getup_stage_turn"] = "stage1"

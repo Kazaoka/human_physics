@@ -113,6 +113,7 @@ class GpuHumanGetUpEnv:
         self.bridge_streak = torch.zeros(self.N, dtype=torch.int32, device=device)
         self.stage2_steps = torch.zeros(self.N, dtype=torch.int32, device=device)
         self.stage2_done = torch.zeros(self.N, dtype=torch.bool, device=device)
+        self.rolled_done = torch.ones(self.N, dtype=torch.bool, device=device)
         self.ep_rew = torch.zeros(self.N, dtype=torch.float32, device=device)
         self.ep_qacc_rise_sum = torch.zeros(self.N, dtype=torch.float32, device=device)
         self.ep_rise_cnt = torch.zeros(self.N, dtype=torch.int32, device=device)
@@ -270,6 +271,7 @@ class GpuHumanGetUpEnv:
         self.t_rise[idx] = torch.clamp((0.91 - zs) / 0.36, 0.80, 2.20)
         self.stage2_steps[idx] = torch.where(m_rsi, torch.full((k,), 4, dtype=torch.int32, device=self.device), torch.zeros(k, dtype=torch.int32, device=self.device))
         self.stage2_done[idx] = m_rsi
+        self.rolled_done[idx] = (~m_sup) | m_rsi
 
     @torch.no_grad()
     def get_obs(self) -> torch.Tensor:
@@ -303,7 +305,10 @@ class GpuHumanGetUpEnv:
             pz_pre = self.qpos[:, 2]
             cz_pre = self.site_xpos[:, self.chest_sid, 2]
             vz_pre = self.qvel[:, 2]
-            can_assist = (cz_pre >= pz_pre - 0.05) & (pz_pre < 0.90)
+            R_pre = quat_to_mat_batch(self.qpos[:, 3:7])
+            m6_pre = R_pre[:, 2, 0]
+            # Never pull a face-up supine body into a bridge: spotter belt activates ONLY after rolling off back (m6 < 0.25) or already elevated!
+            can_assist = (cz_pre >= pz_pre - 0.05) & (pz_pre < 0.90) & ((m6_pre < 0.25) | (pz_pre > 0.50))
             lift = torch.clamp((0.90 - pz_pre) / 0.25, 0.0, 1.0) * self.assist_n - 0.28 * self.assist_n * torch.clamp(vz_pre, -2.0, 2.0)
             lift = torch.clamp(lift, 0.0, self.assist_n)
             self.xfrc[:, self.chest_bid, 2] = torch.where(can_assist, lift, torch.zeros_like(pz_pre))
@@ -408,8 +413,8 @@ class GpuHumanGetUpEnv:
             * torch.exp(-500.0 * torch.clamp(l_ball_z - 0.022, min=0.0) ** 2)
             * torch.clamp((lf_flat - 0.72) / 0.25, 0.0, 1.0)
         )
-        rise_ramp = torch.clamp((pz - 0.42) / 0.24, 0.0, 1.0)
-        r_sole = rise_ramp * 1.45 * (rf_sole_ok + lf_sole_ok)
+        rise_ramp = torch.clamp((pz - 0.32) / 0.20, 0.0, 1.0)
+        r_sole = rise_ramp * 1.85 * (rf_sole_ok + lf_sole_ok)
         rf_tilt_pen = torch.clamp(0.93 - rf_flat, min=0.0)
         lf_tilt_pen = torch.clamp(0.93 - lf_flat, min=0.0)
         stand_ramp = torch.clamp((pz - 0.58) / 0.16, 0.0, 1.0)
@@ -469,11 +474,11 @@ class GpuHumanGetUpEnv:
         far_foot_pen = torch.clamp((min_f_xy - 0.44) / 0.30, 0.0, 1.0) * lift_mask
         pen_pike = 2.80 * pike_pen_val + 2.20 * far_foot_pen
 
-        # Core rising progress (strategy-agnostic)
-        r_head  = not_bridge * torch.clamp(head_z / 1.58, 0.0, 1.05)
-        r_chest = not_bridge * torch.clamp(chest_z / 1.25, 0.0, 1.05)
-        r_pelv  = not_bridge * not_inv * torch.clamp(pz / 0.88, 0.0, 1.05)
-        r_up    = not_bridge * not_inv * torch.clamp(up_z, min=0.0) * torch.clamp(pz / 0.88, 0.0, 1.0)
+        # Core rising progress (strictly 0.0 while lying flat on floor -> ZERO floor-camping reward!)
+        r_head  = not_bridge * torch.clamp((head_z - 0.28) / 1.30, 0.0, 1.05)
+        r_chest = not_bridge * torch.clamp((chest_z - 0.24) / 1.01, 0.0, 1.05)
+        r_pelv  = not_bridge * not_inv * torch.clamp((pz - 0.24) / 0.64, 0.0, 1.05)
+        r_up    = not_bridge * not_inv * torch.clamp(up_z, min=0.0) * torch.clamp((pz - 0.24) / 0.64, 0.0, 1.0)
 
         # Natural hand push-off support while low
         min_hz = torch.minimum(rh_z, lh_z)
@@ -508,8 +513,8 @@ class GpuHumanGetUpEnv:
         # Sequential Stage-2 Gate: 3x higher standing reward after genuine single-foot weight shift (smooth 0.30 -> 1.0 so exploration never stalls!)
         s2_gate = torch.where(self.stage2_done, torch.ones_like(pz), torch.full_like(pz, 0.30))
         r_stand = s2_gate * (
-            torch.where(is_standing, (2.00 + 2.50 * sole_both + 1.50 * knee_straight * (0.20 + 0.80 * sole_both)) * torch.exp(-0.9 * lv2) * torch.exp(-0.18 * av2), torch.zeros_like(pz))
-            + torch.where(is_tall_stand, 2.20 * torch.exp(-1.4 * lv2) * torch.exp(-0.22 * av2), torch.zeros_like(pz))
+            torch.where(is_standing, (4.50 + 3.50 * sole_both + 2.00 * knee_straight * (0.20 + 0.80 * sole_both)) * torch.exp(-0.9 * lv2) * torch.exp(-0.18 * av2), torch.zeros_like(pz))
+            + torch.where(is_tall_stand, 3.50 * torch.exp(-1.4 * lv2) * torch.exp(-0.22 * av2), torch.zeros_like(pz))
         )
 
         # Gentle Compliant Muscle Impedance (smooths PD spikes without paralyzing legs)
@@ -545,25 +550,27 @@ class GpuHumanGetUpEnv:
             + 0.02 * torch.clamp(av2 * 0.04, max=2.0)
         )
 
-        # DeepMimic/PHC Supine-Bridge Early Termination + J-STAGE Roll -> On-Elbow/On-Hand Shaping!
-        # Any supine back-bridge (face-up m6>0.30 with pelvis lifted pz>0.27m while chest<pz+0.12m) terminates!
-        bridge_hard = (m6 > 0.30) & (pz > 0.27) & (chest_z < pz + 0.12) & (up_z < 0.78)
+        # DeepMimic/PHC Supine-Bridge Early Termination (active from step 0 -> no sudden shock at assist<=10N!):
+        # Matches audit_getup_biomechanics.py bridge definition exactly; 10-step (0.20s) grace window allows dynamic rolling.
+        bridge_hard = (m6 > 0.35) & (pz > 0.28) & (chest_z < pz + 0.12) & (up_z < 0.75)
         self.bridge_streak = torch.where(bridge_hard, self.bridge_streak + 1, torch.zeros_like(self.bridge_streak))
-        bridge_term = (self.bridge_streak >= 4) & (self.assist_n <= 10.0)
+        bridge_term = self.bridge_streak >= 10
 
-        # J-STAGE Phase 1->2 Roll & On-Elbow/On-Hand reward: when low (pz < 0.42m), reward rolling off back (m6 < 0.2) + chest above pelvis!
-        low_zone = (pz < 0.42).float()
-        r_roll_off_back = low_zone * 0.85 * torch.clamp((0.35 - m6) / 0.70, 0.0, 1.0)
-        r_chest_lead = low_zone * 0.75 * torch.clamp((chest_z - pz - 0.05) / 0.20, 0.0, 1.0)
+        # J-STAGE Phase 1->2 Anti-Camping Roll & Chest-Lead:
+        # ONE-TIME +8.0 bonus when rolling off back (m6 < 0.10) from supine start (0.0 per-step floor-camping reward!).
+        just_rolled = (~self.rolled_done) & (m6 < 0.10)
+        self.rolled_done = self.rolled_done | just_rolled
+        r_roll_off_back = torch.where(just_rolled, torch.full_like(pz, 8.0), torch.zeros_like(pz))
+        r_chest_lead = ((pz > 0.24) & (pz < 0.65)).float() * not_bridge * 0.45 * torch.clamp((chest_z - pz - 0.06) / 0.20, 0.0, 1.0)
 
+        # DeepMimic/HoST Multiplicative Quality Gating: eliminates min=0.0 dead-zone so rising ALWAYS beats lying flat!
+        pike_mult = 0.45 + 0.55 * (1.0 - 0.60 * pike_pen_val) * (1.0 - 0.40 * far_foot_pen)
+        clean_mult = torch.exp(-0.22 * torch.clamp(pen_slip + pen_bang + pen_toe + pen_hyper, max=8.0)) * torch.exp(-0.25 * torch.clamp(pen_sm, max=6.0))
         pos_rew = (
-            0.65 * r_head + 0.45 * r_chest + 0.55 * r_pelv + 0.35 * r_up + r_pace
+            1.10 * r_head + 0.85 * r_chest + 1.25 * r_pelv + 0.70 * r_up + r_pace
             + r_halfkneel + r_sole * not_bridge + r_hand + r_roll_off_back + r_chest_lead + r_goal_yaw + r_com + r_stand
         )
-        rew = torch.clamp(
-            pos_rew * tempo_mult - pen_bridge - pen_pike - pen_toe - pen_bang - pen_slip - pen_hyper - pen_sm,
-            min=0.0,
-        )
+        rew = torch.clamp(pos_rew * tempo_mult * pike_mult * clean_mult - 0.25 * pen_bridge, min=0.0)
         rew = torch.where(finite & (~bridge_term), rew, torch.zeros_like(rew))
         self.ep_rew += rew
 
