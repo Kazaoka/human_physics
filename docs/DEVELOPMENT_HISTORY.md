@@ -265,3 +265,13 @@
   - Upgraded `audit_biomechanics.py`, `pareto_gate.py`, and `train_amp_cpu_es.py` with `ic_knee_mean <= 14°`, `ic_knee_diff <= 5°`, `step_len_asym <= 5%`, `knee_mean_diff <= 3°` (re-baselined `champion_amp.json` to `soft_total = 26.67` under the new clinical gate).
   - Enabled parallel CPU+GPU execution in `run_local_autonomous_loop.py` so Track B (Clinical Gait Walk/Jog/Run ES, 10 CPU workers) runs simultaneously with GPU Track A (Zero-Bridge Stage-1 Get-Up) during the 10-hour local session.
 - **Modified files**: `docs/BIOMECHANICS_REFERENCES.md`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/train/{audit_biomechanics.py,pareto_gate.py,train_amp_cpu_es.py,run_local_autonomous_loop.py,champion_amp.json}`.
+
+
+### 2026-12-17 (21:42 JST) — Promoted & Wired Clinical Gait Locomotion Champion `amp_auto_r15` (-74.4% Soft Penalty, Limp Eliminated)
+- **Autonomous Overnight/Daytime Result**: Track B (`train_amp_cpu_es.py` under Perry/J-STAGE clinical gait metrics) achieved **6 consecutive Pareto-Gate `ACCEPT` promotions** (`amp_es_v54` `26.67` -> `r09` `12.06` -> `r10` `9.98` -> `r11` `9.46` -> `r12` `8.07` -> `r13` `7.13` -> **`amp_auto_r15` `6.84`**, `-74.4%`), with `falls=0`, `morph=7/7`, `push=8/8`, and **ZERO `[ALERT]` regions**.
+- **Verified Clinical Gait Improvements (`amp_es_v54` -> `amp_auto_r15`)**:
+  - **Walk (`1.4 m/s`)**: `step_len_asym` `31.8% -> 2.2%`, `ic_knee_diff` `21.4° -> 1.1°`, `knee_mean_diff` `10.5° -> 0.5°`, `ic_knee_mean` `42.9° -> 18.4°`, `HeadYaw std=5.3°` (CMU `5.1°`), `ThoraxTwist=9.1°` (CMU `9.2°`), `HF=8.5%`.
+  - **Jog (`2.4 m/s`)**: `ic_knee_mean` `24.0° -> 10.1°`, `ic_knee_diff` `0.4°`, `step_len_asym` `18.1% -> 0.7%`, `ChestPitch=+14.1°` (CMU `+14.5°`).
+  - **Run (`3.4 m/s`)**: `ic_knee_mean` `22.5° -> 10.0°`, `ic_knee_diff` `0.6°`, `step_len_asym` `9.0% -> 1.1%`, `full=40.5%` (CMU `40.8%`), `heelOnly=11.8%` (CMU `12.0%`).
+- **Wired Across All Viewers & Evals**: Updated `view_amp_autonomous.bat`, `eval_amp.py`, `audit_biomechanics.py`, `audit_naturalness.py`, `eval_2v2_sports_match.py`, `eval_baseball_live_play.py`, `eval_getup_recovery.py`, and `.gitignore`.
+- **Modified files**: `.gitignore`, `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/view_amp_autonomous.bat`, `phc_motion_sim/train/{eval_amp.py,audit_biomechanics.py,audit_naturalness.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,eval_getup_recovery.py}`, `phc_motion_sim/train/checkpoints/{champion_amp.json,amp_auto_r15/*}`.
