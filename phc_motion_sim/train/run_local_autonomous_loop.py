@@ -158,8 +158,15 @@ def decide_getup_action(champ: dict, state: dict) -> tuple[str, str, dict]:
         return "GPU_STAGE1_ZEROBRIDGE", reason, {"seed": seed, "timesteps": 65_000_000}
 
     if stalls >= 3:
+        s2_fails = int(state.get("s2_gpu_fails", 0))
+        if s2_fails >= 2:
+            reason = (
+                f"Case A4 CIRCUIT BREAKER ({s2_fails} consecutive GPU_STAGE2_RETRAIN failures): "
+                f"Skipping Track A to avoid wasting GPU electricity; inspect logs before resuming."
+            )
+            return "SKIP", reason, {}
         reason = (
-            f"Case A4 (Both Stage-1 & Stage-2 ES stalled {stalls} rounds): Switching strategy to GPU Stage-2 Specialist Retrain "
+            f"Case A4 (Both Stage-1 & Stage-2 ES stalled {stalls} rounds, GPU attempt {s2_fails+1}/2): Switching strategy to GPU Stage-2 Specialist Retrain "
             f"(train_stage2_stand_gpu.py, 50M steps, seed={seed}) to escape local basin and package with stage1_policy.bin."
         )
         return "GPU_STAGE2_RETRAIN", reason, {"seed": seed, "timesteps": 50_000_000}
@@ -388,6 +395,7 @@ def main() -> None:
             if acc:
                 state["getup_stalls"] = 0
                 state["a0_fails"] = 0
+                state["s2_gpu_fails"] = 0
                 state["getup_sigma"] = max(0.0012, float(state["getup_sigma"]) * 0.88)
                 state["getup_lr"] = max(0.0004, float(state["getup_lr"]) * 0.88)
                 # Alternate Stage-1 <-> Stage-2 after each improvement to co-optimize both phases!
@@ -400,6 +408,7 @@ def main() -> None:
                     state["getup_sigma"] = 0.0026
                     state["getup_stage_turn"] = "stage1"
                 elif g_act == "GPU_STAGE2_RETRAIN":
+                    state["s2_gpu_fails"] = int(state.get("s2_gpu_fails", 0)) + 1
                     state["getup_stalls"] = 0
                     state["getup_sigma"] = 0.0026
                     state["getup_stage_turn"] = "stage1"
