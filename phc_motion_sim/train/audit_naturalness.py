@@ -45,6 +45,7 @@ from eval_getup_recovery import (
     infer_getw_staged,
     load_getw,
 )
+from muscle_biomech import compute_muscle_metrics_np
 
 # 3-point plantar landmarks matching phc_humanoid.xml (r_foot_geom pos=0.035 0 -0.026 size=0.082 0.044 0.024)
 HEEL_LOCAL = np.array([-0.047, 0.0, -0.050], dtype=np.float64)
@@ -202,6 +203,8 @@ def audit_getup_policy(model, data, getup_bin: Path | dict, verbose: bool = True
     if verbose:
         print(f"\n=== OBJECTIVE GET-UP NATURALNESS & CALMNESS AUDIT ({label_name}, obs={obs_dim}D) ===")
     all_sf, all_fs, all_pt, all_bg, all_sl, all_qa, all_rv, all_hf, all_pz, all_ek = [], [], [], [], [], [], [], [], [], []
+    all_met, all_fv, all_fat, all_tr, all_pu = [], [], [], [], []
+    all_lfz, all_ekm, all_ekh, all_spl, all_yaw = [], [], [], [], []
     passed = 0
     for pname, pit, rol, z0 in poses:
         mujoco.mj_resetData(model, data)
@@ -218,7 +221,9 @@ def audit_getup_policy(model, data, getup_bin: Path | dict, verbose: bool = True
         r_was_down = bool(prf[2] < 0.08)
         l_was_down = bool(plf[2] < 0.08)
         bangs = 0
-        sole_flats, full_soles, pitches, slips, qaccs, qvels = [], [], [], [], [], []
+        sole_flats, full_soles, pitches, slips, qaccs, qvels, taus = [], [], [], [], [], [], []
+        end_rks, end_lks, end_splits, end_yaws = [], [], [], []
+        max_low_fz = 0.0
         streak = 0
         stood_t = None
         g_state: dict = {"s2_cnt": 0, "in_s2": False, "steps": 0}
@@ -232,6 +237,7 @@ def audit_getup_policy(model, data, getup_bin: Path | dict, verbose: bool = True
                 mujoco.mj_step(model, data)
                 qaccs.append(float(np.mean(data.qacc[6:39] ** 2)))
             qvels.append(data.qvel[6:39].copy())
+            taus.append(data.actuator_force.copy())
 
             rf = data.site_xpos[sids[7]]
             lf = data.site_xpos[sids[9]]
@@ -253,6 +259,13 @@ def audit_getup_policy(model, data, getup_bin: Path | dict, verbose: bool = True
             prf = rf.copy(); plf = lf.copy()
 
             R = _quat_to_mat(data.qpos[3:7])
+            if pz_now < 0.55 and st >= 10:
+                max_low_fz = max(max_low_fz, float(rf[2]), float(lf[2]))
+            if st >= 275:
+                end_rks.append(float(np.rad2deg(data.qpos[7 + 22])))
+                end_lks.append(float(np.rad2deg(data.qpos[7 + 29])))
+                end_splits.append(abs(float(np.rad2deg(data.qpos[7 + 19] - data.qpos[7 + 26]))))
+                end_yaws.append(abs(float(np.rad2deg(np.arctan2(R[1, 0], R[0, 0])))))
             if pz_now > 0.76 and R[2, 2] > 0.85:
                 streak += 1
                 if streak == 20 and stood_t is None:
@@ -262,21 +275,31 @@ def audit_getup_policy(model, data, getup_bin: Path | dict, verbose: bool = True
 
         end_pz = float(data.qpos[2])
         end_kn = float(0.5 * (np.rad2deg(data.qpos[7 + 22]) + np.rad2deg(data.qpos[7 + 29])))
+        end_kn_min = float(min(np.mean(end_rks), np.mean(end_lks))) if end_rks else end_kn
+        end_kn_hyper = float(max(0.0, 2.5 - end_kn_min))
+        end_split = float(np.mean(end_splits)) if end_splits else 90.0
+        end_yaw_err = float(np.mean(end_yaws)) if end_yaws else 180.0
         sf = 100.0 * float(np.mean(sole_flats)) if sole_flats else 0.0
         fs = 100.0 * float(np.mean(full_soles)) if full_soles else 0.0
         pt = float(np.mean(pitches)) if pitches else 90.0
         sl = float(np.mean(slips)) if slips else 9.9
         qa = float(np.sqrt(np.mean(qaccs)))
         rv, hf, p9 = compute_flailing_metrics(np.asarray(qvels), CONTROL_DT)
+        mm = compute_muscle_metrics_np(np.asarray(taus), np.asarray(qvels), CONTROL_DT)
         ok = stood_t is not None and end_pz > 0.76
         passed += int(ok)
         all_sf.append(sf); all_fs.append(fs); all_pt.append(pt); all_bg.append(bangs)
         all_sl.append(sl); all_qa.append(qa); all_rv.append(rv); all_hf.append(hf)
         all_pz.append(end_pz); all_ek.append(end_kn)
+        all_met.append(mm["metabolic_w_kg"]); all_fv.append(mm["fv_excess"])
+        all_fat.append(mm["fatigue_cubic"]); all_tr.append(mm["torque_rate"]); all_pu.append(mm["peak_util"])
+        all_lfz.append(max_low_fz); all_ekm.append(end_kn_min); all_ekh.append(end_kn_hyper)
+        all_spl.append(end_split); all_yaw.append(end_yaw_err)
         if verbose:
             print(
                 f"  {pname:14s} | {'PASS' if ok else 'FAIL'} | flat={sf:4.1f}% full={fs:4.1f}% tilt={pt:4.1f}d | "
-                f"bangs={bangs:2d} slip={sl:.2f} | qacc={qa:5.1f} rev={rv:.2f}/s HF={hf:4.1f}% p95v={p9:4.1f} | pz={end_pz:.2f}m kn={end_kn:4.1f}d"
+                f"bangs={bangs:2d} slip={sl:.2f} | qacc={qa:5.1f} rev={rv:.2f}/s HF={hf:4.1f}% | "
+                f"lowFz={max_low_fz:.2f}m knMin={end_kn_min:+4.1f}d split={end_split:4.1f}d yawE={end_yaw_err:5.1f}d | FV={mm['peak_util']:.2f}x"
             )
 
     s = dict(
@@ -284,12 +307,20 @@ def audit_getup_policy(model, data, getup_bin: Path | dict, verbose: bool = True
         foot_tilt=float(np.mean(all_pt)), bangs=float(np.mean(all_bg)), slip=float(np.mean(all_sl)),
         qacc=float(np.mean(all_qa)), rev_hz=float(np.mean(all_rv)), hf_pct=float(np.mean(all_hf)),
         end_pz=float(np.mean(all_pz)), end_knee=float(np.mean(all_ek)),
+        metabolic_w_kg=float(np.mean(all_met)), fv_excess=float(np.mean(all_fv)),
+        fatigue_cubic=float(np.mean(all_fat)), torque_rate=float(np.mean(all_tr)),
+        peak_util=float(np.mean(all_pu)),
+        max_low_foot_z=float(max(all_lfz)), mean_low_foot_z=float(np.mean(all_lfz)),
+        min_end_knee=float(min(all_ekm)), end_knee_hyper=float(np.mean(all_ekh)),
+        max_end_hip_split=float(max(all_spl)), end_hip_split=float(np.mean(all_spl)),
+        yaw_err_deg=float(np.mean(all_yaw)), max_yaw_err_deg=float(max(all_yaw)),
     )
     if verbose:
         print(
-        f"--> GET-UP SUMMARY: {passed}/6 | flat={s['sole_flat']:.1f}% full_sole={s['full_sole']:.1f}% tilt={s['foot_tilt']:.1f}d | "
-        f"bangs={s['bangs']:.1f} slip={s['slip']:.2f} | qacc={s['qacc']:.1f} (<=65) rev={s['rev_hz']:.2f}/s (<=1.2) HF={s['hf_pct']:.1f}% (<=15%) | pz={s['end_pz']:.2f}m kn={s['end_knee']:.1f}d"
-    )
+            f"--> GET-UP SUMMARY: {passed}/6 | flat={s['sole_flat']:.1f}% full_sole={s['full_sole']:.1f}% tilt={s['foot_tilt']:.1f}d | "
+            f"bangs={s['bangs']:.1f} slip={s['slip']:.2f} | qacc={s['qacc']:.1f} (<=65) rev={s['rev_hz']:.2f}/s HF={s['hf_pct']:.1f}% | "
+            f"lowFzMax={s['max_low_foot_z']:.2f}m knMin={s['min_end_knee']:+.1f}d splitMax={s['max_end_hip_split']:.1f}d yawE={s['yaw_err_deg']:.1f}d"
+        )
     return s
 
 
@@ -396,8 +427,8 @@ def main() -> None:
 
     audit_real_mocap(model, data, root)
 
-    gb = args.getup_bin or (root / "train" / "checkpoints" / "getup_auto_r03" / "getup_policy.bin")
-    ab = args.amp_bin or (root / "train" / "checkpoints" / "amp_auto_r15" / "amp_policy.bin")
+    gb = args.getup_bin or (root / "train" / "checkpoints" / "getup_muscle_es_v2" / "getup_policy.bin")
+    ab = args.amp_bin or (root / "train" / "checkpoints" / "amp_muscle_es_v3" / "amp_policy.bin")
     if gb.exists():
         audit_getup_policy(model, data, gb)
     if ab.exists():

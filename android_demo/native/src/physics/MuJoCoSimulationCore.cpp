@@ -1,0 +1,1605 @@
+#include "physics/MuJoCoSimulationCore.h"
+
+#include <android/log.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <sstream>
+#include <string>
+
+#define HPD_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "HPD", __VA_ARGS__)
+#define HPD_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "HPD", __VA_ARGS__)
+
+namespace hpd {
+
+namespace {
+
+constexpr float kControlDt = 0.02f;
+constexpr float kPhysicsDt = 0.005f;
+constexpr int kPhysicsSubsteps = 4;
+constexpr float kMuscleAlpha = 0.125f;
+
+// Exact ACT_SCALE from phc_motion_sim/train/eval_amp.py
+constexpr float kActScale[33] = {
+    1.0f, 1.1f, 0.75f, 1.0f, 0.95f, 0.70f, 1.3f, 0.9f, 0.75f,
+    2.8f, 2.5f, 2.0f, 2.6f, 1.3f, 2.8f, 2.5f, 2.0f, 2.6f, 1.3f,
+    2.2f, 1.1f, 1.0f, 2.6f, 1.1f, 0.65f, 1.0f,
+    2.2f, 1.1f, 1.0f, 2.6f, 1.1f, 0.65f, 1.0f,
+};
+
+// Exact bone & site names matching phc_humanoid.xml
+const char* kBoneNames[kBoneCount] = {
+    "pelvis", "abdomen", "chest", "head",
+    "r_upper_arm", "r_forearm", "r_hand",
+    "l_upper_arm", "l_forearm", "l_hand",
+    "r_thigh", "r_shin", "r_foot",
+    "l_thigh", "l_shin", "l_foot",
+};
+
+const char* kSiteNames[10] = {
+    "head_site", "chest_site",
+    "r_elbow_site", "r_hand_site",
+    "l_elbow_site", "l_hand_site",
+    "r_knee_site", "r_foot_site",
+    "l_knee_site", "l_foot_site",
+};
+
+// Right-handed basis change:
+//   MuJoCo world: (+X fwd, +Y left, +Z up)
+//   Vulkan world: (+Z fwd, +X left, +Y up)
+//   C = [[0,1,0],[0,0,1],[1,0,0]], det(C) = +1
+inline Vec3 M2V(double mx, double my, double mz) {
+    return {static_cast<float>(my), static_cast<float>(mz), static_cast<float>(mx)};
+}
+inline Vec3 V2M(const Vec3& v) {
+    return {v.z, v.x, v.y};
+}
+
+Mat4 MuJoCoBodyToVulkanMat4(const double xpos[3], const double xmat[9]) {
+    // R_v = C * R_m * C^T
+    // Row 0 of C = row 1 of R_m; Row 1 of C = row 2 of R_m; Row 2 of C = row 0 of R_m
+    // Same permutation on columns!
+    const int p[3] = {1, 2, 0};
+    Mat4 out = Mat4::identity();
+    for (int col = 0; col < 3; ++col) {
+        for (int row = 0; row < 3; ++row) {
+            out.m[col * 4 + row] = static_cast<float>(xmat[p[row] * 3 + p[col]]);
+        }
+    }
+    out.m[12] = static_cast<float>(xpos[1]);
+    out.m[13] = static_cast<float>(xpos[2]);
+    out.m[14] = static_cast<float>(xpos[0]);
+    return out;
+}
+
+void QuatToMat3(const double q[4], double m[9]) {
+    const double w = q[0], x = q[1], y = q[2], z = q[3];
+    m[0] = 1.0 - 2.0 * (y * y + z * z);
+    m[1] = 2.0 * (x * y - z * w);
+    m[2] = 2.0 * (x * z + y * w);
+    m[3] = 2.0 * (x * y + z * w);
+    m[4] = 1.0 - 2.0 * (x * x + z * z);
+    m[5] = 2.0 * (y * z - x * w);
+    m[6] = 2.0 * (x * z - y * w);
+    m[7] = 2.0 * (y * z + x * w);
+    m[8] = 1.0 - 2.0 * (x * x + y * y);
+}
+
+void QuatRotate(const double q[4], const double v[3], double out[3]) {
+    const double qw = q[0], qx = q[1], qy = q[2], qz = q[3];
+    const double tx = 2.0 * (qy * v[2] - qz * v[1]);
+    const double ty = 2.0 * (qz * v[0] - qx * v[2]);
+    const double tz = 2.0 * (qx * v[1] - qy * v[0]);
+    out[0] = v[0] + qw * tx + (qy * tz - qz * ty);
+    out[1] = v[1] + qw * ty + (qz * tx - qx * tz);
+    out[2] = v[2] + qw * tz + (qx * ty - qy * tx);
+}
+
+inline void W2H(double ch, double sh, const double v[3], float* out) {
+    out[0] = static_cast<float>(ch * v[0] + sh * v[1]);
+    out[1] = static_cast<float>(-sh * v[0] + ch * v[1]);
+    out[2] = static_cast<float>(v[2]);
+}
+
+float WrapAngle(float a) {
+    while (a > kPi) a -= 2.0f * kPi;
+    while (a < -kPi) a += 2.0f * kPi;
+    return a;
+}
+
+struct BodyArchetype {
+    float heightScale;
+    float widthScale;
+    float r, g, b;
+};
+
+// 6 verified human body archetypes (42 kg Petite .. 90 kg Tall & Broad; 6/6 walk, run, & get-up verified in MuJoCo 4.1.0)
+constexpr BodyArchetype kArchetypes[6] = {
+    {1.00f, 1.00f, 0.30f, 0.50f, 0.78f}, // Standard (steel blue)
+    {1.10f, 0.88f, 0.32f, 0.72f, 0.52f}, // Tall & Lean (sage green)
+    {0.88f, 0.88f, 0.82f, 0.44f, 0.48f}, // Petite (coral rose)
+    {1.04f, 1.08f, 0.84f, 0.64f, 0.28f}, // Athletic (warm amber)
+    {0.92f, 1.18f, 0.58f, 0.44f, 0.80f}, // Stocky (slate violet)
+    {1.10f, 1.15f, 0.26f, 0.68f, 0.74f}, // Tall & Broad (teal)
+};
+
+std::string BuildAgentXmlBody(int idx) {
+    const BodyArchetype& ar = kArchetypes[idx % 6];
+    const double hS = ar.heightScale;
+    const double wS = ar.widthScale;
+    const double rS = 0.5 * (hS + wS);
+    const double fS = hS * hS * wS * wS; // proportional damping/armature scaling
+
+    char p[16];
+    std::snprintf(p, sizeof(p), "a%d_", idx);
+    std::ostringstream ss;
+    // Spread 32 spawn slots cleanly on a grid (parked far away when inactive)
+    const double px = 60.0 + (idx % 8) * 4.0;
+    const double py = 60.0 + (idx / 8) * 4.0;
+    const double pz = 0.95 * hS;
+    const double dampPelvis = 2.0 * fS;
+    const double dampChest  = 1.8 * fS;
+    const double dampNeck   = 1.0 * fS;
+    const double dampSh     = 0.8 * fS;
+    const double dampShZ    = 0.6 * fS;
+    const double dampElb    = 0.5 * fS;
+    const double dampWrist  = 0.4 * fS;
+    const double dampHipY   = 1.5 * fS;
+    const double dampHipX   = 1.2 * fS;
+    const double dampHipZ   = 1.0 * fS;
+    const double dampKnee   = 1.0 * fS;
+    const double dampAnkY   = 0.6 * fS;
+    const double dampAnkX   = 0.5 * fS;
+    const double dampToe    = 0.35 * fS;
+    const double armJoint   = 0.015 * fS;
+
+    ss.precision(4);
+    ss << std::fixed;
+    ss << "<body name='" << p << "pelvis' pos='" << px << " " << py << " " << pz << "' sleep='init'>\n"
+       << "  <freejoint name='" << p << "root'/>\n"
+       << "  <geom type='capsule' fromto='0 " << (-0.095*wS) << " 0 0 " << (0.095*wS) << " 0' size='" << (0.088*wS) << "' density='1050'/>\n"
+       << "  <site name='" << p << "pelvis_site' pos='0 0 0' size='0.02'/>\n"
+       << "  <body name='" << p << "abdomen' pos='0 0 " << (0.10*hS) << "'>\n"
+       << "    <joint name='" << p << "abdomen_z' type='hinge' axis='0 0 1' range='-55 55' armature='" << armJoint << "' damping='" << dampPelvis << "'/>\n"
+       << "    <joint name='" << p << "abdomen_y' type='hinge' axis='0 1 0' range='-45 65' armature='" << armJoint << "' damping='" << dampPelvis << "'/>\n"
+       << "    <joint name='" << p << "abdomen_x' type='hinge' axis='1 0 0' range='-40 40' armature='" << armJoint << "' damping='" << dampPelvis << "'/>\n"
+       << "    <geom type='capsule' fromto='0 0 " << (0.01*hS) << " 0 0 " << (0.15*hS) << "' size='" << (0.092*wS) << "' density='1000'/>\n"
+       << "    <body name='" << p << "chest' pos='0 0 " << (0.17*hS) << "'>\n"
+       << "      <joint name='" << p << "chest_z' type='hinge' axis='0 0 1' range='-55 55' armature='" << armJoint << "' damping='" << dampChest << "'/>\n"
+       << "      <joint name='" << p << "chest_y' type='hinge' axis='0 1 0' range='-35 55' armature='" << armJoint << "' damping='" << dampChest << "'/>\n"
+       << "      <joint name='" << p << "chest_x' type='hinge' axis='1 0 0' range='-35 35' armature='" << armJoint << "' damping='" << dampChest << "'/>\n"
+       << "      <geom type='capsule' fromto='0 " << (-0.105*wS) << " " << (0.13*hS) << " 0 " << (0.105*wS) << " " << (0.13*hS) << "' size='" << (0.102*wS) << "' density='1000'/>\n"
+       << "      <site name='" << p << "chest_site' pos='0 0 " << (0.14*hS) << "' size='0.02'/>\n"
+       << "      <body name='" << p << "head' pos='0 0 " << (0.27*hS) << "'>\n"
+       << "        <joint name='" << p << "neck_z' type='hinge' axis='0 0 1' range='-75 75' armature='" << armJoint << "' damping='" << dampNeck << "'/>\n"
+       << "        <joint name='" << p << "neck_y' type='hinge' axis='0 1 0' range='-50 50' armature='" << armJoint << "' damping='" << dampNeck << "'/>\n"
+       << "        <joint name='" << p << "neck_x' type='hinge' axis='1 0 0' range='-40 40' armature='" << armJoint << "' damping='" << dampNeck << "'/>\n"
+       << "        <geom type='sphere' pos='0 0 " << (0.10*hS) << "' size='" << (0.095*rS) << "' density='1050'/>\n"
+       << "        <site name='" << p << "head_site' pos='0 0 " << (0.10*hS) << "' size='0.02'/>\n"
+       << "      </body>\n"
+       << "      <body name='" << p << "r_upper_arm' pos='0 " << (-0.195*wS) << " " << (0.19*hS) << "'>\n"
+       << "        <joint name='" << p << "r_shoulder_y' type='hinge' axis='0 1 0' range='-175 95' armature='" << armJoint << "' damping='" << dampSh << "'/>\n"
+       << "        <joint name='" << p << "r_shoulder_x' type='hinge' axis='1 0 0' range='-165 55' armature='" << armJoint << "' damping='" << dampSh << "'/>\n"
+       << "        <joint name='" << p << "r_shoulder_z' type='hinge' axis='0 0 1' range='-115 115' armature='" << armJoint << "' damping='" << dampShZ << "'/>\n"
+       << "        <geom type='capsule' fromto='0 0 0 0 0 " << (-0.29*hS) << "' size='" << (0.044*wS) << "' density='1000'/>\n"
+       << "        <body name='" << p << "r_forearm' pos='0 0 " << (-0.30*hS) << "'>\n"
+       << "          <joint name='" << p << "r_elbow' type='hinge' axis='0 1 0' range='-150 5' armature='" << armJoint << "' damping='" << dampElb << "'/>\n"
+       << "          <site name='" << p << "r_elbow_site' pos='0 0 0' size='0.018'/>\n"
+       << "          <geom type='capsule' fromto='0 0 0 0 0 " << (-0.25*hS) << "' size='" << (0.036*wS) << "' density='1000'/>\n"
+       << "          <body name='" << p << "r_hand' pos='0 0 " << (-0.26*hS) << "'>\n"
+       << "            <joint name='" << p << "r_wrist_y' type='hinge' axis='0 1 0' range='-75 75' armature='" << armJoint << "' damping='" << dampWrist << "'/>\n"
+       << "            <geom type='sphere' pos='0 0 " << (-0.04*hS) << "' size='" << (0.042*rS) << "' density='1000'/>\n"
+       << "            <site name='" << p << "r_hand_site' pos='0 0 " << (-0.05*hS) << "' size='0.02'/>\n"
+       << "          </body>\n"
+       << "        </body>\n"
+       << "      </body>\n"
+       << "      <body name='" << p << "l_upper_arm' pos='0 " << (0.195*wS) << " " << (0.19*hS) << "'>\n"
+       << "        <joint name='" << p << "l_shoulder_y' type='hinge' axis='0 1 0' range='-175 95' armature='" << armJoint << "' damping='" << dampSh << "'/>\n"
+       << "        <joint name='" << p << "l_shoulder_x' type='hinge' axis='1 0 0' range='-55 165' armature='" << armJoint << "' damping='" << dampSh << "'/>\n"
+       << "        <joint name='" << p << "l_shoulder_z' type='hinge' axis='0 0 1' range='-115 115' armature='" << armJoint << "' damping='" << dampShZ << "'/>\n"
+       << "        <geom type='capsule' fromto='0 0 0 0 0 " << (-0.29*hS) << "' size='" << (0.044*wS) << "' density='1000'/>\n"
+       << "        <body name='" << p << "l_forearm' pos='0 0 " << (-0.30*hS) << "'>\n"
+       << "          <joint name='" << p << "l_elbow' type='hinge' axis='0 1 0' range='-150 5' armature='" << armJoint << "' damping='" << dampElb << "'/>\n"
+       << "          <site name='" << p << "l_elbow_site' pos='0 0 0' size='0.018'/>\n"
+       << "          <geom type='capsule' fromto='0 0 0 0 0 " << (-0.25*hS) << "' size='" << (0.036*wS) << "' density='1000'/>\n"
+       << "          <body name='" << p << "l_hand' pos='0 0 " << (-0.26*hS) << "'>\n"
+       << "            <joint name='" << p << "l_wrist_y' type='hinge' axis='0 1 0' range='-75 75' armature='" << armJoint << "' damping='" << dampWrist << "'/>\n"
+       << "            <geom type='sphere' pos='0 0 " << (-0.04*hS) << "' size='" << (0.042*rS) << "' density='1000'/>\n"
+       << "            <site name='" << p << "l_hand_site' pos='0 0 " << (-0.05*hS) << "' size='0.02'/>\n"
+       << "          </body>\n"
+       << "        </body>\n"
+       << "      </body>\n"
+       << "    </body>\n"
+       << "  </body>\n"
+       << "  <body name='" << p << "r_thigh' pos='0 " << (-0.105*wS) << " " << (-0.04*hS) << "'>\n"
+       << "    <joint name='" << p << "r_hip_y' type='hinge' axis='0 1 0' range='-130 55' armature='" << armJoint << "' damping='" << dampHipY << "'/>\n"
+       << "    <joint name='" << p << "r_hip_x' type='hinge' axis='1 0 0' range='-65 40' armature='" << armJoint << "' damping='" << dampHipX << "'/>\n"
+       << "    <joint name='" << p << "r_hip_z' type='hinge' axis='0 0 1' range='-55 55' armature='" << armJoint << "' damping='" << dampHipZ << "'/>\n"
+       << "    <geom type='capsule' fromto='0 0 0 0 0 " << (-0.41*hS) << "' size='" << (0.068*wS) << "' density='1050'/>\n"
+       << "    <body name='" << p << "r_shin' pos='0 0 " << (-0.42*hS) << "'>\n"
+       << "      <joint name='" << p << "r_knee' type='hinge' axis='0 1 0' range='-3 150' armature='" << armJoint << "' damping='" << dampKnee << "'/>\n"
+       << "      <site name='" << p << "r_knee_site' pos='0 0 0' size='0.018'/>\n"
+       << "      <geom type='capsule' fromto='0 0 0 0 0 " << (-0.40*hS) << "' size='" << (0.050*wS) << "' density='1050'/>\n"
+       << "      <body name='" << p << "r_foot' pos='0 0 " << (-0.41*hS) << "'>\n"
+       << "        <joint name='" << p << "r_ankle_y' type='hinge' axis='0 1 0' range='-55 65' armature='" << armJoint << "' damping='" << dampAnkY << "'/>\n"
+       << "        <joint name='" << p << "r_ankle_x' type='hinge' axis='1 0 0' range='-35 35' armature='" << armJoint << "' damping='" << dampAnkX << "'/>\n"
+       << "        <geom type='box' pos='" << (0.035*hS) << " 0 " << (-0.026*hS) << "' size='" << (0.082*hS) << " " << (0.044*wS) << " " << (0.024*hS) << "' density='1100' solref='0.018 0.90' solimp='0.88 0.96 0.005'/>\n"
+       << "        <site name='" << p << "r_foot_site' pos='" << (0.035*hS) << " 0 " << (-0.048*hS) << "' size='0.018'/>\n"
+       << "        <body name='" << p << "r_toe' pos='" << (0.117*hS) << " 0 " << (-0.026*hS) << "'>\n"
+       << "          <joint name='" << p << "r_toe_y' type='hinge' axis='0 1 0' range='-65 30' armature='" << armJoint << "' damping='" << dampToe << "'/>\n"
+       << "          <geom type='box' pos='" << (0.032*hS) << " 0 0' size='" << (0.034*hS) << " " << (0.042*wS) << " " << (0.018*hS) << "' density='1000' solref='0.018 0.90' solimp='0.88 0.96 0.005'/>\n"
+       << "        </body>\n"
+       << "      </body>\n"
+       << "    </body>\n"
+       << "  </body>\n"
+       << "  <body name='" << p << "l_thigh' pos='0 " << (0.105*wS) << " " << (-0.04*hS) << "'>\n"
+       << "    <joint name='" << p << "l_hip_y' type='hinge' axis='0 1 0' range='-130 55' armature='" << armJoint << "' damping='" << dampHipY << "'/>\n"
+       << "    <joint name='" << p << "l_hip_x' type='hinge' axis='1 0 0' range='-40 65' armature='" << armJoint << "' damping='" << dampHipX << "'/>\n"
+       << "    <joint name='" << p << "l_hip_z' type='hinge' axis='0 0 1' range='-55 55' armature='" << armJoint << "' damping='" << dampHipZ << "'/>\n"
+       << "    <geom type='capsule' fromto='0 0 0 0 0 " << (-0.41*hS) << "' size='" << (0.068*wS) << "' density='1050'/>\n"
+       << "    <body name='" << p << "l_shin' pos='0 0 " << (-0.42*hS) << "'>\n"
+       << "      <joint name='" << p << "l_knee' type='hinge' axis='0 1 0' range='-3 150' armature='" << armJoint << "' damping='" << dampKnee << "'/>\n"
+       << "      <site name='" << p << "l_knee_site' pos='0 0 0' size='0.018'/>\n"
+       << "      <geom type='capsule' fromto='0 0 0 0 0 " << (-0.40*hS) << "' size='" << (0.050*wS) << "' density='1050'/>\n"
+       << "      <body name='" << p << "l_foot' pos='0 0 " << (-0.41*hS) << "'>\n"
+       << "        <joint name='" << p << "l_ankle_y' type='hinge' axis='0 1 0' range='-55 65' armature='" << armJoint << "' damping='" << dampAnkY << "'/>\n"
+       << "        <joint name='" << p << "l_ankle_x' type='hinge' axis='1 0 0' range='-35 35' armature='" << armJoint << "' damping='" << dampAnkX << "'/>\n"
+       << "        <geom type='box' pos='" << (0.035*hS) << " 0 " << (-0.026*hS) << "' size='" << (0.082*hS) << " " << (0.044*wS) << " " << (0.024*hS) << "' density='1100' solref='0.018 0.90' solimp='0.88 0.96 0.005'/>\n"
+       << "        <site name='" << p << "l_foot_site' pos='" << (0.035*hS) << " 0 " << (-0.048*hS) << "' size='0.018'/>\n"
+       << "        <body name='" << p << "l_toe' pos='" << (0.117*hS) << " 0 " << (-0.026*hS) << "'>\n"
+       << "          <joint name='" << p << "l_toe_y' type='hinge' axis='0 1 0' range='-65 30' armature='" << armJoint << "' damping='" << dampToe << "'/>\n"
+       << "          <geom type='box' pos='" << (0.032*hS) << " 0 0' size='" << (0.034*hS) << " " << (0.042*wS) << " " << (0.018*hS) << "' density='1000' solref='0.018 0.90' solimp='0.88 0.96 0.005'/>\n"
+       << "        </body>\n"
+       << "      </body>\n"
+       << "    </body>\n"
+       << "  </body>\n"
+       << "</body>\n";
+    return ss.str();
+}
+
+std::string BuildAgentXmlActuators(int idx) {
+    const BodyArchetype& ar = kArchetypes[idx % 6];
+    const double fS = static_cast<double>(ar.heightScale) * ar.heightScale * ar.widthScale * ar.widthScale;
+    char p[16];
+    std::snprintf(p, sizeof(p), "a%d_", idx);
+    struct ActSpec { const char* j; int kp; float kv; int f; };
+    const ActSpec specs[33] = {
+        {"abdomen_z",150,15.0f,160},{"abdomen_y",180,18.0f,200},{"abdomen_x",150,15.0f,160},
+        {"chest_z",130,13.0f,140},{"chest_y",150,15.0f,160},{"chest_x",130,13.0f,140},
+        {"neck_z",35,3.5f,45},{"neck_y",35,3.5f,45},{"neck_x",28,2.8f,35},
+        {"r_shoulder_y",75,7.5f,115},{"r_shoulder_x",75,7.5f,115},{"r_shoulder_z",60,6.0f,90},{"r_elbow",60,6.0f,85},{"r_wrist_y",20,2.0f,30},
+        {"l_shoulder_y",75,7.5f,115},{"l_shoulder_x",75,7.5f,115},{"l_shoulder_z",60,6.0f,90},{"l_elbow",60,6.0f,85},{"l_wrist_y",20,2.0f,30},
+        {"r_hip_y",200,20.0f,260},{"r_hip_x",150,15.0f,190},{"r_hip_z",110,11.0f,130},{"r_knee",180,18.0f,230},{"r_ankle_y",120,12.0f,160},{"r_ankle_x",60,6.0f,75},{"r_toe_y",22,2.2f,35},
+        {"l_hip_y",200,20.0f,260},{"l_hip_x",150,15.0f,190},{"l_hip_z",110,11.0f,130},{"l_knee",180,18.0f,230},{"l_ankle_y",120,12.0f,160},{"l_ankle_x",60,6.0f,75},{"l_toe_y",22,2.2f,35},
+    };
+    std::ostringstream ss;
+    ss.precision(2);
+    ss << std::fixed;
+    for (const auto& s : specs) {
+        const double kp = s.kp * fS;
+        const double kv = s.kv * fS;
+        const double fr = s.f * fS;
+        ss << "<position joint='" << p << s.j << "' kp='" << kp << "' kv='" << kv
+           << "' forcelimited='true' forcerange='-" << fr << " " << fr << "'/>\n";
+    }
+    return ss.str();
+}
+
+} // namespace
+
+MuJoCoSimulationCore::MuJoCoSimulationCore(AAssetManager* assets) {
+    if (assets) {
+        ampPolicy_.LoadFromAsset(assets, "policies/amp_policy.bin", "AMPW");
+        runPolicy_.LoadFromAsset(assets, "policies/run_policy.bin", "AMPW");
+        stopPolicy_.LoadFromAsset(assets, "policies/stop_policy.bin", "AMPW");
+        idlePolicy_.LoadFromAsset(assets, "policies/idle_policy.bin", "AMPW");
+        recoveryPolicy_.LoadFromAsset(assets, "policies/recovery_policy.bin", "AMPW");
+        impactPolicy_.LoadFromAsset(assets, "policies/impact_policy.bin", "AMPW");
+        getupPolicy_.LoadFromAsset(assets, "policies/getup_policy.bin", "GETW");
+        getupCrispPolicy_.LoadFromAsset(assets, "policies/getup_policy_crisp.bin", "GETW");
+        getupSubduedPolicy_.LoadFromAsset(assets, "policies/getup_policy_subdued.bin", "GETW");
+    }
+    if (!BuildMultiAgentScene()) {
+        HPD_LOGE("MuJoCoSimulationCore: BuildMultiAgentScene FAILED");
+        return;
+    }
+    // Activate 3 agents at startup with 3 distinct heights & builds!
+    ResetAgentPose(agents_[0],  0.35f, -1.05f, 0.922f * agents_[0].heightScale, 0.25f);
+    ResetAgentPose(agents_[1], -0.35f,  0.00f, 0.922f * agents_[1].heightScale, 0.0f);
+    ResetAgentPose(agents_[2],  0.45f,  1.05f, 0.922f * agents_[2].heightScale, -0.25f);
+    // Stagger initial look directions so they feel alive immediately
+    agents_[0].lookYawOffset =  0.62f; agents_[0].lookYawSmooth =  0.35f; agents_[0].lookTimer = 1.4f;
+    agents_[1].lookYawOffset = -0.58f; agents_[1].lookYawSmooth = -0.30f; agents_[1].lookTimer = 2.0f;
+    agents_[2].lookYawOffset =  0.20f; agents_[2].lookYawSmooth =  0.05f; agents_[2].lookTimer = 1.1f;
+    for (int i = 3; i < kMaxAgents; ++i) ParkAgent(agents_[i], i);
+    for (int i = 0; i < kMaxBalls; ++i) ParkBall(balls_[i], i);
+    // Update xpos/xquat to match parked qpos BEFORE sleeping so mj_kinematics1 sees zero mismatch!
+    mj_forward(m_, d_);
+    for (int i = 3; i < kMaxAgents; ++i) SleepTree(agents_[i].treeId);
+    for (int i = 0; i < kMaxBalls; ++i) SleepTree(balls_[i].treeId);
+    SyncSleepArrays();
+    HPD_LOGI("MuJoCo 4.1.0 initialized! nq=%ld nv=%ld nu=%ld ngeom=%ld (active=3/%d, awake=%ld/%ld nv_awake=%ld/%ld enbl=%d)",
+             static_cast<long>(m_->nq), static_cast<long>(m_->nv),
+             static_cast<long>(m_->nu), static_cast<long>(m_->ngeom), kMaxAgents,
+             static_cast<long>(d_->ntree_awake), static_cast<long>(m_->ntree),
+             static_cast<long>(d_->nv_awake), static_cast<long>(m_->nv),
+             (m_->opt.enableflags & mjENBL_SLEEP) ? 1 : 0);
+}
+
+MuJoCoSimulationCore::~MuJoCoSimulationCore() {
+    if (d_) { mj_deleteData(d_); d_ = nullptr; }
+    if (m_) { mj_deleteModel(m_); m_ = nullptr; }
+}
+
+float MuJoCoSimulationCore::NextRand01() {
+    rngState_ ^= rngState_ << 13;
+    rngState_ ^= rngState_ >> 17;
+    rngState_ ^= rngState_ << 5;
+    return static_cast<float>(rngState_ & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
+}
+
+void MuJoCoSimulationCore::EmitEvent(const Vec3& pos, const Vec3& normal, float impulse, int type) {
+    if (pendingEvents_.size() < 256) pendingEvents_.push_back({pos, normal, impulse, type});
+}
+
+bool MuJoCoSimulationCore::BuildMultiAgentScene() {
+    std::ostringstream xml;
+    xml << "<mujoco model='hpd_multi'>\n"
+        << "<compiler angle='degree' inertiafromgeom='true'/>\n"
+        << "<option timestep='0.005' integrator='implicitfast' iterations='32' solver='Newton' tolerance='1e-5' gravity='0 0 -9.81'><flag sleep='enable'/></option>\n"
+        << "<default>\n"
+        << "  <joint armature='0.015' damping='0.8' limited='true'/>\n"
+        << "  <geom conaffinity='1' condim='3' friction='1.0 0.01 0.001' margin='0.001'/>\n"
+        << "  <position ctrllimited='false'/>\n"
+        << "</default>\n"
+        << "<worldbody>\n"
+        << "  <geom name='floor' type='plane' size='40 40 0.1' condim='3' priority='1' friction='1.0 0.01 0.001'/>\n";
+    for (int i = 0; i < kMaxAgents; ++i) xml << BuildAgentXmlBody(i);
+    for (int i = 0; i < kMaxBalls; ++i) {
+        xml << "  <body name='ball" << i << "' pos='" << (40.0 + i * 2.0) << " 40 0.5' sleep='init'>\n"
+            << "    <freejoint name='ball" << i << "_j'/>\n"
+            << "    <geom type='sphere' size='0.145' mass='3.2' condim='3' friction='0.8 0.01 0.001' solref='0.015 0.65'/>\n"
+            << "  </body>\n";
+    }
+    xml << "</worldbody>\n<actuator>\n";
+    for (int i = 0; i < kMaxAgents; ++i) xml << BuildAgentXmlActuators(i);
+    xml << "</actuator>\n</mujoco>\n";
+
+    const std::string xmlStr = xml.str();
+    mjVFS vfs;
+    mj_defaultVFS(&vfs);
+    mj_addBufferVFS(&vfs, "scene.xml", xmlStr.data(), static_cast<int>(xmlStr.size()));
+    char err[512]{};
+    m_ = mj_loadXML("scene.xml", &vfs, err, sizeof(err));
+    mj_deleteVFS(&vfs);
+    if (!m_) {
+        HPD_LOGE("mj_loadXML error: %s", err);
+        return false;
+    }
+    d_ = mj_makeData(m_);
+
+    agents_.resize(kMaxAgents);
+    for (int i = 0; i < kMaxAgents; ++i) {
+        AgentSlot& a = agents_[i];
+        a.id = i + 1;
+        a.qposAdr = i * 40;
+        a.qvelAdr = i * 39;
+        a.actAdr = i * 33;
+        const BodyArchetype& ar = kArchetypes[i % 6];
+        a.heightScale = ar.heightScale;
+        a.widthScale = ar.widthScale;
+        a.shirtColor = {ar.r, ar.g, ar.b};
+        a.render.id = a.id;
+        a.render.heightScale = ar.heightScale;
+        a.render.widthScale = ar.widthScale;
+        a.render.shirtColor = a.shirtColor;
+        a.render.boneTransforms.assign(kBoneCount, Mat4::identity());
+        a.render.muscleActivations.assign(kBoneCount, 0.1f);
+        char nameBuf[64];
+        for (int b = 0; b < kBoneCount; ++b) {
+            std::snprintf(nameBuf, sizeof(nameBuf), "a%d_%s", i, kBoneNames[b]);
+            a.bodyIds[b] = mj_name2id(m_, mjOBJ_BODY, nameBuf);
+        }
+        for (int s = 0; s < kKpSites; ++s) {
+            std::snprintf(nameBuf, sizeof(nameBuf), "a%d_%s", i, kSiteNames[s]);
+            a.siteIds[s] = mj_name2id(m_, mjOBJ_SITE, nameBuf);
+        }
+        for (int j = 0; j < kActDim; ++j) {
+            a.maxForce[j] = static_cast<float>(std::fabs(m_->actuator_forcerange[(a.actAdr + j) * 2 + 1]));
+        }
+        // Collect all geom IDs in this agent's entire subtree (including r_toe/l_toe)
+        // so ParkAgent can disable contacts completely (eliminating phantom ncon!).
+        a.geomIds.clear();
+        const int rootBid = a.bodyIds[0];
+        a.treeId = (rootBid >= 0) ? m_->body_treeid[rootBid] : -1;
+        for (int b = 0; b < m_->nbody; ++b) {
+            if (m_->body_rootid[b] == rootBid) {
+                const int gadr = m_->body_geomadr[b];
+                const int gnum = m_->body_geomnum[b];
+                for (int g = gadr; g < gadr + gnum; ++g) {
+                    a.geomIds.push_back(g);
+                }
+            }
+        }
+    }
+
+    balls_.resize(kMaxBalls);
+    for (int i = 0; i < kMaxBalls; ++i) {
+        balls_[i].id = i + 1;
+        balls_[i].qposAdr = kMaxAgents * 40 + i * 7;
+        balls_[i].qvelAdr = kMaxAgents * 39 + i * 6;
+        char bname[32];
+        std::snprintf(bname, sizeof(bname), "ball%d", i);
+        const int bid = mj_name2id(m_, mjOBJ_BODY, bname);
+        if (bid >= 0 && m_->body_geomnum[bid] > 0) {
+            balls_[i].geomId = m_->body_geomadr[bid];
+            balls_[i].treeId = m_->body_treeid[bid];
+        }
+    }
+    return true;
+}
+
+void MuJoCoSimulationCore::WakeTree(int treeId, bool neverSleep) {
+    if (!m_ || !d_ || treeId < 0 || treeId >= m_->ntree) return;
+    if (neverSleep) {
+        m_->tree_sleep_policy[treeId] = mjSLEEP_NEVER;
+    }
+    constexpr int kAwakeVal = -(1 + mjMINAWAKE);
+    if (d_->tree_asleep[treeId] >= 0) {
+        // Safely unwind the full cyclic island list so no dangling sleep cycle remains
+        int cur = treeId;
+        for (int guard = 0; guard < m_->ntree && cur >= 0; ++guard) {
+            const int nxt = d_->tree_asleep[cur];
+            d_->tree_asleep[cur] = kAwakeVal;
+            if (nxt == treeId) break;
+            cur = nxt;
+        }
+    } else {
+        d_->tree_asleep[treeId] = kAwakeVal;
+    }
+}
+
+void MuJoCoSimulationCore::SleepTree(int treeId) {
+    if (!m_ || !d_ || treeId < 0 || treeId >= m_->ntree) return;
+    m_->tree_sleep_policy[treeId] = mjSLEEP_ALLOWED;
+    // Parked trees have zero contacts, zero qvel, zero forces -> safe 1-tree self-cycle!
+    const int dadr = m_->tree_dofadr[treeId];
+    const int dnum = m_->tree_dofnum[treeId];
+    const int badr = m_->tree_bodyadr[treeId];
+    const int bnum = m_->tree_bodynum[treeId];
+    if (dnum > 0) {
+        std::memset(d_->qvel + dadr, 0, static_cast<size_t>(dnum) * sizeof(mjtNum));
+        std::memset(d_->qacc + dadr, 0, static_cast<size_t>(dnum) * sizeof(mjtNum));
+        std::memset(d_->qfrc_applied + dadr, 0, static_cast<size_t>(dnum) * sizeof(mjtNum));
+        std::memset(d_->cdof_dot + 6 * dadr, 0, static_cast<size_t>(6 * dnum) * sizeof(mjtNum));
+    }
+    if (bnum > 0) {
+        std::memset(d_->xfrc_applied + 6 * badr, 0, static_cast<size_t>(6 * bnum) * sizeof(mjtNum));
+        std::memset(d_->cvel + 6 * badr, 0, static_cast<size_t>(6 * bnum) * sizeof(mjtNum));
+    }
+    if (d_->tree_asleep[treeId] >= 0) {
+        // Already in a sleep cycle -> unwind first so no neighbor points at us before self-cycling
+        WakeTree(treeId, false);
+    }
+    d_->tree_asleep[treeId] = treeId;
+    d_->tree_awake[treeId] = 0;
+}
+
+void MuJoCoSimulationCore::SyncSleepArrays() {
+    if (!m_ || !d_ || !(m_->opt.enableflags & mjENBL_SLEEP)) return;
+    const int ntree = m_->ntree;
+    const int nbody = m_->nbody;
+    const int nv = m_->nv;
+    int ntreeAwake = 0;
+    for (int i = 0; i < ntree; ++i) {
+        d_->tree_awake[i] = (d_->tree_asleep[i] < 0) ? 1 : 0;
+        ntreeAwake += d_->tree_awake[i];
+    }
+    d_->ntree_awake = ntreeAwake;
+    int nbodyAwake = 0;
+    int nparentAwake = 0;
+    for (int i = 0; i < nbody; ++i) {
+        const int tid = m_->body_treeid[i];
+        if (tid < 0) {
+            d_->body_awake[i] = (m_->body_mocapid[m_->body_rootid[i]] >= 0) ? mjS_AWAKE : mjS_STATIC;
+        } else {
+            d_->body_awake[i] = d_->tree_awake[tid] ? mjS_AWAKE : mjS_ASLEEP;
+        }
+        if (d_->body_awake[i] != mjS_ASLEEP) d_->body_awake_ind[nbodyAwake++] = i;
+        if (i && d_->body_awake[m_->body_parentid[i]] != mjS_ASLEEP) d_->parent_awake_ind[nparentAwake++] = i;
+    }
+    d_->nbody_awake = nbodyAwake;
+    d_->nparent_awake = nparentAwake;
+    int nvAwake = 0;
+    for (int i = 0; i < nv; ++i) {
+        const int bid = m_->dof_bodyid[i];
+        if (m_->body_treeid[bid] >= 0 && d_->body_awake[bid] == mjS_AWAKE) {
+            d_->dof_awake_ind[nvAwake++] = i;
+        }
+    }
+    d_->nv_awake = nvAwake;
+}
+
+void MuJoCoSimulationCore::ResetAgentPose(AgentSlot& a, float x, float y, float z, float yaw) {
+    a.active = true;
+    WakeTree(a.treeId, true);
+    a.inGetup = false;
+    a.getupVariant = 0;
+    a.getupRetryCount = 0;
+    a.getupTimer = 0.0f;
+    a.getupSwitchCount = 0;
+    a.getupYawShift = 0.0f;
+    a.gatherActive = false;
+    a.gatherTimer = 0.0f;
+    a.useRunPolicy = false;
+    a.runRampTimer = 0.0f;
+    a.behavior = AgentBehaviorState::IDLE_LOOK_AROUND;
+    a.stateTimer = 4.5f + NextRand01() * 4.0f;
+    a.stumbleTimer = 0.0f;
+    a.settleTimer = 1.0f;
+    a.lookTimer = 1.0f + NextRand01() * 2.2f;
+    a.lookYawOffset = (NextRand01() - 0.5f) * 1.1f;
+    a.lookPitchOffset = (NextRand01() - 0.5f) * 0.25f;
+    a.lookYawSmooth = 0.0f;
+    a.lookPitchSmooth = 0.0f;
+    a.targetSpeed = 1.25f + 0.55f * NextRand01();
+    a.targetYaw = yaw;
+    a.wanderGoalX = (NextRand01() - 0.5f) * 3.0f;
+    a.wanderGoalY = (NextRand01() - 0.5f) * 3.0f;
+    a.wanderTimer = 2.0f + NextRand01() * 3.0f;
+
+    // Re-enable collisions for this active agent
+    for (int g : a.geomIds) {
+        m_->geom_contype[g] = 1;
+        m_->geom_conaffinity[g] = 1;
+    }
+
+    std::memset(&d_->qpos[a.qposAdr], 0, 40 * sizeof(mjtNum));
+    std::memset(&d_->qvel[a.qvelAdr], 0, 39 * sizeof(mjtNum));
+    std::memset(&d_->ctrl[a.actAdr], 0, 33 * sizeof(mjtNum));
+    std::memset(a.prevAct, 0, sizeof(a.prevAct));
+    std::memset(a.filtAct, 0, sizeof(a.filtAct));
+
+    d_->qpos[a.qposAdr + 0] = x;
+    d_->qpos[a.qposAdr + 1] = y;
+    d_->qpos[a.qposAdr + 2] = z;
+    d_->qpos[a.qposAdr + 3] = std::cos(0.5f * yaw);
+    d_->qpos[a.qposAdr + 6] = std::sin(0.5f * yaw);
+    // Natural symmetric quiet-standing initial pose (zero forward velocity!)
+    d_->qpos[a.qposAdr + 7 + 19] = -0.02; // r_hip_y
+    d_->qpos[a.qposAdr + 7 + 26] = -0.02; // l_hip_y
+    d_->qpos[a.qposAdr + 7 + 20] = -0.03; // r_hip_x
+    d_->qpos[a.qposAdr + 7 + 27] =  0.03; // l_hip_x
+    d_->qpos[a.qposAdr + 7 + 22] =  0.04; // r_knee
+    d_->qpos[a.qposAdr + 7 + 29] =  0.04; // l_knee
+}
+
+void MuJoCoSimulationCore::ParkAgent(AgentSlot& a, int slotIdx) {
+    a.active = false;
+    // Disable collisions completely so parked agents generate ZERO contacts!
+    for (int g : a.geomIds) {
+        m_->geom_contype[g] = 0;
+        m_->geom_conaffinity[g] = 0;
+    }
+    std::memset(&d_->qpos[a.qposAdr], 0, 40 * sizeof(mjtNum));
+    std::memset(&d_->qvel[a.qvelAdr], 0, 39 * sizeof(mjtNum));
+    std::memset(&d_->ctrl[a.actAdr], 0, 33 * sizeof(mjtNum));
+    d_->qpos[a.qposAdr + 0] = 60.0 + (slotIdx % 8) * 4.0;
+    d_->qpos[a.qposAdr + 1] = 60.0 + (slotIdx / 8) * 4.0;
+    d_->qpos[a.qposAdr + 2] = 200.0;
+    d_->qpos[a.qposAdr + 3] = 1.0;
+    WakeTree(a.treeId, false); // keep awake until caller runs mj_kinematics + SleepTree!
+}
+
+void MuJoCoSimulationCore::ParkBall(BallSlot& b, int slotIdx) {
+    b.active = false;
+    b.life = 0.0f;
+    if (b.geomId >= 0) {
+        m_->geom_contype[b.geomId] = 0;
+        m_->geom_conaffinity[b.geomId] = 0;
+    }
+    std::memset(&d_->qvel[b.qvelAdr], 0, 6 * sizeof(mjtNum));
+    d_->qpos[b.qposAdr + 0] = 45.0 + slotIdx * 2.0;
+    d_->qpos[b.qposAdr + 1] = 45.0;
+    d_->qpos[b.qposAdr + 2] = 200.0;
+    d_->qpos[b.qposAdr + 3] = 1.0;
+    d_->qpos[b.qposAdr + 4] = 0.0;
+    d_->qpos[b.qposAdr + 5] = 0.0;
+    d_->qpos[b.qposAdr + 6] = 0.0;
+    WakeTree(b.treeId, false); // keep awake until caller runs mj_kinematics + SleepTree!
+}
+
+void MuJoCoSimulationCore::SpawnAgent(Vec3 position) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!m_ || !d_) return;
+    for (int i = 0; i < kMaxAgents; ++i) {
+        auto& a = agents_[i];
+        if (!a.active) {
+            Vec3 mp = V2M(position);
+            // If spawning near origin (e.g. [+] button), pick a clear spot on a spiral ring
+            // so newly spawned agents stand cleanly instead of piling onto (0, 0).
+            if (std::hypot(mp.x, mp.y) < 0.15f) {
+                bool found = false;
+                for (int attempt = 0; attempt < 48; ++attempt) {
+                    const float angle = (attempt * 2.3999632f) + (i * 0.7f);
+                    const float radius = 0.90f + 0.38f * std::sqrt(static_cast<float>(attempt));
+                    const float cx = std::cos(angle) * radius;
+                    const float cy = std::sin(angle) * radius;
+                    bool clear = true;
+                    for (const auto& other : agents_) {
+                        if (!other.active) continue;
+                        if (std::hypot(cx - static_cast<float>(d_->qpos[other.qposAdr + 0]),
+                                       cy - static_cast<float>(d_->qpos[other.qposAdr + 1])) < 0.92f) {
+                            clear = false;
+                            break;
+                        }
+                    }
+                    if (clear) {
+                        mp.x = cx;
+                        mp.y = cy;
+                        mp.z = 0.95f * a.heightScale;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    mp.x = (NextRand01() - 0.5f) * 3.6f;
+                    mp.y = (NextRand01() - 0.5f) * 3.6f;
+                    mp.z = 0.95f * a.heightScale;
+                }
+            }
+            const float spawnZ = std::max(0.922f * a.heightScale, mp.z);
+            ResetAgentPose(a, mp.x, mp.y, spawnZ, NextRand01() * 2.0f * kPi - kPi);
+            SyncSleepArrays();
+            mj_forward(m_, d_);
+            HPD_LOGI("MuJoCo spawned agent %d at (%.2f, %.2f, %.2f)", a.id, mp.x, mp.y, spawnZ);
+            return;
+        }
+    }
+}
+
+void MuJoCoSimulationCore::RemoveLastAgent() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!m_ || !d_) return;
+    int activeCount = 0;
+    for (const auto& a : agents_) if (a.active) activeCount++;
+    if (activeCount <= 1) return;
+    for (int i = kMaxAgents - 1; i >= 0; --i) {
+        if (agents_[i].active) {
+            ParkAgent(agents_[i], i);
+            SyncSleepArrays();
+            mj_kinematics(m_, d_);
+            SleepTree(agents_[i].treeId);
+            SyncSleepArrays();
+            mj_forward(m_, d_);
+            return;
+        }
+    }
+}
+
+void MuJoCoSimulationCore::SetGlobalTarget(Vec3 worldPos) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    // Keep ground-tap target inside the tighter visible camera stage (radius <= 2.50 m)
+    float tx = worldPos.x;
+    float tz = worldPos.z;
+    const float r = std::hypot(tx, tz);
+    constexpr float kMaxTargetRadius = 2.50f;
+    if (r > kMaxTargetRadius) {
+        const float s = kMaxTargetRadius / r;
+        tx *= s;
+        tz *= s;
+    }
+    targetActive_ = true;
+    targetPos_ = {tx, 0.0f, tz};
+    targetPulse_ = 0.0f;
+    // Trigger 3-stage eye-head-trunk orienting sequence on the target receiver!
+    for (auto& a : agents_) {
+        if (!a.active) continue;
+        if (lockedAgentId_ < 0 || a.id == lockedAgentId_) {
+            const Vec3 mg = V2M(targetPos_);
+            const float gx = mg.x - static_cast<float>(d_->qpos[a.qposAdr + 0]);
+            const float gy = mg.y - static_cast<float>(d_->qpos[a.qposAdr + 1]);
+            if (std::hypot(gx, gy) > 0.35f) {
+                a.orientGoalYaw = std::atan2(gy, gx);
+                a.orientActive = true;
+                a.orientTimer = 0.0f;
+                a.orientSpeedRamp = 0.0f;
+            }
+        }
+    }
+}
+
+void MuJoCoSimulationCore::ClearTarget() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    targetActive_ = false;
+}
+
+void MuJoCoSimulationCore::SetLockedAgent(int agentId) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    lockedAgentId_ = agentId;
+}
+
+void MuJoCoSimulationCore::ThrowBallAtAgent(int targetAgentId, Vec3 spawnPos, Vec3 initialVelocity) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!m_ || !d_) return;
+    (void)targetAgentId;
+    for (int i = 0; i < kMaxBalls; ++i) {
+        if (!balls_[i].active) {
+            auto& b = balls_[i];
+            b.active = true;
+            b.id = nextBallId_++;
+            b.life = 10.0f;
+            WakeTree(b.treeId, true);
+            SyncSleepArrays();
+            if (b.geomId >= 0) {
+                m_->geom_contype[b.geomId] = 1;
+                m_->geom_conaffinity[b.geomId] = 1;
+            }
+            const Vec3 mp = V2M(spawnPos);
+            const Vec3 mv = V2M(initialVelocity);
+            d_->qpos[b.qposAdr + 0] = mp.x;
+            d_->qpos[b.qposAdr + 1] = mp.y;
+            d_->qpos[b.qposAdr + 2] = mp.z;
+            d_->qpos[b.qposAdr + 3] = 1.0;
+            d_->qpos[b.qposAdr + 4] = 0.0;
+            d_->qpos[b.qposAdr + 5] = 0.0;
+            d_->qpos[b.qposAdr + 6] = 0.0;
+            d_->qvel[b.qvelAdr + 0] = mv.x;
+            d_->qvel[b.qvelAdr + 1] = mv.y;
+            d_->qvel[b.qvelAdr + 2] = mv.z;
+            d_->qvel[b.qvelAdr + 3] = NextRand01() * 12.0 - 6.0;
+            d_->qvel[b.qvelAdr + 4] = NextRand01() * 12.0 - 6.0;
+            d_->qvel[b.qvelAdr + 5] = NextRand01() * 12.0 - 6.0;
+            EmitEvent(spawnPos, initialVelocity.normalized({0.0f, 1.0f, 0.0f}), 0.8f, kParticleSpark);
+            return;
+        }
+    }
+    // LRU recycling when all 48 balls are active so throws never silently drop!
+    int oldestIdx = 0;
+    for (int i = 1; i < kMaxBalls; ++i) {
+        if (balls_[i].life < balls_[oldestIdx].life) oldestIdx = i;
+    }
+    {
+        auto& b = balls_[oldestIdx];
+        b.active = true;
+        b.id = nextBallId_++;
+        b.life = 10.0f;
+        WakeTree(b.treeId, true);
+        const Vec3 mp = V2M(spawnPos);
+        const Vec3 mv = V2M(initialVelocity);
+        d_->qpos[b.qposAdr + 0] = mp.x; d_->qpos[b.qposAdr + 1] = mp.y; d_->qpos[b.qposAdr + 2] = mp.z;
+        d_->qpos[b.qposAdr + 3] = 1.0;  d_->qpos[b.qposAdr + 4] = 0.0;  d_->qpos[b.qposAdr + 5] = 0.0; d_->qpos[b.qposAdr + 6] = 0.0;
+        d_->qvel[b.qvelAdr + 0] = mv.x; d_->qvel[b.qvelAdr + 1] = mv.y; d_->qvel[b.qvelAdr + 2] = mv.z;
+        d_->qvel[b.qvelAdr + 3] = NextRand01() * 12.0 - 6.0;
+        d_->qvel[b.qvelAdr + 4] = NextRand01() * 12.0 - 6.0;
+        d_->qvel[b.qvelAdr + 5] = NextRand01() * 12.0 - 6.0;
+        EmitEvent(spawnPos, initialVelocity.normalized({0.0f, 1.0f, 0.0f}), 0.8f, kParticleSpark);
+    }
+}
+
+void MuJoCoSimulationCore::TriggerFloorImpulse(Vec3 worldImpulse) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!m_ || !d_) return;
+    // Additive stacking on elastic 3-axis spring-floor (supports rapid 1/2/3-tap rhythms!)
+    floorVel_ += worldImpulse * 0.085f;
+    // Apply opposite inertial velocity kick directly to every active MuJoCo agent's root DOF
+    const Vec3 mi = V2M(worldImpulse);
+    for (auto& a : agents_) {
+        if (!a.active) continue;
+        d_->qvel[a.qvelAdr + 0] -= mi.x * 0.085;
+        d_->qvel[a.qvelAdr + 1] -= mi.y * 0.085;
+        d_->qvel[a.qvelAdr + 2] += std::fabs(mi.z) * 0.065;
+        if (worldImpulse.length() > 1.5f) {
+            a.hardImpact = true;
+            a.hardImpactTimer = 0.70f;
+            a.behavior = AgentBehaviorState::STUMBLE;
+            a.stumbleTimer = 0.45f;
+        }
+    }
+    EmitEvent({0.0f, 0.04f, 0.0f}, {0.0f, 1.0f, 0.0f}, clampf(worldImpulse.length() * 0.16f, 0.6f, 2.5f), kParticleDust);
+    HPD_LOGI("TriggerFloorImpulse world=(%.2f, %.2f, %.2f)", worldImpulse.x, worldImpulse.y, worldImpulse.z);
+}
+
+void MuJoCoSimulationCore::TriggerEarthquake(float intensity) {
+    const float c = clampf(intensity, 0.0f, 1.0f);
+    TriggerFloorImpulse({(NextRand01() - 0.5f) * 14.0f * c, 9.0f * c, (NextRand01() - 0.5f) * 14.0f * c});
+}
+
+void MuJoCoSimulationCore::SetFloorFriction(float friction) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    floorFriction_ = clampf(friction, 0.03f, 2.0f);
+    if (m_) {
+        m_->geom_friction[0] = floorFriction_;
+    }
+}
+
+void MuJoCoSimulationCore::SetGravityVector(Vec3 gravity) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    baseGravity_ = gravity;
+}
+
+void MuJoCoSimulationCore::GatherAllToCenter() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!m_ || !d_) return;
+    targetActive_ = false;
+    int activeCount = 0;
+    for (const auto& a : agents_) if (a.active) activeCount++;
+    int slot = 0;
+    for (auto& a : agents_) {
+        if (!a.active) continue;
+        float gx = 0.0f, gy = 0.0f;
+        if (activeCount > 1) {
+            if (slot < 6) {
+                const int ringN = std::min(activeCount, 6);
+                const float ang = (2.0f * kPi * slot) / ringN;
+                const float rad = (ringN == 2) ? 0.55f : 0.72f;
+                gx = std::cos(ang) * rad;
+                gy = std::sin(ang) * rad;
+            } else if (slot < 18) {
+                const int ringN = std::min(activeCount - 6, 12);
+                const float ang = (2.0f * kPi * (slot - 6)) / ringN + 0.25f;
+                gx = std::cos(ang) * 1.28f;
+                gy = std::sin(ang) * 1.28f;
+            } else {
+                const int ringN = std::max(1, activeCount - 18);
+                const float ang = (2.0f * kPi * (slot - 18)) / ringN + 0.12f;
+                gx = std::cos(ang) * 1.82f;
+                gy = std::sin(ang) * 1.82f;
+            }
+        }
+        slot++;
+        a.gatherActive = true;
+        a.gatherGoalX = gx;
+        a.gatherGoalY = gy;
+        a.gatherTimer = 9.0f;
+        a.runRampTimer = 0.0f;
+        if (!a.inGetup) {
+            const float curX = static_cast<float>(d_->qpos[a.qposAdr + 0]);
+            const float curY = static_cast<float>(d_->qpos[a.qposAdr + 1]);
+            if (std::hypot(gx - curX, gy - curY) > 0.35f) {
+                a.orientGoalYaw = std::atan2(gy - curY, gx - curX);
+                a.orientActive = true;
+                a.orientTimer = 0.0f;
+                a.orientSpeedRamp = 0.0f;
+                if (a.behavior == AgentBehaviorState::IDLE_LOOK_AROUND) {
+                    a.useRunPolicy = (runMode_ && runPolicy_.IsLoaded());
+                }
+            }
+        }
+    }
+    HPD_LOGI("GatherAllToCenter triggered for %d active agents (runMode=%d)", activeCount, runMode_ ? 1 : 0);
+}
+
+void MuJoCoSimulationCore::SetRunMode(bool enabled) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (runMode_ == enabled) return;
+    runMode_ = enabled;
+    for (auto& a : agents_) {
+        if (!a.active || a.inGetup) continue;
+        a.runRampTimer = 0.0f;
+        if (runMode_) {
+            if (runPolicy_.IsLoaded()) a.useRunPolicy = true;
+            a.behavior = AgentBehaviorState::WANDER_SLOW;
+            a.stateTimer = 8.0f;
+            a.orientActive = false;
+        } else {
+            // Decelerate smoothly via stopPolicy_ back to IDLE before resuming walkPolicy!
+            if (a.behavior == AgentBehaviorState::WANDER_SLOW ||
+                a.behavior == AgentBehaviorState::SOCIAL_AVOIDANCE ||
+                a.behavior == AgentBehaviorState::MOVE_TO_USER_TARGET) {
+                a.behavior = AgentBehaviorState::STUMBLE;
+                a.hardImpact = false;
+                a.stumbleTimer = 0.28f;
+                a.settleTimer = 1.4f;
+            }
+            a.useRunPolicy = false;
+        }
+    }
+    HPD_LOGI("RunMode set to %d", runMode_ ? 1 : 0);
+}
+
+void MuJoCoSimulationCore::OnResume() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stepAccum_ = 0.0f;
+    floorDisp_ = {};
+    floorVel_ = {};
+    quakeOffsetY_ = 0.0f;
+    quakeIntensity_ = 0.0f;
+    quakeTimer_ = 0.0f;
+    lastLogTime_ = static_cast<float>(simTime_);
+    HPD_LOGI("MuJoCoSimulationCore::OnResume clock/floor reset at simTime=%.2fs", simTime_);
+}
+
+void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
+    const double* pq = &d_->qpos[a.qposAdr];
+    const double* pv = &d_->qvel[a.qvelAdr];
+    double rot[9];
+    QuatToMat3(&pq[3], rot);
+    const double upZ = rot[8];
+    const double pz = pq[2];
+
+    const AgentBehaviorState prevBehavior = a.behavior;
+    // Physical state transitions (FALLEN / GETTING_UP / STUMBLE <-> IDLE_LOOK_AROUND)
+    // Measured COM-to-foot-midpoint error needed for both transition gating & IDLE balance
+    const int pelvisBid = a.bodyIds[0];
+    const double* com = &d_->subtree_com[pelvisBid * 3];
+    const double* rfPos = &d_->site_xpos[a.siteIds[7] * 3];
+    const double* lfPos = &d_->site_xpos[a.siteIds[9] * 3];
+    const double hLen = std::hypot(rot[0], rot[3]);
+    const double ch = (hLen > 1e-6) ? (rot[0] / hLen) : 1.0;
+    const double sh = (hLen > 1e-6) ? (rot[3] / hLen) : 0.0;
+    const double comDx = com[0] - 0.5 * (rfPos[0] + lfPos[0]);
+    const double comDy = com[1] - 0.5 * (rfPos[1] + lfPos[1]);
+    const double eFwd = comDx * ch + comDy * sh; // exact zero-bias equilibrium matching unified_settle_r1!
+    const double eLat = -comDx * sh + comDy * ch;
+    const double vFwd = pv[0] * ch + pv[1] * sh;
+    const double vLat = -pv[0] * sh + pv[1] * ch;
+    const double pTilt = rot[2] * ch + rot[5] * sh;
+    const double rTilt = -rot[2] * sh + rot[5] * ch;
+    const double footLat = std::fabs(-(rfPos[0] - lfPos[0]) * sh + (rfPos[1] - lfPos[1]) * ch);
+    const double footFwd = std::fabs( (rfPos[0] - lfPos[0]) * ch + (rfPos[1] - lfPos[1]) * sh);
+
+    const float hS = a.heightScale;
+    const float wS = a.widthScale;
+    const float invH = 1.0f / std::max(0.5f, hS);
+    const double eFwdN = eFwd * invH;
+    const double eLatN = eLat * invH;
+    const double vFwdN = vFwd * invH;
+    const double vLatN = vLat * invH;
+
+    if (!a.inGetup && (upZ < 0.55 || pz < 0.52 * hS)) {
+        a.inGetup = true;
+        a.hardImpact = false;
+        a.postGetup = false;
+        a.gatherActive = false;
+        a.getupTimer = 0.0f;
+        a.getupSwitchCount = 0;
+        a.getupYawShift = 0.0f;
+        a.behavior = AgentBehaviorState::FALLEN;
+        // Diverse pure-physics get-up per fall: 45% calm_v5, 25% crisp_r90, 30% subdued_v6
+        // On consecutive re-fall, automatically fall back to 50/50 calm_v5/crisp_r90 for guaranteed recovery!
+        if (a.getupRetryCount >= 1) {
+            a.getupVariant = (NextRand01() < 0.5f) ? 0 : 1;
+        } else {
+            const float u = NextRand01();
+            if (u < 0.45f) a.getupVariant = 0;
+            else if (u < 0.70f) a.getupVariant = 1;
+            else a.getupVariant = 2;
+        }
+        a.getupRetryCount++;
+    } else if (a.inGetup && upZ > 0.86 && pz > 0.82 * hS) {
+        a.inGetup = false;
+        a.getupTimer = 0.0f;
+        a.getupSwitchCount = 0;
+        a.getupYawShift = 0.0f;
+        // Post-getup wide split: recovery_r3 recoveryPolicy_ -> 24/24 exits, 32/32 kicks, 0.26s settle!
+        a.hardImpact = true;
+        a.postGetup = true;
+        a.hardImpactTimer = 1.60f;
+        a.behavior = AgentBehaviorState::STUMBLE;
+        a.stumbleTimer = 0.25f;
+        a.settleTimer = 1.6f;
+    } else if (a.inGetup) {
+        a.getupTimer += kControlDt;
+        // Stuck get-up rescue: if unable to stand after 4.0s, switch to a DIFFERENT policy variant
+        // and shift target roll yaw (pure physics — zero external force!) instead of looping endlessly.
+        if (a.getupTimer >= 4.0f) {
+            const int prevVar = a.getupVariant;
+            a.getupSwitchCount++;
+            if (a.getupSwitchCount >= 4) {
+                a.getupVariant = 1; // crisp_r90 highest recovery authority after prolonged struggle
+            } else {
+                a.getupVariant = (a.getupVariant + 1) % 3;
+            }
+            constexpr float kYawShifts[4] = {0.0f, 1.5708f, 3.14159f, -1.5708f};
+            a.getupYawShift = kYawShifts[a.getupSwitchCount % 4];
+            for (int j = 0; j < kActDim; ++j) {
+                a.prevAct[j] *= 0.25f;
+                a.filtAct[j] *= 0.25f;
+            }
+            a.getupTimer = 0.0f;
+            HPD_LOGI("GetUp stuck switch a%d: var %d->%d yawShift=%.0fd (#%d)",
+                     a.id, prevVar, a.getupVariant, a.getupYawShift * 57.2958f, a.getupSwitchCount);
+        }
+        a.behavior = (pz > 0.36 * hS || upZ > 0.45) ? AgentBehaviorState::GETTING_UP : AgentBehaviorState::FALLEN;
+    } else if (a.behavior == AgentBehaviorState::STUMBLE) {
+        a.stumbleTimer -= kControlDt;
+        const double hSpd = std::hypot(pv[0], pv[1]);
+        const double aSpd = std::hypot(pv[3], pv[4]);
+        const bool feetOk = (footLat <= 0.32 * wS && footFwd <= 0.22 * hS);
+        const bool comOk  = (std::fabs(eFwdN) <= 0.08 && std::fabs(eLatN) <= 0.08);
+        if (a.hardImpact) {
+            a.hardImpactTimer -= kControlDt;
+            // Keep recoveryPolicy_ active all the way until truly calm IDLE entry!
+        }
+        // Strict calm-settle exit
+        if (a.stumbleTimer <= 0.0f && upZ > 0.89 && pz > 0.82 * hS && hSpd < 0.25 && aSpd < 1.0 && feetOk && comOk) {
+            a.hardImpact = false;
+            a.postGetup = false;
+            a.getupRetryCount = 0;
+            a.behavior = AgentBehaviorState::IDLE_LOOK_AROUND;
+            a.stateTimer = runMode_ ? 0.25f : (7.0f + NextRand01() * 5.0f);
+            a.settleTimer = 1.4f;
+            a.crouch = 0.5f; // absorb residual COM sway with soft knees/hips before straightening!
+            a.useRunPolicy = (runMode_ && runPolicy_.IsLoaded());
+        }
+    } else if (std::hypot(pv[3], pv[4]) > 2.8 || upZ < 0.72) {
+        // Real hard impact (ball hit, heavy collision) -> engage impactPolicy_!
+        a.behavior = AgentBehaviorState::STUMBLE;
+        a.hardImpact = true;
+        a.hardImpactTimer = 0.85f;
+        a.stumbleTimer = 0.45f;
+    }
+    if (a.settleTimer > 0.0f) a.settleTimer = std::max(0.0f, a.settleTimer - kControlDt);
+
+    // 4-State Autonomous Calm Behavior FSM (IDLE_LOOK_AROUND / WANDER_SLOW / SOCIAL_AVOIDANCE / MOVE_TO_USER_TARGET)
+    const float curX = static_cast<float>(pq[0]);
+    const float curY = static_cast<float>(pq[1]);
+    float goalX = curX, goalY = curY;
+    float tgtSpd = 0.0f;
+
+    if (!a.inGetup && a.behavior != AgentBehaviorState::STUMBLE) {
+        const bool isTargetReceiver = targetActive_ && (lockedAgentId_ < 0 || a.id == lockedAgentId_);
+        if (a.gatherActive) {
+            a.gatherTimer -= kControlDt;
+            a.behavior = AgentBehaviorState::MOVE_TO_USER_TARGET;
+            goalX = a.gatherGoalX;
+            goalY = a.gatherGoalY;
+            const float dist = std::hypot(goalX - curX, goalY - curY);
+            if (dist < 0.36f || a.gatherTimer <= 0.0f) {
+                a.gatherActive = false;
+                a.behavior = AgentBehaviorState::STUMBLE;
+                a.hardImpact = false;
+                a.stumbleTimer = 0.25f;
+                a.stateTimer = 6.5f + NextRand01() * 4.5f;
+                a.settleTimer = 1.4f;
+                a.orientActive = false;
+                tgtSpd = 0.0f;
+            } else if (runMode_ && runPolicy_.IsLoaded()) {
+                a.useRunPolicy = true;
+                a.runRampTimer = std::min(1.0f, a.runRampTimer + kControlDt * 1.3f);
+                tgtSpd = 1.25f + 1.30f * a.runRampTimer;
+            } else {
+                tgtSpd = clampf(dist * 1.2f, 1.30f, 1.75f);
+            }
+        } else if (isTargetReceiver) {
+            a.behavior = AgentBehaviorState::MOVE_TO_USER_TARGET;
+            const Vec3 mg = V2M(targetPos_);
+            goalX = mg.x; goalY = mg.y;
+            const float dist = std::hypot(goalX - curX, goalY - curY);
+            if (dist < 0.30f) {
+                targetActive_ = false;
+                a.behavior = AgentBehaviorState::IDLE_LOOK_AROUND;
+                a.stateTimer = 4.5f + NextRand01() * 4.0f;
+                a.settleTimer = 1.2f;
+                tgtSpd = 0.0f;
+            } else if (runMode_ && runPolicy_.IsLoaded()) {
+                a.useRunPolicy = true;
+                a.runRampTimer = std::min(1.0f, a.runRampTimer + kControlDt * 1.2f);
+                tgtSpd = 1.25f + 1.40f * a.runRampTimer;
+            } else {
+                tgtSpd = clampf(dist * 1.1f, 1.35f, 1.85f);
+            }
+        } else if (runMode_ && runPolicy_.IsLoaded()) {
+            // Continuous circular jogging/running laps inside camera stage!
+            a.useRunPolicy = true;
+            a.behavior = AgentBehaviorState::WANDER_SLOW;
+            a.runRampTimer = std::min(1.0f, a.runRampTimer + kControlDt * 1.1f);
+            const float lapRadius = 1.55f + 0.22f * static_cast<float>(a.id % 3);
+            const float curAng = std::atan2(curY, curX);
+            const float lookAheadAng = curAng + 0.72f;
+            goalX = std::cos(lookAheadAng) * lapRadius;
+            goalY = std::sin(lookAheadAng) * lapRadius;
+            tgtSpd = 1.30f + (1.15f + 0.30f * static_cast<float>(a.id % 3)) * a.runRampTimer;
+        } else {
+            a.stateTimer -= kControlDt;
+            a.lookTimer -= kControlDt;
+            a.breathPhase += kControlDt * 1.45f;
+            if (a.lookTimer <= 0.0f) {
+                // Occasionally glance left/right/slightly up-down, or return straight ahead
+                if (NextRand01() < 0.25f) {
+                    a.lookYawOffset = 0.0f;
+                    a.lookPitchOffset = 0.0f;
+                } else {
+                    a.lookYawOffset = (NextRand01() - 0.5f) * 1.65f;   // +/- 47 deg clear gaze
+                    a.lookPitchOffset = (NextRand01() - 0.5f) * 0.40f; // +/- 11 deg
+                }
+                a.lookTimer = 1.4f + NextRand01() * 2.2f;
+            }
+            a.lookYawSmooth += (a.lookYawOffset - a.lookYawSmooth) * 0.12f;
+            a.lookPitchSmooth += (a.lookPitchOffset - a.lookPitchSmooth) * 0.12f;
+
+            if (a.behavior == AgentBehaviorState::MOVE_TO_USER_TARGET) {
+                a.behavior = AgentBehaviorState::IDLE_LOOK_AROUND;
+                a.stateTimer = 4.5f + NextRand01() * 4.0f;
+            }
+
+            if (a.behavior == AgentBehaviorState::IDLE_LOOK_AROUND) {
+                tgtSpd = 0.0f;
+                a.useRunPolicy = false;
+                if (a.stateTimer <= 0.0f) {
+                    if (NextRand01() < 0.28f) {
+                        a.behavior = AgentBehaviorState::WANDER_SLOW;
+                        // Tight visible stage bounds (r <= 1.75 m so nobody wanders out of view!)
+                        const float ang = NextRand01() * 2.0f * kPi;
+                        const float rad = 0.45f + 1.30f * std::sqrt(NextRand01());
+                        a.wanderGoalX = std::cos(ang) * rad;
+                        a.wanderGoalY = std::sin(ang) * rad;
+                        a.stateTimer = 2.8f + NextRand01() * 2.0f;
+                        // Trigger 3-stage eye-head-trunk orienting sequence toward the new wander goal
+                        a.orientGoalYaw = std::atan2(a.wanderGoalY - curY, a.wanderGoalX - curX);
+                        a.orientActive = true;
+                        a.orientTimer = 0.0f;
+                        a.orientSpeedRamp = 0.0f;
+                    } else {
+                        a.stateTimer = 6.5f + NextRand01() * 5.0f;
+                    }
+                }
+            } else {
+                // WANDER_SLOW (brief calm stroll inside tight stage boundary, then ALWAYS stop back to IDLE!)
+                const float rFromCenter = std::hypot(curX, curY);
+                if (rFromCenter > 2.00f) {
+                    a.wanderGoalX = (NextRand01() - 0.5f) * 1.0f;
+                    a.wanderGoalY = (NextRand01() - 0.5f) * 1.0f;
+                }
+                goalX = a.wanderGoalX; goalY = a.wanderGoalY;
+                const float d2 = std::hypot(goalX - curX, goalY - curY);
+                if (d2 < 0.50f || a.stateTimer <= 0.0f) {
+                    // Calm stop via stopPolicy_ (hardImpact=false) -> smoothly decelerates to 0 m/s in ~0.65s!
+                    a.behavior = AgentBehaviorState::STUMBLE;
+                    a.hardImpact = false;
+                    a.stumbleTimer = 0.25f;
+                    a.stateTimer = 7.0f + NextRand01() * 5.0f;
+                    a.settleTimer = 1.6f;
+                    a.orientActive = false;
+                    tgtSpd = 0.0f;
+                } else {
+                    tgtSpd = 0.90f;
+                }
+            }
+        }
+
+        // SOCIAL_AVOIDANCE: gently steer around other agents within 1.15m
+        float avoidX = 0.0f, avoidY = 0.0f;
+        for (const auto& other : agents_) {
+            if (!other.active || other.id == a.id) continue;
+            const float ox = curX - static_cast<float>(d_->qpos[other.qposAdr + 0]);
+            const float oy = curY - static_cast<float>(d_->qpos[other.qposAdr + 1]);
+            const float od = std::hypot(ox, oy);
+            if (od > 1e-3f && od < 1.15f) {
+                const float w = (1.15f - od) / 1.15f;
+                avoidX += (ox / od) * w * 1.35f;
+                avoidY += (oy / od) * w * 1.35f;
+                if (a.behavior == AgentBehaviorState::WANDER_SLOW && !runMode_) {
+                    a.behavior = AgentBehaviorState::SOCIAL_AVOIDANCE;
+                }
+            }
+        }
+        goalX += avoidX;
+        goalY += avoidY;
+    }
+
+    // Tight invisible stage fence: if pushed or drifted outside r > 2.25 m (or 2.9 m running), steer inward
+    const float rCenter = std::hypot(curX, curY);
+    const float fenceR = runMode_ ? 2.85f : 2.25f;
+    if (rCenter > fenceR && !a.inGetup && a.behavior != AgentBehaviorState::MOVE_TO_USER_TARGET) {
+        goalX = 0.0f;
+        goalY = 0.0f;
+        if (tgtSpd < 0.75f) tgtSpd = 0.90f;
+    }
+
+    // Heading angle from MuJoCo body X-axis projected on floor
+    const float curBodyYaw = static_cast<float>(std::atan2(sh, ch));
+
+    // Biomechanical 4-stage orienting sequence (Gaze -> Head -> Shoulders/Chest -> Whole-Body Turn & Walk):
+    //   Stage 0 (0.00-0.10s): Gaze onset; head begins turning toward target side while body holds calm.
+    //   Stage 1 (0.10-0.28s): Head (neck_z) turns up to +/-65 deg toward target; shoulders begin trailing.
+    //   Stage 2 (0.24-0.52s): Shoulders/trunk (chest_z + abdomen_z) rotate strongly; pelvis starts turning.
+    //   Stage 3 (0.46s+):     Whole-body pelvis turn & walk departure; head/trunk unwind to neutral VOR 0.
+    const float rawDesiredYaw = (std::hypot(goalY - curY, goalX - curX) > 0.25f)
+                                    ? std::atan2(goalY - curY, goalX - curX)
+                                    : a.targetYaw;
+    float desiredYaw = a.targetYaw;
+    float headLeadYaw = 0.0f;
+    float trunkLeadYaw = 0.0f;
+    float abdLeadYaw = 0.0f;
+
+    if (a.orientActive && !a.inGetup && a.behavior != AgentBehaviorState::STUMBLE) {
+        a.orientTimer += kControlDt;
+        const float goalErr = WrapAngle(rawDesiredYaw - curBodyYaw);
+        const bool rearTarget = (std::fabs(goalErr) > 1.57f); // > 90 deg behind
+        const float t1 = rearTarget ? 0.12f : 0.08f;
+        const float t2 = rearTarget ? 0.30f : 0.20f;
+        const float t3 = rearTarget ? 0.56f : 0.42f;
+        if (a.orientTimer < t1) {
+            // Stage 0: Gaze onset (head leads subtly; shoulders/pelvis/feet hold calm!)
+            const float u = a.orientTimer / t1;
+            headLeadYaw = clampf(goalErr * 0.45f * u, -0.65f, 0.65f);
+            trunkLeadYaw = 0.0f;
+            abdLeadYaw = 0.0f;
+            desiredYaw = a.targetYaw;
+            a.orientSpeedRamp = 0.0f;
+        } else if (a.orientTimer < t2) {
+            // Stage 1: Head turns clearly toward target; shoulders begin following
+            const float u = (a.orientTimer - t1) / (t2 - t1);
+            headLeadYaw = clampf(goalErr * (0.45f + 0.50f * u), -1.12f, 1.12f); // +/- 64 deg
+            trunkLeadYaw = clampf(goalErr * 0.18f * u, -0.22f, 0.22f);
+            abdLeadYaw = clampf(goalErr * 0.08f * u, -0.10f, 0.10f);
+            desiredYaw = a.targetYaw;
+            a.orientSpeedRamp = 0.0f;
+        } else if (a.orientTimer < t3) {
+            // Stage 2: Shoulders/upper trunk rotate strongly; pelvis starts gentle turn
+            const float u = (a.orientTimer - t2) / (t3 - t2);
+            headLeadYaw = clampf(goalErr * 0.92f, -1.12f, 1.12f);
+            trunkLeadYaw = clampf(goalErr * (0.18f + 0.28f * u), -0.46f, 0.46f);
+            abdLeadYaw = clampf(goalErr * (0.08f + 0.16f * u), -0.24f, 0.24f);
+            const float maxStep = (rearTarget ? 0.65f : 0.85f) * kControlDt;
+            desiredYaw = WrapAngle(a.targetYaw + clampf(WrapAngle(rawDesiredYaw - a.targetYaw), -maxStep, maxStep));
+            a.orientSpeedRamp = std::min(0.35f, a.orientSpeedRamp + kControlDt * 1.3f);
+        } else {
+            // Stage 3: Full body turn & smooth walk departure (head/trunk unwind as pelvis aligns)
+            headLeadYaw = clampf(goalErr * 0.82f, -1.00f, 1.00f);
+            trunkLeadYaw = clampf(goalErr * 0.30f, -0.34f, 0.34f);
+            abdLeadYaw = clampf(goalErr * 0.12f, -0.16f, 0.16f);
+            const float maxStep = 1.85f * kControlDt;
+            desiredYaw = WrapAngle(a.targetYaw + clampf(WrapAngle(rawDesiredYaw - a.targetYaw), -maxStep, maxStep));
+            a.orientSpeedRamp = std::min(1.0f, a.orientSpeedRamp + kControlDt * 2.2f);
+            if (std::fabs(goalErr) < 0.22f && a.orientSpeedRamp >= 0.99f) {
+                a.orientActive = false;
+            }
+        }
+        tgtSpd *= a.orientSpeedRamp;
+    } else {
+        const float yawDiff = WrapAngle(rawDesiredYaw - a.targetYaw);
+        const float maxYawStep = 1.85f * kControlDt;
+        desiredYaw = WrapAngle(a.targetYaw + clampf(yawDiff, -maxYawStep, maxYawStep));
+        a.orientSpeedRamp = 1.0f;
+    }
+    a.orientHeadYaw += (headLeadYaw - a.orientHeadYaw) * 0.22f;
+    a.targetYaw = desiredYaw;
+    a.render.state = a.behavior;
+
+    float rawAct[33]{};
+
+    // Hysteresis guard (wider than STUMBLE exit thresholds -> zero ping-pong!)
+    if (a.behavior == AgentBehaviorState::IDLE_LOOK_AROUND && !a.inGetup) {
+        const double maxCom = (a.settleTimer > 0.0f) ? 0.22 : 0.18;
+        const double maxVel = (a.settleTimer > 0.0f) ? 0.85 : 0.62;
+        const double minUp  = (a.settleTimer > 0.0f) ? 0.82 : 0.84;
+        const double minPz  = 0.76 * hS;
+        const bool tooWide  = (footLat > 0.36 * wS || footFwd > 0.26 * hS);
+        // Also guard chest uprightness (~20 deg) so slow trunk leans trigger a corrective step instead of swaying!
+        const double chestUpZ = d_->xmat[a.bodyIds[kBoneChest] * 9 + 8];
+        const bool chestBad = (chestUpZ < 0.94);
+        if (chestBad || upZ < minUp || pz < minPz || std::fabs(eFwdN) > maxCom || std::fabs(eLatN) > maxCom ||
+            std::fabs(vFwdN) > maxVel || std::fabs(vLatN) > maxVel || tooWide) {
+            a.behavior = AgentBehaviorState::STUMBLE;
+            // All IDLE balance breaks (incl. backward drifts & moderate side/back hits)
+            // MUST route to omnidirectional recoveryPolicy_ (Suite B: 5/10->10/10, Suite D: 6/16->12/16!)
+            a.hardImpact = true;
+            a.hardImpactTimer = 0.85f;
+            a.stumbleTimer = tooWide ? 0.35f : 0.45f;
+        }
+    }
+    if (a.behavior != prevBehavior) {
+        HPD_LOGI("STATE a%d: %d->%d hard=%d up=%.2f pz=%.2f h=%.2f fL=%.2f fF=%.2f eF=%+.2f eL=%+.2f",
+                 a.id, static_cast<int>(prevBehavior), static_cast<int>(a.behavior), a.hardImpact ? 1 : 0,
+                 upZ, pz, std::hypot(pv[0], pv[1]), footLat, footFwd, eFwd, eLat);
+    }
+
+    // Verified 60-second pure MuJoCo quiet-standing ankle-PD controller:
+    // min_z=0.917m, min_up=0.936..0.992, max_lat<=0.272m (shoulder width!), max_fwd<=0.003m!
+    if (a.behavior == AgentBehaviorState::IDLE_LOOK_AROUND && !a.inGetup && upZ > 0.74 && pz > 0.72 * hS) {
+        const float br = std::sin(a.breathPhase);
+        const float sw = std::sin(a.breathPhase * 0.45f + a.id);
+        std::memset(rawAct, 0, sizeof(rawAct));
+        // Subtle natural breathing, damped trunk roll/pitch (eliminates slow upper-body sway!),
+        // and clear gaze/4-stage cephalocaudal turn (Gaze -> Head -> Shoulders -> Pelvis).
+        const float yawHead  = a.orientActive ? a.orientHeadYaw : (a.lookYawSmooth * 0.78f);
+        const float yawChest = a.orientActive ? trunkLeadYaw    : (a.lookYawSmooth * 0.22f);
+        const float yawAbd   = a.orientActive ? abdLeadYaw      : (a.lookYawSmooth * 0.12f);
+        // Joint angular velocities for derivative damping on abdomen_y/x & chest_y/x (pv[6+0..5])
+        const float abdVelY = static_cast<float>(pv[6 + 1]);
+        const float abdVelX = static_cast<float>(pv[6 + 2]);
+        const float chVelY  = static_cast<float>(pv[6 + 4]);
+        const float chVelX  = static_cast<float>(pv[6 + 5]);
+        rawAct[0] = yawAbd / kActScale[0];                                                          // abdomen_z
+        rawAct[1] = (0.006f * br - 0.55f * static_cast<float>(pTilt) - 0.16f * abdVelY) / kActScale[1]; // damped abdomen_y
+        rawAct[2] = (0.004f * sw - 0.45f * static_cast<float>(rTilt) - 0.16f * abdVelX) / kActScale[2]; // damped abdomen_x
+        rawAct[3] = yawChest / kActScale[3];                                                        // chest_z
+        rawAct[4] = (0.006f * br - 0.35f * static_cast<float>(pTilt) - 0.12f * chVelY) / kActScale[4];  // damped chest_y
+        rawAct[5] = (-0.35f * static_cast<float>(rTilt) - 0.12f * chVelX) / kActScale[5];           // damped chest_x
+        rawAct[6] = yawHead / kActScale[6];                                                         // neck_z (look / orient!)
+        rawAct[7] = (a.lookPitchSmooth) / kActScale[7];                                             // neck_y
+        // Relaxed hanging arms + subtle axial counter-swing windup during rear-target turning
+        const float armWindup = a.orientActive ? clampf(trunkLeadYaw * 0.35f, -0.14f, 0.14f) : 0.0f;
+        rawAct[9]  = ( 0.04f + 0.010f * sw - armWindup) / kActScale[9];                             // r_shoulder_y
+        rawAct[10] = (-0.07f) / kActScale[10];                                                      // r_shoulder_x
+        rawAct[12] = (-0.18f) / kActScale[12];                                                      // r_elbow
+        rawAct[14] = ( 0.04f - 0.010f * sw + armWindup) / kActScale[14];                            // l_shoulder_y
+        rawAct[15] = ( 0.07f) / kActScale[15];                                                      // l_shoulder_x
+        rawAct[17] = (-0.18f) / kActScale[17];                                                      // l_elbow
+        // Compliant knee/hip flexion crouch while COM is settling (lowers COM & avoids premature leg lock!):
+        // Verified on 50-trial benchmark: A=23/24 (rf=0, pp=6, stum=2.01s), B=10/10, D=13/16 (rf=3, pp=18, stum=2.88s)!
+        const float hSpdIdle = static_cast<float>(std::hypot(pv[0], pv[1])) * invH;
+        const float instab = clampf((static_cast<float>(std::fabs(eFwdN) + std::fabs(eLatN)) - 0.03f) * 8.0f +
+                                    hSpdIdle * 1.5f + std::max(0.0f, a.settleTimer / 1.4f) * 0.6f, 0.0f, 1.0f);
+        a.crouch += (0.5f * instab - a.crouch) * 0.08f;
+        const float kneeTgt = 0.04f + 0.32f * a.crouch;
+        const float hipTgt  = -0.02f - 0.18f * a.crouch;
+        const float ankComp = -0.14f * a.crouch;
+        // Shoulder-width upright legs + damped ankle + lateral hip strategy! (height-normalized!)
+        const float ankY = clampf(static_cast<float>(9.0 * eFwdN + 3.0 * vFwdN) + ankComp, -0.75f, 0.75f);
+        const float ankX = clampf(static_cast<float>(-6.0 * eLatN - 2.2 * vLatN), -0.60f, 0.60f);
+        const float hipX = clampf(static_cast<float>( 2.0 * eLatN + 0.9 * vLatN), -0.35f, 0.35f);
+        rawAct[19] = hipTgt / kActScale[19]; rawAct[26] = hipTgt / kActScale[26];                     // hips (soft bend -> straight)
+        rawAct[20] = (-0.015f + hipX) / kActScale[20]; rawAct[27] = ( 0.015f + hipX) / kActScale[27]; // lateral hip balance!
+        rawAct[22] = kneeTgt / kActScale[22]; rawAct[29] = kneeTgt / kActScale[29];                   // knees (soft bend -> straight)
+        rawAct[23] = ankY / kActScale[23]; rawAct[30] = ankY / kActScale[30];                           // sagittal balance
+        rawAct[24] = ankX / kActScale[24]; rawAct[31] = ankX / kActScale[31];                           // lateral balance
+    } else if (a.inGetup && getupPolicy_.IsLoaded()) {
+        // Exact 160-dim GETW observation (height-normalized for diverse body types!)
+        float obs[160]{};
+        int k = 0;
+        obs[k++] = clampf(static_cast<float>(pz) * invH, 0.0f, 2.0f);
+        obs[k++] = static_cast<float>(rot[6]);
+        obs[k++] = static_cast<float>(rot[7]);
+        obs[k++] = static_cast<float>(rot[8]);
+        // local_lv = R^T * lv / hS
+        for (int c = 0; c < 3; ++c) {
+            obs[k++] = static_cast<float>(rot[c] * pv[0] + rot[3 + c] * pv[1] + rot[6 + c] * pv[2]) * invH;
+        }
+        obs[k++] = static_cast<float>(pv[3]);
+        obs[k++] = static_cast<float>(pv[4]);
+        obs[k++] = static_cast<float>(pv[5]);
+        for (int j = 0; j < 33; ++j) obs[k++] = static_cast<float>(pq[7 + j]);
+        for (int j = 0; j < 33; ++j) obs[k++] = static_cast<float>(pv[6 + j] * 0.1);
+        for (int s = 0; s < kKpSites; ++s) {
+            const double* sp = &d_->site_xpos[a.siteIds[s] * 3];
+            const double dx = sp[0] - pq[0], dy = sp[1] - pq[1], dz = sp[2] - pq[2];
+            for (int c = 0; c < 3; ++c) {
+                obs[k++] = static_cast<float>(rot[c] * dx + rot[3 + c] * dy + rot[6 + c] * dz) * invH;
+            }
+        }
+        for (int s = 0; s < kKpSites; ++s) {
+            obs[k++] = clampf(static_cast<float>(d_->site_xpos[a.siteIds[s] * 3 + 2]) * invH, 0.0f, 2.2f);
+        }
+        for (int j = 0; j < 33; ++j) obs[k++] = a.prevAct[j];
+        obs[k++] = 0.0f; obs[k++] = 0.0f; obs[k++] = 0.0f;
+        const double goalYaw = WrapAngle(desiredYaw + a.getupYawShift);
+        const double gx = std::cos(goalYaw), gy = std::sin(goalYaw);
+        obs[k++] = static_cast<float>(rot[0] * gx + rot[3] * gy);
+        obs[k++] = static_cast<float>(rot[1] * gx + rot[4] * gy);
+        obs[k++] = static_cast<float>(rot[2] * gx + rot[5] * gy);
+        if (a.getupVariant == 2 && getupSubduedPolicy_.IsLoaded()) {
+            getupSubduedPolicy_.Forward(obs, rawAct);
+        } else if (a.getupVariant == 1 && getupCrispPolicy_.IsLoaded()) {
+            getupCrispPolicy_.Forward(obs, rawAct);
+        } else {
+            getupPolicy_.Forward(obs, rawAct);
+        }
+    } else if (ampPolicy_.IsLoaded()) {
+        // Exact 149-dim AMPW observation (height-normalized for diverse body types!)
+        float obs[149]{};
+        int k = 0;
+        const double minFz = std::min(d_->site_xpos[a.siteIds[7] * 3 + 2], d_->site_xpos[a.siteIds[9] * 3 + 2]);
+        obs[k++] = clampf(static_cast<float>(pz - minFz) * invH, 0.0f, 1.8f);
+        const double col0[3] = {rot[0], rot[3], rot[6]};
+        const double col2[3] = {rot[2], rot[5], rot[8]};
+        W2H(ch, sh, col0, &obs[k]); k += 3;
+        W2H(ch, sh, col2, &obs[k]); k += 3;
+        const double lvScaled[3] = {pv[0] * invH, pv[1] * invH, pv[2] * invH};
+        W2H(ch, sh, lvScaled, &obs[k]); k += 3;
+        double avW[3];
+        QuatRotate(&pq[3], &pv[3], avW);
+        W2H(ch, sh, avW, &obs[k]); k += 3;
+        for (int j = 0; j < 33; ++j) obs[k++] = static_cast<float>(pq[7 + j]);
+        for (int j = 0; j < 33; ++j) obs[k++] = static_cast<float>(pv[6 + j] * 0.1);
+        for (int s = 0; s < kKpSites; ++s) {
+            const double* sp = &d_->site_xpos[a.siteIds[s] * 3];
+            const double rel[3] = {(sp[0] - pq[0]) * invH, (sp[1] - pq[1]) * invH, (sp[2] - pq[2]) * invH};
+            W2H(ch, sh, rel, &obs[k]); k += 3;
+        }
+        for (int j = 0; j < 33; ++j) obs[k++] = a.prevAct[j];
+        obs[k++] = 0.0f; obs[k++] = 0.0f; obs[k++] = 0.0f;
+        const double dyaw = WrapAngle(desiredYaw - static_cast<float>(std::atan2(sh, ch)));
+        obs[k++] = static_cast<float>(std::cos(dyaw));
+        obs[k++] = static_cast<float>(std::sin(dyaw));
+        // Always decelerate cleanly to 0.0 m/s during STUMBLE/stop so agents return
+        // to IDLE_LOOK_AROUND promptly instead of cruising non-stop!
+        float cmdSpd = tgtSpd;
+        if (a.behavior == AgentBehaviorState::STUMBLE && !a.inGetup) {
+            cmdSpd = 0.0f;
+        }
+        obs[k++] = cmdSpd;
+        obs[k++] = (cmdSpd > 2.2f) ? 1.0f : 0.0f;
+        // Specialist routing:
+        //  - postGetup (wide split after GETTING_UP): recovery_policy.bin (recovery_r3)
+        //  - impact / ball hit / IDLE balance break:  impact_policy.bin (impact_r8)
+        //  - Calm walk stop (!hardImpact):            stop_policy.bin (stop_r3)
+        //  - Run mode (continuous laps/sprint):       run_policy.bin (amp_pro_v10, 6/6 morph circle-run!)
+        //  - Normal walking:                          amp_policy.bin (walk_r6)
+        if (a.postGetup && !a.inGetup && recoveryPolicy_.IsLoaded()) {
+            recoveryPolicy_.Forward(obs, rawAct);
+        } else if (a.hardImpact && !a.inGetup && impactPolicy_.IsLoaded()) {
+            impactPolicy_.Forward(obs, rawAct);
+        } else if (a.hardImpact && !a.inGetup && recoveryPolicy_.IsLoaded()) {
+            recoveryPolicy_.Forward(obs, rawAct);
+        } else if (a.behavior == AgentBehaviorState::STUMBLE && !a.inGetup && stopPolicy_.IsLoaded()) {
+            stopPolicy_.Forward(obs, rawAct);
+        } else if (a.useRunPolicy && runPolicy_.IsLoaded()) {
+            runPolicy_.Forward(obs, rawAct);
+        } else {
+            ampPolicy_.Forward(obs, rawAct);
+        }
+        // Pure-physics 4-stage orienting torque anticipation (Gaze -> Head -> Shoulders/Chest -> Body)
+        if (std::fabs(a.orientHeadYaw) > 0.02f && !a.inGetup) {
+            rawAct[6] = clampf(rawAct[6] + a.orientHeadYaw / kActScale[6], -1.0f, 1.0f);   // neck_z
+            rawAct[3] = clampf(rawAct[3] + trunkLeadYaw / kActScale[3], -1.0f, 1.0f);      // chest_z
+            rawAct[0] = clampf(rawAct[0] + abdLeadYaw / kActScale[0], -1.0f, 1.0f);        // abdomen_z
+        }
+    }
+
+    for (int j = 0; j < 33; ++j) a.prevAct[j] = rawAct[j];
+    policyCalls_++;
+}
+
+void MuJoCoSimulationCore::Step(float fixedDt) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!m_ || !d_) return;
+    simTime_ += fixedDt;
+    frameIndex_++;
+
+    // Elastic 3-axis spring-damper floor model (no camera shake — floor physically displaces!)
+    const Vec3 floorAcc = floorDisp_ * (-140.0f) + floorVel_ * (-14.0f);
+    floorVel_ += floorAcc * fixedDt;
+    floorDisp_ += floorVel_ * fixedDt;
+    quakeOffsetY_ = clampf(floorDisp_.y, -0.14f, 0.14f);
+
+    Vec3 gM = V2M(baseGravity_);
+    m_->opt.gravity[0] = gM.x;
+    m_->opt.gravity[1] = gM.y;
+    m_->opt.gravity[2] = gM.z;
+
+    if (targetActive_) targetPulse_ += fixedDt * 3.5f;
+
+    stepAccum_ += fixedDt;
+    int subSteps = 0;
+    while (stepAccum_ >= kPhysicsDt && subSteps < 6) {
+        stepAccum_ -= kPhysicsDt;
+        subSteps++;
+
+        // 50 Hz neural policy tick (1 per 4 physics substeps)
+        if ((controlTick_ % kPhysicsSubsteps) == 0) {
+            for (auto& a : agents_) {
+                if (a.active) RunAgentPolicy(a);
+            }
+        }
+        controlTick_++;
+
+        // Apply muscle filter & write DIRECTLY to MuJoCo actuators (weight 1.00!)
+        // Use faster washout (0.35) during quiet upright standing so residual stepping torques clear immediately!
+        for (auto& a : agents_) {
+            if (!a.active) continue;
+            const float alpha = (a.behavior == AgentBehaviorState::IDLE_LOOK_AROUND && !a.inGetup) ? 0.35f : kMuscleAlpha;
+            for (int j = 0; j < 33; ++j) {
+                a.filtAct[j] += alpha * (a.prevAct[j] - a.filtAct[j]);
+                d_->ctrl[a.actAdr + j] = a.filtAct[j] * kActScale[j];
+            }
+        }
+        mj_step(m_, d_);
+    }
+
+    // Expire old balls
+    bool sleepDirty = false;
+    for (int i = 0; i < kMaxBalls; ++i) {
+        auto& b = balls_[i];
+        if (!b.active) continue;
+        b.life -= fixedDt;
+        if (b.life <= 0.0f) { ParkBall(b, i); sleepDirty = true; }
+    }
+    if (sleepDirty) {
+        SyncSleepArrays();
+        mj_kinematics(m_, d_);
+        for (int i = 0; i < kMaxBalls; ++i) {
+            if (!balls_[i].active) SleepTree(balls_[i].treeId);
+        }
+        SyncSleepArrays();
+    }
+
+    // Check target arrival (strict 0.3m auto-clear per v5 Req A-4)
+    if (targetActive_) {
+        const Vec3 mg = V2M(targetPos_);
+        for (auto& a : agents_) {
+            if (!a.active) continue;
+            const double dx = d_->qpos[a.qposAdr + 0] - mg.x;
+            const double dy = d_->qpos[a.qposAdr + 1] - mg.y;
+            if (std::hypot(dx, dy) < 0.30) {
+                targetActive_ = false;
+                a.behavior = AgentBehaviorState::IDLE_LOOK_AROUND;
+                a.stateTimer = 2.0f + NextRand01() * 3.0f;
+                break;
+            }
+        }
+    }
+
+    // Populate render snapshots straight from MuJoCo worldbody + subtree_com!
+    for (auto& a : agents_) {
+        if (!a.active) continue;
+        for (int b = 0; b < kBoneCount; ++b) {
+            const int bid = a.bodyIds[b];
+            a.render.boneTransforms[b] = MuJoCoBodyToVulkanMat4(&d_->xpos[bid * 3], &d_->xmat[bid * 9]);
+        }
+        const int pelvisBid = a.bodyIds[0];
+        a.render.rootPosition = M2V(d_->xpos[pelvisBid * 3], d_->xpos[pelvisBid * 3 + 1], d_->xpos[pelvisBid * 3 + 2]);
+        a.render.centerOfMass = M2V(d_->subtree_com[pelvisBid * 3], d_->subtree_com[pelvisBid * 3 + 1], d_->subtree_com[pelvisBid * 3 + 2]);
+        a.render.chestCenter = M2V(d_->site_xpos[a.siteIds[1] * 3], d_->site_xpos[a.siteIds[1] * 3 + 1], d_->site_xpos[a.siteIds[1] * 3 + 2]);
+        a.render.rightFootPos = M2V(d_->site_xpos[a.siteIds[7] * 3], d_->site_xpos[a.siteIds[7] * 3 + 1], d_->site_xpos[a.siteIds[7] * 3 + 2]);
+        a.render.leftFootPos = M2V(d_->site_xpos[a.siteIds[9] * 3], d_->site_xpos[a.siteIds[9] * 3 + 1], d_->site_xpos[a.siteIds[9] * 3 + 2]);
+        a.render.rightFootGrounded = (a.render.rightFootPos.y < 0.08f * a.heightScale);
+        a.render.leftFootGrounded = (a.render.leftFootPos.y < 0.08f * a.heightScale);
+        if (a.render.rightFootGrounded && !a.prevRightDown) EmitEvent(a.render.rightFootPos, {0,1,0}, 0.5f, kParticleDust);
+        if (a.render.leftFootGrounded && !a.prevLeftDown) EmitEvent(a.render.leftFootPos, {0,1,0}, 0.5f, kParticleDust);
+        a.prevRightDown = a.render.rightFootGrounded;
+        a.prevLeftDown = a.render.leftFootGrounded;
+
+        // Real MuJoCo actuator force ratio -> X-Ray muscle glow!
+        auto eff = [&](int s, int e) {
+            float sum = 0.0f;
+            for (int j = s; j < e; ++j) {
+                sum += static_cast<float>(std::fabs(d_->actuator_force[a.actAdr + j])) / std::max(a.maxForce[j], 1.0f);
+            }
+            return clampf((sum / std::max(1, e - s)) * 1.45f, 0.05f, 1.0f);
+        };
+        auto& ma = a.render.muscleActivations;
+        ma[kBonePelvis] = eff(0, 3); ma[kBoneSpine] = eff(0, 3); ma[kBoneChest] = eff(3, 6); ma[kBoneHead] = eff(6, 9);
+        ma[kBoneRUpperArm] = eff(9, 12); ma[kBoneRForearm] = eff(12, 14); ma[kBoneRHand] = eff(13, 14);
+        ma[kBoneLUpperArm] = eff(14, 17); ma[kBoneLForearm] = eff(17, 19); ma[kBoneLHand] = eff(18, 19);
+        ma[kBoneRThigh] = eff(19, 22); ma[kBoneRShin] = eff(22, 24); ma[kBoneRFoot] = eff(23, 26);
+        ma[kBoneLThigh] = eff(26, 29); ma[kBoneLShin] = eff(29, 31); ma[kBoneLFoot] = eff(30, 33);
+    }
+
+    if (static_cast<float>(simTime_) - lastLogTime_ >= 2.0f) {
+        int activeA = 0, getupA = 0;
+        for (const auto& a : agents_) if (a.active) { activeA++; if (a.inGetup) getupA++; }
+        HPD_LOGI("MuJoCo LIVE: %.1f inf/s, active=%d (getup=%d), ncon=%d, awake=%ld/%ld nv=%ld/%ld, dt_step=%.3fs",
+                 static_cast<float>(policyCalls_) / std::max(0.1f, static_cast<float>(simTime_) - lastLogTime_),
+                 activeA, getupA, d_->ncon,
+                 static_cast<long>(d_->ntree_awake), static_cast<long>(m_->ntree),
+                 static_cast<long>(d_->nv_awake), static_cast<long>(m_->nv), static_cast<float>(simTime_));
+        policyCalls_ = 0;
+        lastLogTime_ = static_cast<float>(simTime_);
+    }
+}
+
+void MuJoCoSimulationCore::WriteSnapshot(SimulationSnapshot& outSnapshot) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    outSnapshot.frameIndex = frameIndex_;
+    outSnapshot.simTimeSeconds = simTime_;
+    outSnapshot.floorFriction = floorFriction_;
+    outSnapshot.earthquakeVisualOffset = quakeOffsetY_;
+    outSnapshot.gravityVector = baseGravity_;
+
+    outSnapshot.agents.clear();
+    for (const auto& a : agents_) {
+        if (a.active) outSnapshot.agents.push_back(a.render);
+    }
+    outSnapshot.balls.clear();
+    if (d_) {
+        for (const auto& b : balls_) {
+            if (!b.active) continue;
+            const double* qp = &d_->qpos[b.qposAdr];
+            // Convert MuJoCo quaternion (w,x,y,z) with basis change (x->z, y->x, z->y) -> Vulkan (x,y,z,w)
+            const Quat qv{static_cast<float>(qp[5]), static_cast<float>(qp[6]), static_cast<float>(qp[4]), static_cast<float>(qp[3])};
+            outSnapshot.balls.push_back({b.id, M2V(qp[0], qp[1], qp[2]), qv.normalized(), b.radius, true});
+        }
+    }
+    outSnapshot.targetMarker.active = targetActive_;
+    outSnapshot.targetMarker.position = targetPos_;
+    outSnapshot.targetMarker.pulsePhase = targetPulse_;
+    outSnapshot.particleEvents.swap(pendingEvents_);
+    pendingEvents_.clear();
+}
+
+} // namespace hpd

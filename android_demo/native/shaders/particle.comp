@@ -1,0 +1,42 @@
+#version 450
+layout(local_size_x = 128) in;
+
+struct Particle {
+    vec4 pos_life;  // xyz = pos, w = remaining life (<=0 dead)
+    vec4 vel_size;  // xyz = vel, w = size
+    vec4 color;     // rgba
+};
+
+layout(std430, set = 0, binding = 0) buffer ParticleBuffer {
+    Particle particles[];
+};
+
+layout(push_constant) uniform Push {
+    float dt;
+    float time;
+    uint count;
+    float pad;
+} pc;
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= pc.count) return;
+    Particle p = particles[idx];
+    if (p.pos_life.w <= 0.0) return;
+
+    p.pos_life.w -= pc.dt;
+    if (p.pos_life.w <= 0.0) {
+        particles[idx] = p;
+        return;
+    }
+
+    p.vel_size.y -= 9.81 * pc.dt * 0.45;
+    p.pos_life.xyz += p.vel_size.xyz * pc.dt;
+    if (p.pos_life.y < 0.02) {
+        p.pos_life.y = 0.02;
+        p.vel_size.y *= -0.3;
+        p.vel_size.xz *= 0.85;
+    }
+    p.color.a = clamp(p.pos_life.w * 1.2, 0.0, 1.0);
+    particles[idx] = p;
+}

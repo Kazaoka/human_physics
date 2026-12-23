@@ -287,3 +287,195 @@
   - **20M-Step GPU Smoke Verification (`getup_zerobridge_verify2`)**: Broke out of the `pz=0.10m` floor collapse immediately — achieved **zero bridge on Supine/Prone/LeftSide/AllFours (`br=0/0/0/0`, total=10)**, **`liftKn=114.8°`** (CMU `127°`), **`compass=2.5%`**, and **`qa_rise=58.5`** (half of `getup_auto_r03`'s `118.9`) up to deep-knee crouch (`pz=0.45m`) in just 5 minutes.
   - `run_local_autonomous_loop.py`: Added `a0_fails` 3-strike circuit breaker (halts Track A after 3 consecutive `GPU_STAGE1_ZEROBRIDGE` failures instead of burning GPU electricity) and `--assist-end-frac 0.32`.
 - **Modified files**: `docs/DEVELOPMENT_HISTORY.md`, `phc_motion_sim/train/{train_getup_human_gpu.py,run_local_autonomous_loop.py}`.
+
+
+### 2026-12-17 (22:03–22:57 JST) — Zero-Limp Locomotion Champion `amp_zerolimp_v4` (-68.4% vs `amp_auto_r15`) & First-Ever All-7-Gate Zero-Bridge Get-Up Champion `getup_zerobridge_es_v1` (`6/6`, `30/30`, `br=1`, `comp=0.0%`, `soft_total=2.89`)
+- **User Intent**:
+  1. Diagnose why `amp_auto_r15` visually limped worse than `amp_es_v54` despite `step_len_asym=2.2%`, close all metric blind spots, and train a truly symmetric zero-limp gait.
+  2. Complete 65M GPU training & refinement for Zero-Bridge Get-Up (Track A) to achieve `6/6`, `30/30`, and `bridge <= 5` at 100% pure physics (`0.0 N`).
+- **Priority 1 — Root Cause of `amp_auto_r15` Limp Regression & Fix (`amp_zerolimp_v4`, `pareto_gate.py --promote` ACCEPT)**:
+  - **Root Cause (Metric Blind Spots)**: `amp_auto_r15` gamed straight-line `step_len_asym` & `ic_knee_diff` by inducing severe **Trendelenburg limp & trunk twist** (`PelvRollBias 0.6d->3.0d`, `PelvZAsym 2.5mm->12.7mm`, `ChestRoll 1.7d->5.4d`, `SpineYaw 0.3d->7.8d`), **forward leg-swing reach asymmetry** (`FootFwdAsym=13.0cm`), **antalgic step-time asymmetry** (`12.5%`), **unilateral ankle/shoulder bias** (`14.3d / 26.5d`), and **catastrophic right-turn collapse** (`RT_StepLenAsym 20.3%->155.7%`, `RT_StepTimeAsym 15.1%->33.6%`, `PelvRoll=-8.98d`).
+  - **Fix**: Added all 8 straight-line zero-limp metrics + `rollout_amp_turns()` (Left 90° walk + Right 120° run) to `audit_biomechanics.py`, `pareto_gate.py`, `train_amp_cpu_es.py`, and `docs/BIOMECHANICS_REFERENCES.md`. Under the upgraded gate, `amp_auto_r15` scored `61.82` (`REJECT`, 12 soft regressions vs `amp_es_v54` `48.77`), mathematically reproducing the user's visual observation.
+  - **Result (`amp_zerolimp_v4`, trained from `amp_es_v54` via 3 CPU-ES rounds)**: **`soft_total = 19.51`** (`-60.0%` vs `amp_es_v54` `48.77`; **`-68.4%`** vs `amp_auto_r15` `61.82`), `falls=0`, `morph=7/7`, `push=8/8`, `maxAsym=4.6%`. Walk/Jog/Run `PelvRollBias=0.15–0.46d`, `PelvZAsym=0.1–0.9mm`, `ShAbdDiff=0.3–1.7d`, `FootFwdAsym=0.7–2.5cm`, LeftTurn `StepLenAsym=0.7%`, RightTurn `StepLenAsym=8.3%` (vs `r15` `155.7%`).
+- **Priority 2 — First-Ever All-7-Hard-Gate Pure-Physics Zero-Bridge Get-Up (`getup_zerobridge_es_v1`, `pareto_gate_getup.py --promote` ACCEPT)**:
+  - **Stage 1 (`getup_zerobridge_65m_v1`, 65M GPU Warp PPO)**: Reached **`6/6`, `30/30`, `s2=6/6`, `soft_total=4.83`, `br=24`** (`-87.2%` vs `getup_auto_r03` `188`) at `0.0 N` pure physics.
+  - **Stage 2 (`getup_zerobridge_es_v1`, 120-gen 12-worker Zero-IO CPU-ES)**: Directly optimized all 7 hard gates on exact CPU MuJoCo 4.1.0, achieving **`std6=6/6`, `morph30=30/30`, `lift_ok=True`**, **`bridge=1`** (literal **`br=0` and `comp=0.0%` on all 5 floor poses**: Supine/Prone/LeftSide/RightSide/AllFours, `-99.5%` vs `getup_auto_r03` `188`), **`liftKn=111.5d`** (CMU `127d`), **`fpXY=38.6cm`**, **`lSlip=0.34 m/s`**, **`stage2=6/6`**, **`HF=13.3%`**, and **`soft_total=2.89`** (`-46.6%` vs `getup_auto_r03` `5.41`).
+- **Integration Verification (`amp_zerolimp_v4` + `getup_zerobridge_es_v1`)**:
+  - `eval_getup_recovery.py --tackle-test`: `150N/280N StayedUp=True | 520N Knockdown -> HandGetUp&Resume=True | Dist=26.9m | sat=0.16%`.
+  - `eval_2v2_sports_match.py` (132 DOF): `Blue 1 - 0 Red | LiveGetUps=13 | sat=0.48%`.
+  - `eval_baseball_live_play.py`: `Catch=100.0% | Throw=83.3% | MeanDist1B=0.58m | sat=0.71%`.
+- **Modified/Added files**: `.gitignore`, `docs/{BIOMECHANICS_REFERENCES.md,PHC_HANDOVER.md,DEVELOPMENT_HISTORY.md}`, `phc_motion_sim/view_amp_autonomous.bat`, `phc_motion_sim/train/{audit_biomechanics.py,audit_getup_biomechanics.py,audit_naturalness.py,pareto_gate.py,train_amp_cpu_es.py,train_getup_cpu_es.py,train_getup_human_gpu.py,eval_amp.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,champion_amp.json,champion_getup.json}`, `phc_motion_sim/train/checkpoints/{amp_zerolimp_v4/amp_policy.bin,getup_zerobridge_es_v1/getup_policy.bin}`.
+
+
+### 2026-12-18 (00:37–00:48 JST) — Human Muscle Physiology Engine (`muscle_biomech.py`) & Symptom-Driven Fast-Convergence Local Autonomous Loop
+- **User Intent**: Research authoritative human biomechanics & musculoskeletal literature on muscle force limits and energetic efficiency, design a faster-converging reward/penalty + symptom-driven adaptive training strategy, and implement it directly into the local autonomous training pipeline.
+- **Scientific Audit Discovery on Current Champions**:
+  - Benchmarking `amp_zerolimp_v4` and `getup_zerobridge_es_v1` against real human muscle physiology (Anderson 2007, Rajagopal 2016, Hill 1938, Crowninshield & Brand 1981, Margaria 1968, Kuo 2005, Falisse 2019, Uno-Kawato-Suzuki 1989) revealed:
+    - `amp_zerolimp_v4` Walk burned **`CoT = 19.2 J/(kg·m)`** (4–5x human `3.5–4.5`) and Run exceeded Hill Force-Velocity limits (`p99 = 1.25x`, `RFD = 4.53/s`) because crouched-knee stance (`ic_knee = 35°`) incurred zero metabolic/fatigue penalty.
+    - `getup_zerobridge_es_v1` Supine/Crouch burst at **`p99 = 1.90–2.48x` Hill F-V ceiling** (`MetP = 31–52 W/kg`, `RFD = 3.5–5.2/s`), directly explaining residual `qa_rise = 110.0` vs calm Prone/AllFours (`MetP = 15 W/kg`, `qacc = 60`).
+- **Implemented Architecture & Fast-Convergence Upgrades**:
+  - Added [`phc_motion_sim/train/muscle_biomech.py`](../phc_motion_sim/train/muscle_biomech.py): shared NumPy (CPU) + PyTorch (GPU) human muscle physiology engine with asymmetric peak isometric torque envelopes (`TAU_POS_MAX`, `TAU_NEG_MAX`; e.g., ankle PF `155 Nm` vs DF `48 Nm`), Hill Force-Velocity ceiling (`fv_excess`, `peak_util`), Crowninshield-Brand cubic endurance fatigue (`fatigue_cubic`, `knee_ext_fatigue`), Margaria/Falisse asymmetric metabolic Cost of Transport (`cot`, `metabolic_w_kg`), and Uno-Kawato Minimum Torque-Change (`torque_rate`).
+  - Integrated muscle physiology reporting into `audit_biomechanics.py` and `audit_naturalness.py`, and folded multiplicative muscle-economy gating into `train_getup_human_gpu.py`.
+  - Upgraded `train_amp_cpu_es.py` & `train_getup_cpu_es.py` with:
+    - Symptom-driven `--focus` modes (`knee_economy`, `smooth_power`, `symmetry_turn`, `calm_muscle`, `zero_bridge`, `sole_balance`, `balanced`).
+    - Multi-layer `--layers {head,last2}` unfreezing (`w1,b1,w2,b2` with `0.25x` hidden-layer sigma scaling) to escape `w2`-only plateaus.
+    - 2-profile `_AMP_MORPH_GUARDS` (Weak `0.75x` + Slippery `fric=0.55`) inside `_eval_candidate` so multi-layer ES never drifts off `7/7` morph.
+    - Adaptive 1/5th-rule sigma guard + `--patience 5` early-stop.
+  - Upgraded `run_local_autonomous_loop.py` with automatic bottleneck diagnosis (`_diagnose_amp_focus`, `_diagnose_getup_focus`), single-stage vs 2-stage auto-detection, `head -> last2 -> alt-focus` escalation ladder, and circuit breakers (`stalls >= 3`, `a0_fails >= 3`, `s2_gpu_fails >= 2`); cleanly reset `autonomous_run_state.json`.
+- **Empirical Verification**:
+  - `run_local_autonomous_loop.py --dry-run`: auto-selected `Track A: calm_muscle` (`qacc=76.5/qa_rise=110.0`) and `Track B: knee_economy` (`crouchZ=4.62`).
+  - 20-gen (56s) `amp` `knee_economy + last2` smoke test: plunged `soft_total` **`19.51 -> 16.11` (`-17.4%`)**, `RFD 3.92 -> 3.78/s` (vs 160 gens `-0.5%` on `head`-only!).
+  - 10-gen (51s) `getup` `calm_muscle + last2` smoke test: `pop6=16/16`, held `6/6 & 30/30 & br=1 & lift_ok=True` while immediately dropping `qa_r 110.0 -> 105.2`, `MetP 24.0 -> 23.8`, `RFD 3.20 -> 3.17/s`, `FV 1.68x -> 1.65x`.
+- **Modified/Added files**: `phc_motion_sim/train/{muscle_biomech.py,audit_biomechanics.py,audit_naturalness.py,train_amp_cpu_es.py,train_getup_cpu_es.py,train_getup_human_gpu.py,run_local_autonomous_loop.py,autonomous_run_state.json}`, `docs/{BIOMECHANICS_REFERENCES.md,PHC_HANDOVER.md,DEVELOPMENT_HISTORY.md}`.
+
+
+### 2026-12-18 (00:54–04:12 JST) — Parallel CPU+GPU Muscle-Physiology Session Results: `getup_muscle_es_v2` (`soft=1.20`, `qacc=51.6`, `FV=1.01x`, `br=0`) & `amp_muscle_es_v3` (`soft=13.58`, `turn.sum=0.00`)
+- **User Intent**: Run the upgraded muscle-physiology autonomous CPU+GPU pipeline for ~5 hours to converge to natural human-like motion grounded in real muscle limits and energetic economy.
+- **Track A Evolution (Zero-Bridge Muscle-Economy Get-Up)**:
+  - CPU Autonomous Loop (`Rounds 56–64`): `getup_zerobridge_es_v1` (`2.89`) -> `r56` (`2.15`) -> `r59` (`2.02`) -> `getup_auto_r60` (`1.85`, `total_bridge=0`, `qacc=65.2`, `qa_rise=79.2`).
+  - Parallel GPU Breakthrough (`getup_muscle_65m_gpu1`, 65M Warp PPO with `muscle_biomech.py`): First-ever standalone GPU run to pass all 7 hard gates + `30/30` with **`fpXY=27.5cm`** (matching CMU `28cm`) and **`lSlip=0.20`**.
+  - CPU-ES `calm_muscle` Polish (`getup_muscle_es_v1` `1.21` -> **`getup_muscle_es_v2` `1.20`**, `pareto_gate_getup.py --promote` ACCEPT):
+    - **`std6=6/6`**, **`morph30=30/30`**, **`total_bridge=0`**, **`compass=0.0%`**, **`fpXY=12.5cm`**, **`lSlip=0.03 m/s`**, **`stage2=6/6`**.
+    - **`qacc=51.6`** (`<=65`), **`qa_rise=49.3`** (`LeftSide=28.8` vs CMU `21.7`), **`rev=0.80/s`**, **`HF=12.8%`**, **`flat=95.0%`**, **`full_sole=93.2%`**, **`FV=0.90–1.11x`** (converged inside human Hill F-V ceiling).
+- **Track B Evolution (Zero-Limp Muscle-Economy Walk/Jog/Run/Turn)**:
+  - CPU Autonomous Loop (`amp_zerolimp_v4` `19.51` -> `amp_auto_r58` `15.06`, `-22.8%` via `smooth_power + last2`, `turn.sum=0.00`) -> `amp_muscle_es_v2` (`14.19`) -> **`amp_muscle_es_v3` (`13.58`, `pareto_gate.py --promote` ACCEPT)**:
+    - `falls=0`, `morph=7/7`, `push=8/8`, `turn.sum=0.00` (RightTurn `StepLenAsym=5.1%`, `StepTimeAsym=3.4%`).
+    - Walk `ic_knee_mean=28.7d` (`35.2d->28.7d`), Jog `qacc=107.0`, Run `qacc=96.2` (`143.5->96.2`).
+- **Integration Verification (`amp_muscle_es_v3` + `getup_muscle_es_v2`)**:
+  - `eval_getup_recovery.py --tackle-test`: `150N/280N StayedUp=True | 520N Knockdown -> HandGetUp&Resume=True | Dist=25.1m | qacc=132.8 | sat=0.14%`.
+  - `eval_2v2_sports_match.py` (132 DOF): `Red 2 - 0 Blue | LiveGetUps=13 | qacc=132.4 | sat=0.34%`.
+  - `eval_baseball_live_play.py`: `Catch=100.0% | Throw=83.3% | MeanDist1B=1.12m | qacc=104.0 | sat=0.71%`.
+- **Modified/Added files**: `.gitignore`, `docs/{PHC_HANDOVER.md,DEVELOPMENT_HISTORY.md}`, `phc_motion_sim/view_amp_autonomous.bat`, `phc_motion_sim/train/{train_amp_mc_gpu.py,eval_amp.py,eval_getup_recovery.py,eval_2v2_sports_match.py,eval_baseball_live_play.py,audit_biomechanics.py,audit_getup_biomechanics.py,audit_naturalness.py,champion_amp.json,champion_getup.json}`, `phc_motion_sim/train/checkpoints/{amp_muscle_es_v3/amp_policy.bin,getup_muscle_es_v2/getup_policy.bin}`.
+
+---
+
+### 2026-12-18 (06:22 JST) — 12-Hour CPU+GPU Autonomous Pipeline Redesign (Visual Blind-Spot Forensics & Zero-Limp / Natural-Posture Gates; Pre-Launch Verified)
+- **User Instruction**: After visually reviewing `view_amp_autonomous.bat` (`amp_muscle_es_v3`) and `view_getup_recovery.bat` (`getup_muscle_es_v2`), the user reported zero visual improvement in limping and only slight improvement in get-up, and asked to redesign the local autonomous training program for a 12-hour improvement run **without starting training yet**.
+- **Forensic Diagnosis (100% Root-Cause Identification)**:
+  1. **Track B (`amp_muscle_es_v3`) Visual Limp**:
+     - Unconstrained CPU-ES broke policy mirror equivariance (`eq_rmse = 0.1675`, ~60x worse than `amp_v45_eq`'s `0.0023–0.0036`).
+     - Half-cycle shifted L/R waveform analysis exposed severe phase-locked limp hidden by mean-only metrics: `hip_z` CycleRMSE `19.7°` (duck-foot/clubfoot asymmetry), `arm_cyc_rmse = 14.7°`, `foot_pitch_cyc_rmse = 8.2°`, `pelvis_z_cyc_mm = 10.7 mm`, plus speed cheating (`Run = 1.99 m/s` vs `3.4 m/s`) and crab drift (`vy = +0.101 m/s`).
+     - Also fixed a hidden `t == 0` mid-stance fake heel-strike bug + added 8-frame debounce and small gait-initiation stride offset in `audit_biomechanics.py`.
+     - Verified `amp_v45_eq/amp_policy.bin` already passes the new strict `pareto_gate.py` (`falls=0, morph=7/7, push=8/8, eq_ok=True, speed_ok=True, soft_total=31.77` vs `amp_muscle_es_v3`'s `81.33 HARD FAIL`), making it the ideal warm-start anchor for GPU 4-Critic PPO.
+  2. **Track A (`getup_muscle_es_v2`) Visual Flaws**:
+     - Fixed viewer bug in `eval_getup_recovery.py` (`eval_live_tackle_sequence`) where old `roll_to_prone_v2` overrode 160D zero-bridge get-up policies after tackle knockdowns.
+     - Identified 4 visual posture flaws hidden by previous gates (`posture_ok = False`, `soft_total = 21.22`): (a) scorpion high-foot kick while low (`max_low_foot_z = 1.05 m`), (b) standing knee hyperextension locked at `-4.3°`, (c) frozen `33.2°` scissor-leg standing split, and (d) wild yaw spinning (`yaw_err_deg = 89.0°`, max `179.6°`).
+     - Also fixed legacy bug in `run_local_autonomous_loop.py` where Track A GPU single-stage output had been overwritten with old `stage2_policy.bin`.
+- **Upgrades Implemented & Verified (No Training Started)**:
+  - Upgraded `audit_biomechanics.py`, `pareto_gate.py` (`eq_ok` + `speed_ok` hard gates), `distill_equivariant.py` (`--init-bin` direct AMPW support + exact teacher/student norm separation), `train_amp_mc_gpu.py` (`--init-bin`, `sym_weight=25.0`, Straight-Knee Stance Economy `r_straight_knee`, zero lateral drift `r_lat`, live CPU validation), and `train_amp_cpu_es.py` (equivariance & speed locked).
+  - Upgraded `audit_getup_biomechanics.py`, `audit_naturalness.py`, `pareto_gate_getup.py` (`posture_ok` hard gate), `train_getup_human_gpu.py` (Anti-Scorpion Low-Foot Gate, `+8°` Soft-Knee + anti-hyperextension, Symmetric Side-by-Side Stand, Goal-Yaw discipline + anti-yaw-spin, live `posture_ok` CPU gate), and `train_getup_cpu_es.py` (`--focus posture_clean` + `posture_ok` key).
+  - Upgraded `run_local_autonomous_loop.py` for 12-hour CPU+GPU alternating macro-cycles (`GPU_AMP_EQUIVARIANT + 15s distill` <-> `CPU_ES_AMP + 15s distill` and `GPU_GETUP_NATURAL` <-> `CPU_ES_GETUP`) with Single-GPU mutex, concurrent CPU+GPU parallelism, and strict circuit breakers (`a0_fails>=4`, `b0_gpu_fails>=4`, `stalls>=3`).
+  - Verified `py_compile` on all 12 scripts, re-scored baseline champions into `champion_amp.json` & `champion_getup.json`, verified `amp_v45_eq` passes `pareto_gate.py`, reset `autonomous_run_state.json`, and confirmed `run_local_autonomous_loop.py --dry-run` schedules `Case B0 (GPU_AMP_EQUIVARIANT from amp_v45_eq)` and `Case A0 (GPU_GETUP_NATURAL)`.
+- **Modified files**: `phc_motion_sim/train/{eval_getup_recovery.py,audit_biomechanics.py,pareto_gate.py,audit_getup_biomechanics.py,audit_naturalness.py,pareto_gate_getup.py,distill_equivariant.py,train_amp_mc_gpu.py,train_amp_cpu_es.py,train_getup_human_gpu.py,train_getup_cpu_es.py,run_local_autonomous_loop.py,autonomous_run_state.json,champion_amp.json,champion_getup.json}`, `docs/{PHC_HANDOVER.md,BIOMECHANICS_REFERENCES.md,DEVELOPMENT_HISTORY.md}`.
+
+---
+
+### 2026-12-19 (10:28 JST) — Track B Historic Breakthrough: `amp_auto_r84_eq` (`soft_total=18.43`, `+49.7%` gain, Straight-Knee + Zero Toe-Up + Zero Limp)
+- **Root Causes Fixed**:
+  1. Embedded exact sagittal mirror-equivariant inference (`mirror_eq`) into `eval_amp.py` / `train_amp_cpu_es.py`, keeping `eq_rmse = 0.0000` across every ES generation (followed by 15s `distill_equivariant.py` snap-back).
+  2. Added `ic_ankle_df`, `ic_foot_pitch`, `ic_toe_up` to `audit_biomechanics.py`, `pareto_gate.py`, and `train_amp_cpu_es.py` after diagnosing excessive bent-knee landing (`56.1°`) and toe-up (`41.6°` / ankle DF `54.1°`).
+  3. Added `t=0` gait-initiation stride offset to `rollout_amp_turns()` in `audit_biomechanics.py` so exact mirror-equivariant policies pass `Turns` (`popOK=0/20 -> 20/20`).
+- **Results (`amp_auto_r84_eq`, wired into `view_amp_autonomous.bat`)**:
+  - `falls=0`, `morph=7/7`, `push=8/8` (`0/180/260/340N` all `8/8`), `eq_ok=True`, `speed_ok=True`, **`soft_total = 36.67 -> 18.43 (+49.7%)`**.
+  - **Walk (`1.39 m/s`, `lat_drift=0.0016 m/s`)**: `ic_knee_mean 56.1° -> 21.6°`, `ic_ankle_df 54.1° -> 3.9°`, `ic_foot_pitch 41.6° -> 6.5°`, `ic_toe_up 41.1° -> 12.2°`, `heel_only 16.6% -> 1.2%`, `eq_rmse=0.0023`, `leg_cyc=0.20°`, `arm_cyc=0.16°`, `hip_z_cyc=0.11°`, `pelvis_z_cyc=0.54mm`, `step_len_asym=0.45%`, `step_time_asym=0.00%`.
+  - **Run**: `ic_knee_mean 30.5° -> 15.5°`, `ic_ankle_df 31.7° -> 11.5°`, `ic_foot_pitch 32.7° -> 20.6°`, `qacc 175.9 -> 148.3`.
+  - **Turn**: `sum = 0.00` (L/R StepLen `2.6%/3.7%`, StepTime `3.5%/3.8%`, PelvRoll `1.64°`).
+- **Track A (`getup_auto_r84`, 90M)**: `REJECT` (`std6=0/6`, `bothLoad=0/6`, `comp=100%`, `br=0`). Prior 65M `r82/r83` reached `bothLoad=6/6` and `lift_ok=True`, so next Track A step should focus on `6/6` standing lock-in rather than lengthening blindly.
+- **Modified files**: `phc_motion_sim/view_amp_autonomous.bat`, `phc_motion_sim/train/{eval_amp.py,audit_biomechanics.py,pareto_gate.py,train_amp_cpu_es.py,train_getup_human_gpu.py,audit_getup_biomechanics.py,run_local_autonomous_loop.py,champion_amp.json}`, `docs/DEVELOPMENT_HISTORY.md`.
+
+---
+
+### 2026-12-19 (12:44 JST) — 40-Min Autonomous Track A Polish: `getup_posture_es_r90` (`soft_total: 21.22 -> 5.85`, `-72.4%`)
+- **Fixes Applied**:
+  1. `train_getup_cpu_es.py`: Updated `make_key` to prioritize safe survival (`6/6, br<=5`) + `m30` + holistic `soft_total`, evaluated `m30` whenever `s["passed"]==6`, added `both_load_poses` maintenance penalty to `posture_clean`, and saved `latest_policy.bin`.
+  2. Ran `getup_posture_es_r88` -> `r89` (`11.68 -> 6.13`) -> `r90` (`6.13 -> 5.85`, Gen 50 `br=2`).
+- **Results (`getup_posture_es_r90`, wired into `eval_getup_recovery.py` / `view_getup_recovery.bat`)**:
+  - `std6=6/6`, `morph30=30/30`, `bothLoad=6/6`, `flat=95.1%`, `full_sole=92.0%`, `HF=13.6%`, `rev=0.88/s`, `qacc=75.8`, `br=2`.
+  - **`lowFzMax`**: `1.05m` (`v2`) / `1.00m` (`r85`) → **`0.57m`** (`audit_naturalness`).
+  - **`knMin`**: `-4.3°` (`v2`) → **`+4.1°`** (natural soft-knee standing).
+  - **`splitMax`**: `33.2°` (`v2`) → **`8.7°`** (feet neatly side-by-side in all 6 poses).
+  - **`yawE`**: `89.0°` (`v2`) / `74.1°` (`r85`) → **`38.0°`** (Prone **`0.3°`**, RightSide **`2.1°`**, AllFours **`2.7°`**).
+- **Modified files**: `phc_motion_sim/train/{train_getup_cpu_es.py,eval_getup_recovery.py,champion_getup.json}`, `docs/{PHC_HANDOVER.md,DEVELOPMENT_HISTORY.md}`.
+
+---
+
+### 2026-12-23 (16:26 JST) — 14.88-Hour Autonomous All-Model Pure-Physics Campaign (`MASTER_16H_FINAL_BUNDLE`: FSM `40/50 -> 50/50`, `rf=12 -> 0`)
+- **Intent**: Teach subdued/small-motion/diverse human get-up patterns and systematically improve all 5 active PHYSHUMAN policies (`getup`, `amp`, `impact`, `recovery`, `stop`) locally on RTX 3060 Ti within a 17h unattended budget without touching `android_demo` assets until review.
+- **Measured Winners** (staged under `phc_motion_sim/train/checkpoints/MASTER_16H_FINAL_BUNDLE/`, full report in `MASTER_16H_FINAL_REPORT.md`):
+  - **`fsm50`**: `40/50 (rf=12)` → **`50/50 (rf=0)`** (`A=24/24 rf=0`, `B=10/10 rf=0`, `D=16/16 rf=0 stum=1.11s`) with both `r90` (`A=0.30s`) and `calm_v5` (`A=2.36s`).
+  - **`amp_policy.bin` (`walk_r6`, `811CB6F1805B`)**: `StepLenAsym 19.9%→1.9%`, `StepTimeAsym 26.4%→0.7%`, `HS_kn 10.4/31.1°→5.4/4.8° (diff 0.6°)`, `EqRMSE 0.0562→0.0286`, `HeadYaw 4.3°/9.4°`, `PelvZAsym 9.4→0.1mm`, `SpineYaw 3.96→0.47°`, `LegCycRMSE 9.21→1.53°`, `FootPitchCyc 26.24→1.86°`, `FVexc p99 1.09×→0.97×`, `qacc 114.6→97.3`, `CoT 16.02→15.16`. (Alt speed-opt `walk_r5a`: `slA=0.6%, stA=0.7%, spd_err=0.156`.)
+  - **`impact_policy.bin` (`impact_r8`, `C7A24202095D`)**: `24/24`, `fh_arch 2.06→0.02s`, `ws_tp +15.1→+13.4°`, `ws_stop 1.36→0.92s`, `rh_stop 0.80→0.64s`, `end_h=0.00`.
+  - **`recovery_policy.bin` (`recovery_r3`, `6D773E72DA70`)**: `24/24 exits`, 360° kicks `25/32→32/32`, `settle_med 1.18→0.26s`, `end_ch 11.1→1.3°`.
+  - **`stop_policy.bin` (`stop_r3`, `DA00AA43923B`)**: 360° nudges `8/16→16/16`, `ws_dist 0.95→0.53m`, `ws_end_h 0.05→0.00`, `ws_stop 1.32→0.94s`, `ws_tp=+9.8°`.
+  - **`getup_policy.bin` (3 pure-physics 160D `GETW` diversity variants, all `144/144`)**: `crisp_r90` (`qa_med=85.2, 50/50`), **`calm_v5`** (`5E0E9A23A39D`, `6/6, qa_med=65.7 [-23%], vz95=1.03, split=6.0°, 50/50`), **`subdued_v6`** (`C77BEBAEDC97`, `6/6, qa_med=45.6 [-47%, p10 22.3 vs CMU 21.7!], qv_med=1.48 [-29%], vz95=1.00 [p10 0.60], split=6.5°, 46/50`).
+- **Key Findings**: Additive `r_quiet` caused floor-camping (`0/6, qv=0.02`); weak multiplicative gates (`0.14` floor) were bypassed by the standing jackpot (`qv=2.7-3.0`); calibrated direct kinetic excess + action-rate penalty + standing `t_gate=2.6-2.85s` without additive floor bonuses achieved true calm/subdued rising (`6/6, 144/144`).
+- **Modified/Added**: `phc_motion_sim/train/{train_getup_style_gpu.py,train_getup_style_v2_gpu.py,train_getup_style_v3_gpu.py,train_getup_v4_gpu.py,train_getup_calm_v5_gpu.py,train_walk_sym_r3_gpu.py,train_walk_sym_r4_gpu.py,train_walk_sym_r5_gpu.py,train_specialists_16h_gpu.py,eval_master_bundle.py,run_16h_master_campaign.py,run_phase2_campaign.py,run_phase3_campaign.py,run_phase4_campaign.py,run_phase5_calm_getup.py,run_phase6_final_polish.py}`, `phc_motion_sim/train/checkpoints/MASTER_16H_FINAL_BUNDLE/`, `phc_motion_sim/train/checkpoints/MASTER_16H_FINAL_REPORT.md`, `docs/DEVELOPMENT_HISTORY.md`.
+
+### 2026-12-23 (16:50 JST) — `PHYSHUMAN v1.8.0` (`version-code 39`) APK Built & Uploaded to XREA
+- Integrated all 5 `MASTER_16H_FINAL_BUNDLE` winners (`amp_policy.bin`=`walk_r6`, `impact_policy.bin`=`impact_r8`, `recovery_policy.bin`=`recovery_r3`, `stop_policy.bin`=`stop_r3`) plus 3-variant pure-physics get-up diversity per fall (`45% calm_v5` / `25% crisp_r90` / `30% subdued_v6`, auto-falling back to `calm_v5/crisp_r90` on consecutive re-fall). Backed up `v1.7.2` policies as `*_v172_bak.bin` (excluded from APK).
+- Built Release ARM64-v8a APK (`17,361,086 bytes`, `16.56 MB`, v3 signature OK, 16KB page-aligned `zipalign -c -P 16 4` OK, zero Java/Kotlin), updated `dist/web/app/physhuman/index.html`, and uploaded both files to XREA `/public_html/app/physhuman/`. Pixel 9a was not connected (deferred).
+- **Modified files**: `android_demo/native/src/physics/MuJoCoSimulationCore.{h,cpp}`, `android_demo/app/src/main/assets/policies/*.bin`, `android_demo/dist/web/app/physhuman/{PHYSHUMAN.apk,index.html}`, `android_demo/dist/PHYSHUMAN.apk`, `docs/DEVELOPMENT_HISTORY.md`.
+
+### 2026-12-23 (17:12 JST) — `PHYSHUMAN v1.8.1` (`version-code 40`) Launch-Crash Hotfix Uploaded to XREA
+- **Root Cause**: `v1.8.0` packed shaders from stale `apk_stage/assets/shaders/` (14 files) instead of `app/src/main/assets/shaders/` (17 files), omitting `pbr_skin.vert.spv`, `pbr_skin.frag.spv`, `shadow_skin.vert.spv`, and `THIRD_PARTY_NOTICES.txt`. Also normalized `.so` packing to `Optimal` matching verified `v1.7.2`.
+- **Fix & Verification**: Synced `apk_stage/assets/`, rebuilt `PHYSHUMAN v1.8.1` (`13,429,239 bytes`, `12.81 MB`, `versionCode=40`), asserted `MISSING_VS_V172=NONE` (only `getup_policy_crisp.bin`, `getup_policy_subdued.bin`, and `META-INF/*` added), `apksigner verify` v3 OK, `zipalign -c -P 16 4` OK, uploaded `PHYSHUMAN.apk` + `index.html` to XREA.
+
+### 2026-12-23 (20:30 JST) — Consolidated Systematic Training Lessons Playbook & Updated Handover Docs
+- **User Intent**: Consolidate all RL/physics training successes, failures, and *later-discovered defects in previously "successful" models* through `PHYSHUMAN v1.8.1` into systematic, reusable documentation.
+- **Changes**:
+  - Created `docs/TRAINING_PLAYBOOK_LESSONS.md` (Golden Rules Top 10, chronological "Success → Later Defect" audit table `2026-12-13..12-23`, domain-specific failure/fix matrices for Get-Up / Walk / Specialists, operational/eval/APK traps, pre-run checklist, and open trade-offs).
+  - Updated `docs/PHC_HANDOVER.md` from `2026-12-18/19` to `2026-12-23` (`PHYSHUMAN v1.8.1`, `versionCode=40`, active policy MD5s, `fsm50` scoreboard, `eval_master_bundle.py` commands, cross-link to playbook, Pixel 9a test status pending).
+  - Appended §7 to `docs/BIOMECHANICS_REFERENCES.md` summarizing `walk_r6` two-sided `+8°` heel-strike band, `calm_v5/v6` zero-camping kinetic pacing, and `impact_r8` chest-pitch spine law.
+- **Scope**: Documentation only (`docs/*.md`); parent C++ simulator and `android_demo` source/assets untouched.
+
+### 2026-12-23 (21:03 JST) — `PHYSHUMAN v1.9.0` (`versionCode=41`) All 8 User Requests Implemented, Pixel 9a Verified & Uploaded to XREA
+- **User Intent**: (1) Camera tracking + tighter movement area, (2) fix portrait/landscape aspect ratio glitch, (3) fix sleep/resume glitches, (4) add gather-all-to-center button, (5) switch get-up variant/direction when stuck, (6) add running mode, (7) diverse human body types, (8) increase ball pool limit.
+- **Implemented**:
+  - Tightened stage bounds (`wander r<=1.75m`, `fence r>2.25m`, `tap<=2.50m`) and added smooth camera tracking (`userSelectedAgentId` or active centroid) in `MuJoCoSimulationCore.cpp` / `main.cpp`.
+  - Fixed rotation aspect ratio by adding `VulkanContext::SwapchainNeedsRecreate` (every-frame check), matching logical `ANativeWindow` orientation when `caps.currentExtent` lags behind (`win=1080x2424` vs `curExt=2424x1080` verified live on Pixel 9a!), and flagging `OUT_OF_DATE`.
+  - Fixed sleep/resume lifecycle (`simPaused`, `simResumeReset`, 50ms catch-up cap, `InputHandler::ResetTouches`, `SensorHandler::OnResume` state reset + queue drain + 600ms spike mute).
+  - Added `GATH` button (`GatherAllToCenter`, concentric rings up to 32 agents) and `RUN` toggle (`run_policy.bin` = `amp_pro_v10`, MD5 `68E8834409B0`, verified `6/6` body types circle-run `2.26 m/s`) with `G/H/N/U` glyphs in `OverlayUI`.
+  - Added stuck get-up auto-switch (`4.0s` timeout cycles `calm_v5/crisp_r90/subdued_v6` + `yawShift +90°/+180°/-90°` + motor relax; verified live on Pixel 9a `a4: var 2->0 yawShift=90d` -> `up=1.00` in `1.48s`).
+  - Added 6 real-scaled human body archetypes (`h=0.88–1.10, w=0.88–1.18, 42–90 kg`, proportional mass/inertia/damping/armature/actuator scaling, shirt colors, height-normalized `GETW`/`AMPW` obs, matching GPU skinning scale; `6/6` walk/run/getup verified in MuJoCo 4.1.0).
+  - Increased `kMaxBalls` `12 -> 48` (`life=10.0s` + LRU recycling).
+  - Fixed APK packaging to use Python `zipfile.ZIP_STORED` for `resources.arsc` (fixing PS5.1 `NoCompression` `-124` error) and stripped `libmujoco.so` (`56.6 MB -> 5.64 MB`, final APK `14,760,515 bytes`, `14.08 MB`, `MISSING_VS_V181=NONE`).
+- **Verification**: Installed & tested live on Pixel 9a (`5B041JEBF23789`) — 60 FPS, `300.0 inf/s` (6 agents), all 6 body archetypes, `RUN` laps, 15 rapid balls, `GATH`, stuck get-up rescue, portrait/landscape resize, and post-sleep wake all passed; screenshots inspected. Uploaded APK + `index.html` to XREA.
+
+
+
+
+
+### 2026-12-23 (23:30 JST) — `PHYSHUMAN v2.0.0` (`versionCode=42`) Realistic MPFB2/MakeHuman Model + Horizontal `TILT` Gravity Fix, Pixel 9a Verified & Uploaded to XREA
+- **User Intent**: (1) Change `TILT` gravity baseline so a flat face-up phone yields straight-down gravity; (2) build & integrate a realistic human model using Blender 5.2 LTS + MPFB + MakeHuman CC0 assets.
+- **Implemented**:
+  - **Horizontal `TILT` baseline**: Defaulted `SensorHandler::filteredGravity_` to `{0, 0, -9.81}` (device `-Z` = down), exposed `VulkanContext::CurrentTransform()`, and mapped both gravity and back-tap impulses through `devToScreen` (`ROTATE_90/180/270`) + camera Yaw in `main.cpp`. Verified live on Pixel 9a (`TILT` ON while flat keeps all 3 agents upright with zero sideways drift).
+  - **MPFB2 / MakeHuman (CC0) human asset pipeline**: Created `android_demo/tools/export_mpfb_human.py` & editable `android_demo/tools/mpfb_human_base.blend` (Blender 5.2 LTS, MPFB 2.0.18, `game_engine` rig, `feet_on_ground=False`). Exported `human_mesh.bin` (`HPM1`, `9,265 verts / 16,405 tris`, `976,156 B`, max edge `0.107m`) & `human_atlas.bin` (`HPT1`, `1024x1024 RGBA8 SRGB`, `4,194,316 B`, shirt desaturated for 6-color per-agent tinting, real alpha kept for hair bangs & eyebrows).
+  - **Root causes caught & fixed during live Pixel 9a testing**:
+    1. Blender 5.2 `DECIMATE` on `me.copy()` with unapplied MPFB2 shape keys exploded `skin` triangles (`max_edge=1.885m`, 5,306 broken tris). Fixed by building a shape-key-free mesh via `from_pydata` + `foreach_get/set` UV copy before `DECIMATE`, plus `--python-exit-code 1` and per-part `max_edge` assertions.
+    2. Compositing `short02` hair (60% transparent) & `eyebrow002` (94% transparent) onto dark `[34,26,22]` produced a black band across the forehead. Fixed by preserving real alpha in `HPT1` (inpainting low-alpha RGB with mean hair/brow color) and adding `if (texSample.a < 0.35) discard;` in `pbr_skin.frag`.
+    3. Added `--min-sdk-version 29 --target-sdk-version 35` to `aapt2 link` and excluded `*_bak.bin` policies from APK packing (`16,751,320 bytes`, `15.98 MB`, `MISSING_VS_V190=NONE`).
+  - **C++/GLSL**: Updated `SkinnedHumanMesh.{h,cpp}` (`uv[2]`, 84B stride, `HPM1`/`HPT1` loaders), `VulkanRenderer.{h,cpp}` (`SRGB` atlas upload, `binding=4`, `location=6`, pool size `16->20`), `pbr_skin.{vert,frag}`, `THIRD_PARTY_NOTICES.txt`.
+- **Verification**: Installed & verified live on Pixel 9a (`5B041JEBF23789`) — `60 FPS`, `150 inf/s` (3 agents) / `300 inf/s` (6 agents), realistic face/eyes/eyebrows/wispy bangs/logo shirt tinting/jeans/sneakers, `RUN`, `XRAY`, and horizontal `TILT` all confirmed in screenshots. Uploaded `PHYSHUMAN.apk` + `index.html` to XREA `/public_html/app/physhuman/`.
+
+### 2026-12-23 (23:40 JST) — `PHYSHUMAN v2.1.0` (`versionCode=43`) Full PBR Materials (Normal + ORM Atlases), Pixel 9a Verified & Uploaded to XREA
+- **User Intent**: Upgrade the realistic MPFB2/MakeHuman human shader from albedo-only to full PBR with Normal, Roughness, AO, and Metallic maps, then update Pixel 9a and XREA.
+- **Implemented**:
+  - `android_demo/tools/export_mpfb_human.py`: Added `human_normal.bin` (`1024x1024 UNORM` OpenGL tangent-space: real 4K `male_casualsuit02_normal.png` gain `1.15`, real 2K `short02_normal.png`, Sobel micro-normal `strength=2.6` for shoes, high-pass `strength=1.4` for skin, flat for eyes/brows) and `human_orm.bin` (`R=AO, G=Roughness, B=Metallic`: real 2K `male_casualsuit02_ao.png` remapped `0.30+0.70*ao`, per-material roughness `0.06` eyes, `0.30` lips, `0.40-0.44` leather/logo, `0.44-0.58` skin, `0.48-0.70` hair, `0.76-0.92` knit cloth/denim). Saved previews `normal_preview.png` / `orm_preview.png`.
+  - `android_demo/native/src/gfx/VulkanRenderer.{h,cpp}`: Factored `uploadTex` helper, loaded `humanNormalImg_` / `humanOrmImg_` as `VK_FORMAT_R8G8B8A8_UNORM` (with neutral 1x1 fallbacks), added bindings `5` & `6` to `skinDSL_`/`skinDS_`, bumped descriptor pool `COMBINED_IMAGE_SAMPLER` `20 -> 24`, destroyed in `Shutdown`.
+  - `android_demo/native/shaders/pbr_skin.frag`: Added Christian Schuler `dFdx/dFdy` cotangent-frame normal perturbation (`mapN.y = -mapN.y` matching top-left UV `+v` down), `orm` sampling, AO-occluded hemisphere diffuse + roughness-attenuated specular IBL approximation, and geometric-normal SSS wrap.
+- **Verification**: Built `PHYSHUMAN_v210.apk` (`18,295,661 B`, `17.45 MB`, `MISSING_VS_V200=NONE`, `v3` signed, `zipalign -c -P 16 4` OK), verified live on Pixel 9a (3 & 6 agents, `60 FPS`, crisp denim creases / knit matte cloth / hair strand specular / leather sneakers / glossy eyes & lips / `XRAY`). Uploaded `PHYSHUMAN.apk` + `index.html` to XREA.
+
+### 2026-12-23 (23:59 JST) — `PHYSHUMAN v2.2.0` (`versionCode=44`) Zero-Behavior-Change CPU/GPU Thermal Optimization, Pixel 9a Verified & Uploaded to XREA
+- **User Intent**: Prevent Pixel 9a overheating by thoroughly reducing CPU and GPU load purely through optimization without changing physics behavior or visual quality.
+- **CPU Optimizations**:
+  - **MuJoCo 4.1.0 native island sleeping** (`MuJoCoSimulationCore.{h,cpp}`): Enabled `<flag sleep='enable'/>` and `sleep='init'`, implemented `WakeTree`, `SleepTree`, and public-API `SyncSleepArrays()`. Synced `mj_forward`/`mj_kinematics` before sleeping parked bodies so `mj_kinematics1` never wakes them on `qpos`/`xpos` mismatch. Verified live `nv_awake`: `1536 -> 117` (3 agents), `195` (5), `234` (6), `252` (6 + 3 balls), instant clean wake/sleep on `[-]`/`[+]`/`ThrowBallAtAgent`.
+  - **NEON 4-row blocked MLP & fast SiLU** (`MlpPolicy.cpp`): Shared input vector across 4 output rows (4x lower L1/L2 traffic) + IEEE-754 range-reduced degree-5 Horner `FastExpNeon` / `SiLUNeon` eliminating scalar `std::exp()`.
+  - **Build & Loop**: Added `-O3 -flto=thin -fno-math-errno` (`CMakeLists.txt`), changed outer `simThread` tick `120 Hz -> 60 Hz` (inner `200 Hz` physics & `50 Hz` policy unchanged), replaced deep-copy `SnapshotBuffer` with zero-alloc vector `swap`, cached unchanged `gravity` and `lockedAgentId` to skip redundant mutex locks.
+- **GPU Optimizations**:
+  - Tight `1024x1024` shadow map (`ortho [-4.5, 4.5]`, identical `8.79mm/texel`, 4x less shadow BW), removed dead `shadowPipe_` bind, 4-tap bilinear hardware PCF (`pbr_skin.frag`, `pbr_xray.frag`), multiply-chain Fresnel/rim replacing `pow`.
+  - Quarter-res bloom (`ext/4`) with exact 5-tap hardware-bilinear Gaussian (`post_blur.frag`).
+  - Hardware 3-level mipmaps (`1024->512->256`) on all 3 PBR atlases (`VulkanContext::CreateImage` + `vkCmdBlitImage`).
+  - Idle `ParticleSystem` skip (skips compute dispatch, barrier, and 4,096-vert draw when all particles are dead).
+- **Measured Thermal & Power Impact (Pixel 9a, 6 running agents, 60.0 FPS locked, 2+ min)**:
+  - `BIG`: `77.0 -> 48.0 C` (`-29 C`), `MID`: `77.0 -> 47.0 C` (`-30 C`), `LITTLE`: `65.0 -> 47.0 C` (`-18 C`), `G3D`: `59.0 -> 46.0 C` (`-13 C`), `soc_therm`: `46.8 -> 38.9 C` (`-7.9 C`); CPU clocks dropped to `0.70-1.22 GHz`.
+  - Uploaded `PHYSHUMAN.apk` (`18,295,661 B`, `MISSING_VS_V210=NONE`) + `index.html` to XREA.

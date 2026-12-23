@@ -364,7 +364,7 @@ def eval_live_tackle_sequence(model, data, site_ids, max_f, amp_pol, getup_pol, 
             else:
                 knocked_down = True
             mode = "GETUP"
-            rolling = (roll_pol is not None) and (float(m[2, 0]) > 0.45) and (pz < 0.42)
+            rolling = (roll_pol is not None) and (int(getup_pol["obs_dim"]) < 160) and (float(m[2, 0]) > 0.45) and (pz < 0.42)
             roll_streak = 0
             up_streak = 0
         elif mode == "GETUP":
@@ -420,7 +420,7 @@ def main() -> None:
 
     root = Path(__file__).resolve().parents[1]
     if args.getup_bin is None:
-        for name in ("getup_auto_r03", "getup_2stage_v2", "getup_es_v23", "getup_es_v22", "getup_es_v21", "getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7", "getup_amp_v1", "getup_goal_v3"):
+        for name in ("getup_posture_es_r90", "getup_posture_es_r89", "getup_auto_r85", "getup_muscle_es_v2", "getup_muscle_es_v1", "getup_zerobridge_es_v1", "getup_auto_r03", "getup_2stage_v2", "getup_es_v23", "getup_es_v22", "getup_es_v21", "getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7", "getup_amp_v1", "getup_goal_v3"):
             cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
             if cand.exists():
                 args.getup_bin = cand
@@ -430,7 +430,7 @@ def main() -> None:
         if cand.exists():
             args.roll_bin = cand
     if args.amp_bin is None:
-        for name in ("amp_auto_r15", "amp_es_v54", "amp_es_v51", "amp_v45_hybrid", "amp_v42_hybrid", "amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v26_eq", "amp_sym_v24_eq", "amp_sym_v20"):
+        for name in ("amp_auto_r84_eq", "amp_auto_r81_eq", "amp_muscle_es_v3", "amp_muscle_es_v2", "amp_auto_r58", "amp_zerolimp_v4", "amp_zerolimp_v3", "amp_es_v54", "amp_es_v51", "amp_v45_hybrid", "amp_v42_hybrid", "amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v26_eq", "amp_sym_v24_eq", "amp_sym_v20"):
             cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
             if cand.exists():
                 args.amp_bin = cand

@@ -59,12 +59,21 @@ def load_ampw(path: Path) -> dict[str, np.ndarray]:
 
 
 def infer_ampw(pol: dict[str, np.ndarray], obs: np.ndarray) -> np.ndarray:
-    x = np.clip((obs - pol["obs_mean"]) * pol["obs_inv_std"], -10.0, 10.0)
-    z1 = x @ pol["w0"].T + pol["b0"]
-    h1 = z1 / (1.0 + np.exp(-np.clip(z1, -30.0, 30.0)))
-    z2 = h1 @ pol["w1"].T + pol["b1"]
-    h2 = z2 / (1.0 + np.exp(-np.clip(z2, -30.0, 30.0)))
-    return (h2 @ pol["w2"].T + pol["b2"]).astype(np.float64)
+    def _fwd(o: np.ndarray) -> np.ndarray:
+        x = np.clip((o - pol["obs_mean"]) * pol["obs_inv_std"], -10.0, 10.0)
+        z1 = x @ pol["w0"].T + pol["b0"]
+        h1 = z1 / (1.0 + np.exp(-np.clip(z1, -30.0, 30.0)))
+        z2 = h1 @ pol["w1"].T + pol["b1"]
+        h2 = z2 / (1.0 + np.exp(-np.clip(z2, -30.0, 30.0)))
+        return (h2 @ pol["w2"].T + pol["b2"]).astype(np.float64)
+
+    a1 = _fwd(obs)
+    mq = pol.get("mirror_eq")
+    if mq is None:
+        return a1
+    obs_p, obs_s, act_p, act_s = mq
+    a2 = _fwd(obs[obs_p] * obs_s)[act_p] * act_s
+    return 0.5 * (a1 + a2)
 
 
 def _quat_to_mat(q: np.ndarray) -> np.ndarray:
@@ -145,6 +154,11 @@ def run_demo(model, data, site_ids, max_f, pol, hs=1.0, ms=1.0, ss=1.0, fric=1.0
     mujoco.mj_resetData(model, data)
     data.qpos[2] = 0.93 * hs
     data.qvel[0] = 1.0 * hs
+    if pol.get("mirror_eq") is not None:
+        # Tiny gait-initiation stride offset so exact mirror-equivariant policies step cleanly instead of symmetric hopping
+        data.qpos[7 + 19] = -0.08
+        data.qpos[7 + 26] = +0.08
+        data.qpos[7 + 22] = +0.10
     mujoco.mj_forward(model, data)
     prev_act = np.zeros(ACT_DIM, dtype=np.float64)
     filt_act = np.zeros(ACT_DIM, dtype=np.float64)
@@ -234,7 +248,7 @@ def main() -> None:
     args = p.parse_args()
 
     root = Path(__file__).resolve().parent.parent
-    pol_path = args.bin or (root / "train" / "checkpoints" / "amp_auto_r15" / "amp_policy.bin")
+    pol_path = args.bin or (root / "train" / "checkpoints" / "amp_muscle_es_v3" / "amp_policy.bin")
     pol = load_ampw(pol_path)
     model = mujoco.MjModel.from_xml_path(str(root / "models" / "phc_humanoid.xml"))
     data = mujoco.MjData(model)

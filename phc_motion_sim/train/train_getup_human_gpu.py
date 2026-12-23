@@ -29,6 +29,7 @@ import warp as wp
 from audit_getup_biomechanics import audit_getup_xray
 from audit_naturalness import audit_getup_policy
 from pareto_gate_getup import SOFT_SPEC, eval_morph30
+from muscle_biomech import compute_muscle_penalties_torch
 from train_amp import AmpDiscriminator, RunningNorm as AmpRunningNorm
 from train_getup import RunningNorm
 from train_getup_amp_gpu import (
@@ -98,6 +99,7 @@ class GpuHumanGetUpEnv:
         self.prev_act = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
         self.prev2_act = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
         self.prev_qvel = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
+        self.prev_tau = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
         self.qvel_lp = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
         self.filt_act = torch.zeros((self.N, ACT_DIM), dtype=torch.float32, device=device)
         self.prev_rf = torch.zeros((self.N, 3), dtype=torch.float32, device=device)
@@ -113,6 +115,8 @@ class GpuHumanGetUpEnv:
         self.bridge_streak = torch.zeros(self.N, dtype=torch.int32, device=device)
         self.stage2_steps = torch.zeros(self.N, dtype=torch.int32, device=device)
         self.stage2_done = torch.zeros(self.N, dtype=torch.bool, device=device)
+        self.both_load_steps = torch.zeros(self.N, dtype=torch.int32, device=device)
+        self.both_load_done = torch.zeros(self.N, dtype=torch.bool, device=device)
         self.rolled_done = torch.ones(self.N, dtype=torch.bool, device=device)
         self.ep_rew = torch.zeros(self.N, dtype=torch.float32, device=device)
         self.ep_qacc_rise_sum = torch.zeros(self.N, dtype=torch.float32, device=device)
@@ -160,8 +164,25 @@ class GpuHumanGetUpEnv:
                     frames.append(qm)
         if not frames:
             return None
+        # Add synthetic Both-Feet-Loaded Deep Squat RSI poses (pz=0.50..0.64m, both feet flat under COM!)
+        # so the policy learns the natural "load both feet -> extend knees smoothly to stand" endgame!
+        rng_sq = np.random.default_rng(42)
+        for _ in range(max(120, len(frames) // 3)):
+            q_sq = np.zeros(nq, dtype=np.float32)
+            kn = float(rng_sq.uniform(1.15, 1.75))      # 66..100 deg knee bend
+            hip = -0.82 * kn                            # hip flexion keeping torso over feet
+            ank = 0.42 * kn                             # ankle dorsiflexion keeping soles flat
+            q_sq[2] = float(0.88 - 0.34 * np.sin(0.5 * kn))
+            q_sq[3] = 1.0                               # upright facing +X
+            q_sq[7 + 1] = 0.18                          # slight forward trunk lean over feet
+            q_sq[7 + 4] = 0.15
+            q_sq[7 + 19] = hip; q_sq[7 + 26] = hip      # R/L hip_y symmetric
+            q_sq[7 + 22] = kn;  q_sq[7 + 29] = kn       # R/L knee symmetric
+            q_sq[7 + 23] = -ank; q_sq[7 + 30] = -ank    # R/L ankle dorsiflexion
+            q_sq[7 + 9] = -0.45; q_sq[7 + 14] = -0.45   # arms slightly forward for counterbalance
+            frames.append(q_sq)
         arr = torch.from_numpy(np.asarray(frames, dtype=np.float32)).to(self.device)
-        print(f"Loaded {arr.shape[0]} real-human CMU Stage-2 single-foot weight-shift RSI poses (pz=0.38..0.60m)!", flush=True)
+        print(f"Loaded {arr.shape[0]} Stage-2 + Both-Feet-Squat RSI poses (pz=0.38..0.64m)!", flush=True)
         return arr
 
     @torch.no_grad()
@@ -236,6 +257,7 @@ class GpuHumanGetUpEnv:
         self.prev_act[idx] = a0
         self.prev2_act[idx] = a0
         self.prev_qvel[idx] = 0.0
+        self.prev_tau[idx] = 0.0
         self.qvel_lp[idx] = 0.0
         self.filt_act[idx] = a0
         self.ep_steps[idx] = 0
@@ -271,6 +293,8 @@ class GpuHumanGetUpEnv:
         self.t_rise[idx] = torch.clamp((0.91 - zs) / 0.36, 0.80, 2.20)
         self.stage2_steps[idx] = torch.where(m_rsi, torch.full((k,), 4, dtype=torch.int32, device=self.device), torch.zeros(k, dtype=torch.int32, device=self.device))
         self.stage2_done[idx] = m_rsi
+        self.both_load_steps[idx] = 0
+        self.both_load_done[idx] = False
         self.rolled_done[idx] = (~m_sup) | m_rsi
 
     @torch.no_grad()
@@ -471,8 +495,9 @@ class GpuHumanGetUpEnv:
         lift_mask = ((pz >= 0.35) & (pz <= 0.72)).float()
         kn_tgt = 1.00 - 0.40 * torch.clamp((pz - 0.58) / 0.14, 0.0, 1.0)
         pike_pen_val = torch.clamp((kn_tgt - max_knee) / 0.55, 0.0, 1.0) * lift_mask
-        far_foot_pen = torch.clamp((min_f_xy - 0.44) / 0.30, 0.0, 1.0) * lift_mask
-        pen_pike = 2.80 * pike_pen_val + 2.20 * far_foot_pen
+        far_foot_pen = torch.clamp((min_f_xy - 0.32) / 0.26, 0.0, 1.0) * lift_mask
+        lift_slip_pen = lift_mask * torch.clamp(torch.sqrt(slip2 + 1e-6) - 0.30, min=0.0)
+        pen_pike = 2.80 * pike_pen_val + 2.40 * far_foot_pen
 
         # Core rising progress (strictly 0.0 while lying flat on floor -> ZERO floor-camping reward!)
         r_head  = not_bridge * torch.clamp((head_z - 0.28) / 1.30, 0.0, 1.05)
@@ -484,22 +509,50 @@ class GpuHumanGetUpEnv:
         min_hz = torch.minimum(rh_z, lh_z)
         r_hand = torch.where((pz < 0.64) & (not_inv > 0.5) & (min_hz < 0.16) & (chest_z > pz + 0.05), 0.30 * not_bridge, torch.zeros_like(pz))
 
-        # Goal-direction facing reward
+        # Goal-direction facing reward (stronger yaw discipline so Supine/Side finish facing goal_yaw!)
         fwd_x, fwd_y = R[:, 0, 0], R[:, 1, 0]
         fn = torch.hypot(fwd_x, fwd_y).clamp(min=1e-5)
         dot_goal = (fwd_x / fn) * self.goal_dir_w[:, 0] + (fwd_y / fn) * self.goal_dir_w[:, 1]
-        r_goal_yaw = 1.10 * torch.clamp((pz - 0.48) / 0.36, 0.0, 1.0) * (0.5 + 0.5 * dot_goal)
+        r_goal_yaw = 2.20 * torch.clamp((pz - 0.42) / 0.36, 0.0, 1.0) * (0.5 + 0.5 * dot_goal)
 
-        # COM over feet + balanced calm upright lock-in (moderate weight so rushing does NOT beat calm tempo!)
+        # Both-Feet Weight-Bearing Pre-Stand Gate (0.40 <= pz <= 0.76m):
+        # Requires BOTH feet planted flat under COM with flexed knees before driving upright!
         fx = 0.5 * (rf[:, 0] + lf[:, 0])
         fy = 0.5 * (rf[:, 1] + lf[:, 1])
         d2 = (self.qpos[:, 0] - fx) ** 2 + (self.qpos[:, 1] - fy) ** 2
+        both_planted_now = (
+            (pz >= 0.40) & (pz <= 0.76) & (not_inv > 0.5)
+            & (rf[:, 2] < 0.085) & (lf[:, 2] < 0.085)
+            & (rf_flat > 0.80) & (lf_flat > 0.80)
+            & (q_rk > 0.45) & (q_lk > 0.45)
+            & (d2 < 0.14)
+        )
+        self.both_load_steps = self.both_load_steps + both_planted_now.to(torch.int32)
+        just_both_loaded = (~self.both_load_done) & (self.both_load_steps >= 3)
+        self.both_load_done = self.both_load_done | just_both_loaded
+        # Anti-camping: per-step both-feet loading reward turns OFF once unlocked so policy MUST stand up!
+        pre_both = (~self.both_load_done).float()
+        r_both_feet_load = (
+            pre_both * ((pz >= 0.40) & (pz <= 0.76) & (not_inv > 0.5)).float() * not_bridge
+            * (1.20 * rf_sole_ok * lf_sole_ok * torch.exp(-4.5 * d2))
+            + torch.where(just_both_loaded, torch.full_like(pz, 14.0), torch.zeros_like(pz))
+        )
+
+        # COM over feet + balanced calm upright lock-in (moderate weight so rushing does NOT beat calm tempo!)
         r_com = torch.where((pz > 0.26) & (not_inv > 0.5), 0.72 * not_bridge * feet_down * torch.exp(-3.5 * d2), torch.zeros_like(pz))
 
         lv2 = (self.qvel[:, 0:3] ** 2).sum(dim=-1)
         av2 = (self.qvel[:, 3:6] ** 2).sum(dim=-1)
-        knee_straight = torch.exp(-3.0 * ((q_rk - 0.12) ** 2 + (q_lk - 0.12) ** 2))
-        pen_hyper = 0.60 * (torch.clamp(0.03 - q_rk, min=0.0) + torch.clamp(0.03 - q_lk, min=0.0))
+        # Soft-knee standing target (+8 deg = 0.14 rad) + anti-hyperextension guard + symmetric side-by-side hip stance!
+        knee_straight = torch.exp(-5.0 * ((q_rk - 0.14) ** 2 + (q_lk - 0.14) ** 2))
+        pen_hyper = (0.80 + 2.80 * (pz > 0.65).float()) * (torch.clamp(0.06 - q_rk, min=0.0) + torch.clamp(0.06 - q_lk, min=0.0))
+        q_rhip_y = self.qpos[:, 7 + 19]
+        q_lhip_y = self.qpos[:, 7 + 26]
+        hip_split_abs = (q_rhip_y - q_lhip_y).abs()
+        r_sym_stand = torch.exp(-6.0 * (hip_split_abs ** 2))
+        pen_split = (pz > 0.72).float() * 1.40 * torch.clamp(hip_split_abs - 0.12, min=0.0)
+        # Anti-Scorpion Low-Foot Guard: feet must ALWAYS stay low (<= 0.28m) while pelvis is low (pz < 0.55m), even during roll/prone/supine!
+        low_foot_over = (pz < 0.55).float() * torch.clamp(torch.maximum(rf[:, 2], lf[:, 2]) - 0.28, min=0.0)
         sole_both = 0.5 * (rf_sole_ok + lf_sole_ok)
         is_standing = (pz > 0.76) & (up_z > 0.85) & (head_z > 1.40)
         is_tall_stand = (pz > 0.85) & (up_z > 0.90) & (head_z > 1.50) & (q_rk < 0.40) & (q_lk < 0.40) & (rf_flat > 0.88) & (lf_flat > 0.88) & (rf[:, 2] < 0.05) & (lf[:, 2] < 0.05)
@@ -510,11 +563,16 @@ class GpuHumanGetUpEnv:
         u_pace = torch.clamp(t_sec / self.t_rise.clamp(min=0.5), 0.0, 1.0)
         pz_tgt = self.z_start + (0.91 - self.z_start) * 0.5 * (1.0 - torch.cos(np.pi * u_pace))
         r_pace = 0.75 * not_bridge * not_inv * torch.exp(-8.0 * (pz - pz_tgt) ** 2)
-        # Sequential Stage-2 Gate: 3x higher standing reward after genuine single-foot weight shift (smooth 0.30 -> 1.0 so exploration never stalls!)
+        # Sequential Stage-2 Gate: standing reward is gated by single-foot weight shift; both-feet loading is rewarded additively via r_both_feet_load!
         s2_gate = torch.where(self.stage2_done, torch.ones_like(pz), torch.full_like(pz, 0.30))
         r_stand = s2_gate * (
-            torch.where(is_standing, (4.50 + 3.50 * sole_both + 2.00 * knee_straight * (0.20 + 0.80 * sole_both)) * torch.exp(-0.9 * lv2) * torch.exp(-0.18 * av2), torch.zeros_like(pz))
-            + torch.where(is_tall_stand, 3.50 * torch.exp(-1.4 * lv2) * torch.exp(-0.22 * av2), torch.zeros_like(pz))
+            torch.where(
+                is_standing,
+                (4.20 + 3.20 * sole_both + 2.20 * knee_straight * (0.20 + 0.80 * sole_both) + 2.20 * r_sym_stand * sole_both)
+                * torch.exp(-0.9 * lv2) * torch.exp(-0.18 * av2),
+                torch.zeros_like(pz),
+            )
+            + torch.where(is_tall_stand, (2.80 + 1.20 * r_sym_stand) * torch.exp(-1.4 * lv2) * torch.exp(-0.22 * av2), torch.zeros_like(pz))
         )
 
         # Gentle Compliant Muscle Impedance (smooths PD spikes without paralyzing legs)
@@ -548,13 +606,15 @@ class GpuHumanGetUpEnv:
             + 0.05 * effort_sq
             + 0.28 * torch.clamp(qacc_over / 50.0, max=3.0)
             + 0.02 * torch.clamp(av2 * 0.04, max=2.0)
+            + 0.22 * torch.clamp(self.qvel[:, 5].abs() - 2.2, min=0.0) ** 2
         )
 
         # DeepMimic/PHC Supine-Bridge Early Termination (active from step 0 -> no sudden shock at assist<=10N!):
-        # Matches audit_getup_biomechanics.py bridge definition exactly; 10-step (0.20s) grace window allows dynamic rolling.
-        bridge_hard = (m6 > 0.35) & (pz > 0.28) & (chest_z < pz + 0.12) & (up_z < 0.75)
+        # Matches audit_getup_biomechanics.py bridge definition; tightens to 4-step grace once pure-physics (assist<=5N).
+        bridge_hard = (m6 > 0.28) & (pz > 0.25) & (chest_z < pz + 0.12) & (up_z < 0.75)
         self.bridge_streak = torch.where(bridge_hard, self.bridge_streak + 1, torch.zeros_like(self.bridge_streak))
-        bridge_term = self.bridge_streak >= 10
+        br_lim = 4 if self.assist_n <= 5.0 else 10
+        bridge_term = self.bridge_streak >= br_lim
 
         # J-STAGE Phase 1->2 Anti-Camping Roll & Chest-Lead:
         # ONE-TIME +8.0 bonus when rolling off back (m6 < 0.10) from supine start (0.0 per-step floor-camping reward!).
@@ -563,12 +623,29 @@ class GpuHumanGetUpEnv:
         r_roll_off_back = torch.where(just_rolled, torch.full_like(pz, 8.0), torch.zeros_like(pz))
         r_chest_lead = ((pz > 0.24) & (pz < 0.65)).float() * not_bridge * 0.45 * torch.clamp((chest_z - pz - 0.06) / 0.20, 0.0, 1.0)
 
+        # Human Muscle Physiology (Hill F-V ceiling + Crowninshield cubic fatigue + Uno-Kawato Min Torque-Change + Margaria work):
+        tau_now = self.act_force.clone()
+        mp = compute_muscle_penalties_torch(tau_now, self.prev_tau, jqv, dt=0.02)
+        self.prev_tau.copy_(tau_now)
+        pen_muscle = (
+            0.35 * torch.clamp(mp["fv_excess"], max=4.0)
+            + 0.14 * torch.clamp(mp["fatigue_cubic"], max=4.0)
+            + 0.008 * torch.clamp(mp["torque_rate_sq"], max=120.0)
+            + 0.08 * torch.clamp(mp["mech_power_norm"], max=8.0)
+        )
+
         # DeepMimic/HoST Multiplicative Quality Gating: eliminates min=0.0 dead-zone so rising ALWAYS beats lying flat!
-        pike_mult = 0.45 + 0.55 * (1.0 - 0.60 * pike_pen_val) * (1.0 - 0.40 * far_foot_pen)
-        clean_mult = torch.exp(-0.22 * torch.clamp(pen_slip + pen_bang + pen_toe + pen_hyper, max=8.0)) * torch.exp(-0.25 * torch.clamp(pen_sm, max=6.0))
+        pike_mult = 0.40 + 0.60 * (1.0 - 0.55 * pike_pen_val) * (1.0 - 0.55 * far_foot_pen)
+        clean_mult = (
+            torch.exp(-0.22 * torch.clamp(pen_slip + pen_bang + pen_toe + pen_hyper + pen_split, max=8.0))
+            * torch.exp(-0.25 * torch.clamp(pen_sm, max=6.0))
+            * torch.exp(-0.30 * torch.clamp(pen_muscle, max=5.0))
+            * torch.exp(-1.15 * torch.clamp(lift_slip_pen, max=3.0))
+            * torch.exp(-4.50 * torch.clamp(low_foot_over ** 2, max=2.0))
+        )
         pos_rew = (
             1.10 * r_head + 0.85 * r_chest + 1.25 * r_pelv + 0.70 * r_up + r_pace
-            + r_halfkneel + r_sole * not_bridge + r_hand + r_roll_off_back + r_chest_lead + r_goal_yaw + r_com + r_stand
+            + r_halfkneel + r_both_feet_load + r_sole * not_bridge + r_hand + r_roll_off_back + r_chest_lead + r_goal_yaw + r_com + r_stand
         )
         rew = torch.clamp(pos_rew * tempo_mult * pike_mult * clean_mult - 0.25 * pen_bridge, min=0.0)
         rew = torch.where(finite & (~bridge_term), rew, torch.zeros_like(rew))
@@ -617,6 +694,11 @@ def eval_cpu_gate_fast(mjm_cpu: mujoco.MjModel, mjd_cpu: mujoco.MjData, bin_path
         "lift_slip": float(xr["lift_slip"]),
         "stage2_poses": int(xr["stage2_poses"]),
         "bridge": int(xr["total_bridge"]),
+        "max_low_foot_z": float(max(s["max_low_foot_z"], xr["max_low_foot_z"])),
+        "min_end_knee": float(min(s["min_end_knee"], xr["min_end_knee"])),
+        "max_end_hip_split": float(max(s["max_end_hip_split"], xr["max_end_hip_split"])),
+        "yaw_err_deg": float(s["yaw_err_deg"]),
+        "max_yaw_err_deg": float(s["max_yaw_err_deg"]),
     }
 
 
@@ -722,7 +804,7 @@ def main() -> None:
     obs = env.get_obs()
     print(f"GPU-Warp Human-Tempo GetUp-PPO (160D, sym=0, amp={args.amp_weight}, DR={env.use_dr}) | envs={N}, T={T}", flush=True)
     t_start = time.perf_counter()
-    best_cpu_key = (-1, -1, -1, -1, -1, -1e9)  # (lift_ok, stage2_poses, passed_6, morph30, hf_ok, -score)
+    best_cpu_key = (-1, -1, -1, -1, -1, -1, -1e9)  # (lift_ok, posture_ok, br<=5, stage2_poses, passed_6, morph30, -score)
     rew_hist, pz_hist, ok_hist, qar_hist, qvm_hist = [], [], [], [], []
     steps_done = 0
     tmp_bin = out_dir / "_probe_policy.bin"
@@ -858,12 +940,22 @@ def main() -> None:
                 cg = eval_cpu_gate_fast(mjm_cpu, mjd_cpu, tmp_bin)
                 hf_ok = int(cg["hf_pct"] <= 22.0)
                 lift_ok = int(cg["bridge"] <= 5 and cg["compass_pct"] <= 15.0 and cg["lift_knee"] >= 60.0 and cg["lift_fp_xy"] <= 45.0 and cg["stage2_poses"] >= 5)
+                posture_ok = int(
+                    cg["max_low_foot_z"] <= 0.42
+                    and cg["min_end_knee"] >= 0.5
+                    and cg["max_end_hip_split"] <= 16.0
+                    and cg["yaw_err_deg"] <= 45.0
+                    and cg["max_yaw_err_deg"] <= 85.0
+                )
                 m30 = eval_morph30(tmp_bin) if (cg["passed"] == 6 and lift_ok) else 0
-                cpu_key = (lift_ok, int(cg["bridge"] <= 5), cg["stage2_poses"], cg["passed"], m30, -(cg["soft_total"] + 0.05 * cg["compass_pct"] + 0.05 * cg["lift_fp_xy"] + 0.25 * cg["bridge"]))
+                cpu_key = (
+                    lift_ok, posture_ok, cg["passed"], m30, int(cg["bridge"] <= 5), cg["stage2_poses"],
+                    -(cg["soft_total"] + 0.05 * cg["compass_pct"] + 0.05 * cg["lift_fp_xy"] + 0.25 * cg["bridge"]),
+                )
                 print(
-                    f"  [CPU-GATE] {cg['passed']}/6 s2={cg['stage2_poses']}/6 lift_ok={lift_ok} m30={m30}/30 | "
-                    f"comp={cg['compass_pct']:.1f}% liftKn={cg['lift_knee']:.1f}d fpXY={cg['lift_fp_xy']:.1f}cm lSlip={cg['lift_slip']:.2f} | "
-                    f"soft={cg['soft_total']:.2f} HF={cg['hf_pct']:.1f}% br={cg['bridge']}",
+                    f"  [CPU-GATE] {cg['passed']}/6 s2={cg['stage2_poses']}/6 lift_ok={lift_ok} post_ok={posture_ok} m30={m30}/30 | "
+                    f"comp={cg['compass_pct']:.1f}% liftKn={cg['lift_knee']:.1f}d lowFz={cg['max_low_foot_z']:.2f}m knMin={cg['min_end_knee']:+.1f}d "
+                    f"split={cg['max_end_hip_split']:.1f}d yawE={cg['yaw_err_deg']:.1f}d | soft={cg['soft_total']:.2f} br={cg['bridge']}",
                     flush=True,
                 )
                 if cpu_key > best_cpu_key:

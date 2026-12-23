@@ -1,0 +1,26 @@
+THIRD-PARTY NOTICES
+===================
+
+MuJoCo 4.1.0
+Copyright 2021-2026 DeepMind Technologies Limited
+Licensed under the Apache License, Version 2.0
+http://www.apache.org/licenses/LICENSE-2.0
+Source: https://github.com/google-deepmind/mujoco (tag 4.1.0)
+Modification: Android NDK cross-compile guard added in CMakeLists.txt line 382.
+
+Vendored dependencies of MuJoCo:
+- Qhull (BSD-like Qhull License)
+- libccd (BSD 3-Clause License)
+- lodepng (zlib License)
+- tinyxml2 (zlib License)
+- tinyobjloader (MIT License)
+- miniz (MIT License)
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+MakeHuman / MPFB2 Human Base Assets
+License: Creative Commons Zero (CC0 1.0 Universal - Public Domain Dedication)
+https://creativecommons.org/publicdomain/zero/1.0/
+Generated via Blender 5.2 LTS + MPFB 2.0.18 (human mesh, eyes, eyebrows, hair, clothing, and textures).

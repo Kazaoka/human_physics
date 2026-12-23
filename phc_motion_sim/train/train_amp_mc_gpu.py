@@ -27,6 +27,9 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from eval_amp import KEYPOINT_SITES, load_ampw
+from audit_biomechanics import rollout_amp
+from pareto_gate import morph_suite
 from train_amp import (
     ACT_DIM,
     AMP_DIM,
@@ -38,6 +41,7 @@ from train_amp import (
 )
 from train_amp_gpu import GpuAmpEnv, quat_to_mat_batch
 from train_amp_sym_gpu import build_act_mirror_maps, build_amp_mirror_maps, build_obs_mirror_maps
+from muscle_biomech import compute_muscle_penalties_torch
 
 
 class MultiCriticAmpActorCritic(nn.Module):
@@ -92,6 +96,7 @@ def compute_decomposed_rewards(
     tgt_yaw_pre: torch.Tensor,
     tgt_spd_pre: torch.Tensor,
     qacc_target: float,
+    prev_tau: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Compute 3 orthogonal rewards (r_task, r_posture, r_smooth) + velocity gate so auxiliary critics NEVER reward slowing down!"""
     # --- 1) r_task: Pure Velocity + Heading Tracking ---
@@ -109,8 +114,11 @@ def compute_decomposed_rewards(
     ty_cos, ty_sin = torch.cos(tgt_yaw_pre), torch.sin(tgt_yaw_pre)
     yaw_err = torch.acos(torch.clamp(ch * ty_cos + sh * ty_sin, -1.0, 1.0))
     r_yaw = 0.35 * torch.clamp(1.0 - yaw_err / np.pi, min=0.0) + 0.65 * torch.exp(-4.5 * yaw_err * yaw_err)
-    r_task = 0.72 * r_vel + 0.28 * r_yaw
-    gate_vel = 0.25 + 0.75 * r_vel  # Prevents posture/style/smooth critics from cheating by slowing down!
+    # Zero lateral crab-drift penalty in desired heading frame
+    v_lat = -ty_sin * env.qvel[:, 0] + ty_cos * env.qvel[:, 1]
+    r_lat = torch.exp(-4.5 * (v_lat ** 2))
+    r_task = 0.62 * r_vel + 0.24 * r_yaw + 0.14 * r_lat
+    gate_vel = 0.20 + 0.80 * r_vel  # Prevents posture/style/smooth critics from cheating by slowing down!
 
     # --- 2) r_posture: VOR/VCR Gaze Lock + CMU ChestPitch + 3-Point Plantar Rocker ---
     Rh = quat_to_mat_batch(env.xquat[:, head_bid])
@@ -144,9 +152,22 @@ def compute_decomposed_rewards(
     l_ho = ((l_hz < 0.035) & (l_bz > 0.042)).float() * torch.clamp((l_bz - 0.035) / 0.05, 0.0, 2.0)
     r_plantar = torch.clamp(0.5 * (r_st * r_bok + l_st * l_bok) + 0.5 * torch.exp(-2.0 * (r_ho + l_ho)), 0.0, 1.0)
 
-    r_posture = gate_vel * (0.44 * r_gaze + 0.30 * r_chest + 0.26 * r_plantar)
+    # Straight-knee stance economy (inverted-pendulum biomechanics: Walk ~8deg, Jog ~12deg, Run ~16deg; no crouch & no hyperextension!)
+    q_rk = env.qpos[:, 7 + 22]
+    q_lk = env.qpos[:, 7 + 29]
+    kn_tgt = 0.14 + 0.14 * torch.clamp((tgt_spd_pre - 1.40) / 2.0, 0.0, 1.0)
+    r_kn_r = torch.exp(-10.0 * (q_rk - kn_tgt) ** 2) * torch.exp(-25.0 * torch.clamp(0.03 - q_rk, min=0.0) ** 2)
+    r_kn_l = torch.exp(-10.0 * (q_lk - kn_tgt) ** 2) * torch.exp(-25.0 * torch.clamp(0.03 - q_lk, min=0.0) ** 2)
+    st_sum = r_st + l_st
+    r_straight_knee = torch.where(
+        st_sum > 0.5,
+        (r_st * r_kn_r + l_st * r_kn_l) / st_sum.clamp(min=1.0),
+        0.5 * (r_kn_r + r_kn_l),
+    )
 
-    # --- 3) r_smooth: Physiological Smoothness + Effort + Grounded Foot Slip ---
+    r_posture = gate_vel * (0.34 * r_gaze + 0.24 * r_chest + 0.22 * r_plantar + 0.20 * r_straight_knee)
+
+    # --- 3) r_smooth: Physiological Smoothness + Muscle Physiology (Hill F-V, Fatigue^3, Min Torque-Change, CoT) + Slip ---
     qacc_rms = torch.sqrt((env.qacc[:, 6:39] ** 2).mean(dim=-1) + 1e-8)
     qacc_tgt = qacc_target + 16.0 * tgt_spd_pre
     qacc_over = torch.clamp(qacc_rms - qacc_tgt, min=0.0)
@@ -155,7 +176,19 @@ def compute_decomposed_rewards(
     rate_sq = ((act - prev_act_step) ** 2).mean(dim=-1)
     effort_sq = ((env.act_force / env.max_force) ** 2).mean(dim=-1)
     neck_vel2 = (env.qvel[:, 12:15] ** 2).mean(dim=-1)
-    r_eff = torch.exp(-2.5 * rate_sq - 1.2 * effort_sq - 0.60 * neck_vel2)
+    if prev_tau is not None:
+        mp = compute_muscle_penalties_torch(env.act_force, prev_tau, env.qvel[:, 6:39], dt=0.02)
+        prev_tau.copy_(env.act_force)
+        prev_tau[done_c != 0] = 0.0
+        muscle_cost = (
+            1.4 * torch.clamp(mp["fv_excess"], max=3.0)
+            + 0.45 * torch.clamp(mp["fatigue_cubic"], max=3.0)
+            + 0.012 * torch.clamp(mp["torque_rate_sq"], max=100.0)
+            + 0.22 * torch.clamp(mp["mech_power_norm"], max=6.0)
+        )
+    else:
+        muscle_cost = 0.0
+    r_eff = torch.exp(-2.2 * rate_sq - 0.8 * effort_sq - 0.55 * neck_vel2 - muscle_cost)
 
     nr = (done_c == 0).float()
     rv = torch.sqrt(((rf_cur[:, 0] - prev_rf[:, 0]) * 50.0) ** 2 + ((rf_cur[:, 1] - prev_rf[:, 1]) * 50.0) ** 2 + 1e-8)
@@ -183,10 +216,11 @@ def main() -> None:
     p.add_argument("--w-style", type=float, default=0.25)
     p.add_argument("--w-smooth", type=float, default=0.15)
     p.add_argument("--critic-warmup", type=int, default=40)
-    p.add_argument("--sym-weight", type=float, default=14.0)
+    p.add_argument("--sym-weight", type=float, default=25.0)
     p.add_argument("--l2c2-weight", type=float, default=0.14)
     p.add_argument("--qacc-target", type=float, default=35.0)
     p.add_argument("--resume", type=Path, default=None)
+    p.add_argument("--init-bin", type=Path, default=None, help="Warm-start actor + RunningNorm directly from an AMPW .bin (e.g., amp_v45_eq)")
     p.add_argument("--out-dir", type=Path, default=Path("train/checkpoints/amp_mc_v33"))
     p.add_argument("--seed", type=int, default=330)
     args = p.parse_args()
@@ -207,7 +241,7 @@ def main() -> None:
     obs_p, obs_s = build_obs_mirror_maps(device)
     amp_p, amp_s = build_amp_mirror_maps(device)
 
-    real_np = build_real_amp_transitions(clips_bin, 6, 12)  # Pure straight-line Walk/Jog/Run (exclude figure-8 turns!)
+    real_np = build_real_amp_transitions(clips_bin, 6, 12, clean=True)  # Pure straight-line Walk/Jog/Run (exclude turns!)
     real_orig = torch.from_numpy(real_np).to(device)
     real_mirr = torch.cat([real_orig[:, :AMP_DIM][:, amp_p] * amp_s, real_orig[:, AMP_DIM:][:, amp_p] * amp_s], dim=-1)
     real_trans = torch.cat([real_orig, real_mirr], dim=0)
@@ -221,7 +255,24 @@ def main() -> None:
     disc = AmpDiscriminator(AMP_DIM * 2).to(device)
     obs_norm = RunningNorm(OBS_DIM, device)
 
-    if args.resume is not None and args.resume.exists():
+    if args.init_bin is not None and args.init_bin.exists():
+        pol_b = load_ampw(args.init_bin)
+        with torch.no_grad():
+            ac.actor_fc0.weight.copy_(torch.from_numpy(pol_b["w0"]).to(device))
+            ac.actor_fc0.bias.copy_(torch.from_numpy(pol_b["b0"]).to(device))
+            ac.actor_fc1.weight.copy_(torch.from_numpy(pol_b["w1"]).to(device))
+            ac.actor_fc1.bias.copy_(torch.from_numpy(pol_b["b1"]).to(device))
+            ac.actor_out.weight.copy_(torch.from_numpy(pol_b["w2"]).to(device))
+            ac.actor_out.bias.copy_(torch.from_numpy(pol_b["b2"]).to(device))
+            obs_norm.mean.copy_(torch.from_numpy(pol_b["obs_mean"]).to(device))
+            inv_s = np.maximum(pol_b["obs_inv_std"].astype(np.float64), 1e-6)
+            var_b = np.maximum((1.0 / inv_s) ** 2 - 1e-8, 1e-8).astype(np.float32)
+            obs_norm.var.copy_(torch.from_numpy(var_b).to(device))
+            obs_norm.count = 1e6
+            obs_norm.mean.copy_(0.5 * (obs_norm.mean + obs_norm.mean[obs_p] * obs_s))
+            obs_norm.var.copy_(0.5 * (obs_norm.var + obs_norm.var[obs_p]))
+        print(f"Warm-started Multi-Critic AMP directly from AMPW .bin: {args.init_bin}", flush=True)
+    elif args.resume is not None and args.resume.exists():
         ck = torch.load(args.resume, map_location=device, weights_only=False)
         # Load actor weights cleanly from either single-critic or multi-critic checkpoint
         src = ck["ac"]
@@ -268,6 +319,11 @@ def main() -> None:
     )
 
     t_start = time.perf_counter()
+    prev_tau = torch.zeros((N, ACT_DIM), dtype=torch.float32, device=device)
+    cpu_mjm = mujoco.MjModel.from_xml_path(str(root / "models" / "phc_humanoid.xml"))
+    cpu_mjd = mujoco.MjData(cpu_mjm)
+    cpu_sids = [mujoco.mj_name2id(cpu_mjm, mujoco.mjtObj.mjOBJ_SITE, s) for s in KEYPOINT_SITES]
+    best_cpu_score = -1e9
     best_score = -1e9
     surv_hist, verr_hist, qa_hist = [], [], []
     steps_done = 0
@@ -308,7 +364,7 @@ def main() -> None:
                 lf_cur = env.site_xpos[:, env.lf_sid]
 
                 rt, rp, rs, gv = compute_decomposed_rewards(
-                    env, head_bid, act, prev_a, rf_cur, lf_cur, rf_prev, lf_prev, done_c, ty_pre, ts_pre, args.qacc_target
+                    env, head_bid, act, prev_a, rf_cur, lf_cur, rf_prev, lf_prev, done_c, ty_pre, ts_pre, args.qacc_target, prev_tau
                 )
                 amp_sn_b[t].copy_(amp_sn)
                 rtask_b[t].copy_(rt)
@@ -443,7 +499,49 @@ def main() -> None:
                 flush=True,
             )
             score = 10.0 * ms + 35.0 * rt_m + 35.0 * rp_m + 25.0 * rs_m + 15.0 * rm_m - 12.0 * mv
-            if score > best_score and surv_hist:
+            if (it % 250 == 0 or it == n_iters) and it > args.critic_warmup:
+                tmp_bin = out_dir / "_eval_tmp.bin"
+                export_ampw(ac, obs_norm, tmp_bin)
+                pol_ev = load_ampw(tmp_bin)
+                cpu_falls, cpu_eq, cpu_leg, cpu_kn, cpu_qa, cpu_sp_ok = 0, 0.0, 0.0, 0.0, 0.0, True
+                for _lbl, _spd, _vmin in (("Walk", 1.4, 1.15), ("Jog", 2.4, 2.00), ("Run", 3.4, 2.85)):
+                    _fell, _m = rollout_amp(cpu_mjm, cpu_mjd, cpu_sids, pol_ev, _spd)
+                    if _fell or not _m:
+                        cpu_falls += 1
+                    else:
+                        cpu_eq = max(cpu_eq, float(_m.get("eq_rmse", 1.0)))
+                        cpu_leg = max(cpu_leg, float(_m.get("leg_cyc_rmse", 99.0)))
+                        cpu_kn += float(_m.get("ic_knee_mean", 50.0)) / 3.0
+                        cpu_qa += float(_m.get("qacc", 200.0)) / 3.0
+                        if float(_m.get("actual_speed", 0.0)) < _vmin or float(_m.get("lat_drift_ms", 1.0)) > 0.06:
+                            cpu_sp_ok = False
+                cpu_m7 = morph_suite(pol_ev) if (cpu_falls == 0 and cpu_sp_ok) else 0
+                cpu_score = (
+                    (200.0 if cpu_falls == 0 else -100.0 * cpu_falls)
+                    + 50.0 * cpu_m7
+                    + (40.0 if cpu_sp_ok else -20.0)
+                    - 800.0 * cpu_eq
+                    - 4.0 * cpu_leg
+                    - 1.8 * max(0.0, cpu_kn - 15.0)
+                    - 0.35 * max(0.0, cpu_qa - 65.0)
+                )
+                print(
+                    f"    [CPU-VAL it={it}] falls={cpu_falls} morph={cpu_m7}/7 spOK={cpu_sp_ok} eq={cpu_eq:.4f} legCyc={cpu_leg:.1f}d "
+                    f"icKn={cpu_kn:.1f}d qacc={cpu_qa:.1f} | cpuScore={cpu_score:.1f}",
+                    flush=True,
+                )
+                if cpu_score > best_cpu_score:
+                    best_cpu_score = cpu_score
+                    torch.save({
+                        "ac": ac.state_dict(), "disc": disc.state_dict(),
+                        "obs_mean": obs_norm.mean.detach().cpu(), "obs_var": obs_norm.var.detach().cpu(), "obs_count": obs_norm.count,
+                        "total_steps": steps_done, "best_score": cpu_score,
+                    }, out_dir / "best_amp.pt")
+                    export_ampw(ac, obs_norm, out_dir / "amp_policy.bin")
+                    print(f"    >>> NEW BEST CPU-VALIDATED GPU AMP SAVED -> {out_dir / 'amp_policy.bin'}", flush=True)
+                if tmp_bin.exists():
+                    tmp_bin.unlink(missing_ok=True)
+            elif best_cpu_score < -1e8 and score > best_score and surv_hist:
                 best_score = score
                 torch.save({
                     "ac": ac.state_dict(), "disc": disc.state_dict(),

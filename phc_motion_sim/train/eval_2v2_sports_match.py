@@ -497,13 +497,13 @@ def main() -> None:
 
     root = Path(__file__).resolve().parents[1]
     if args.bin is None:
-        for name in ("amp_auto_r15", "amp_es_v54", "amp_es_v51", "amp_v45_hybrid", "amp_v42_hybrid", "amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v24_eq", "amp_sym_v20"):
+        for name in ("amp_muscle_es_v3", "amp_muscle_es_v2", "amp_auto_r58", "amp_zerolimp_v4", "amp_zerolimp_v3", "amp_es_v54", "amp_es_v51", "amp_v45_hybrid", "amp_v42_hybrid", "amp_rocker_v31_eq", "amp_rocker_v29_eq", "amp_sym_v24_eq", "amp_sym_v20"):
             cand = root / "train" / "checkpoints" / name / "amp_policy.bin"
             if cand.exists():
                 args.bin = cand
                 break
     if args.getup_bin is None:
-        for name in ("getup_auto_r03", "getup_2stage_v2", "getup_es_v23", "getup_es_v22", "getup_es_v21", "getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7"):
+        for name in ("getup_muscle_es_v2", "getup_muscle_es_v1", "getup_zerobridge_es_v1", "getup_auto_r03", "getup_2stage_v2", "getup_es_v23", "getup_es_v22", "getup_es_v21", "getup_fresh_v16", "getup_amp_v12_eq", "getup_amp_v10_eq", "getup_amp_v9", "getup_amp_v7"):
             cand = root / "train" / "checkpoints" / name / "getup_policy.bin"
             if cand.exists():
                 args.getup_bin = cand

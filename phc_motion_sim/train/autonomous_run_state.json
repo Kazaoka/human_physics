@@ -1,0 +1,95 @@
+{
+  "round_idx": 95,
+  "getup_stalls": 3,
+  "getup_sigma": 0.0012,
+  "getup_lr": 0.0008,
+  "amp_stalls": 3,
+  "amp_sigma": 0.0005,
+  "amp_lr": 0.0006,
+  "a0_fails": 4,
+  "b0_gpu_fails": 4,
+  "gpu_turn": "amp",
+  "next_seed": 13501,
+  "history": [
+    {
+      "round": 86,
+      "time": "2026-12-19 11:25:25",
+      "getup_action": "CPU_ES_GETUP",
+      "getup_verdict": "REJECT",
+      "amp_action": "CPU_ES_AMP",
+      "amp_verdict": "REJECT"
+    },
+    {
+      "round": 87,
+      "time": "2026-12-19 11:44:41",
+      "getup_action": "CPU_ES_GETUP",
+      "getup_verdict": "REJECT",
+      "amp_action": "CPU_ES_AMP",
+      "amp_verdict": "REJECT"
+    },
+    {
+      "round": 88,
+      "time": "2026-12-19 22:22:04",
+      "getup_action": "GPU_GETUP_NATURAL",
+      "getup_verdict": "REJECT",
+      "amp_action": "CPU_ES_AMP",
+      "amp_verdict": "REJECT"
+    },
+    {
+      "round": 89,
+      "time": "2026-12-19 22:52:07",
+      "getup_action": "GPU_GETUP_NATURAL",
+      "getup_verdict": "REJECT",
+      "amp_action": "CPU_ES_AMP",
+      "amp_verdict": "REJECT"
+    },
+    {
+      "round": 90,
+      "time": "2026-12-19 23:15:35",
+      "getup_action": "GPU_GETUP_NATURAL",
+      "getup_verdict": "REJECT",
+      "amp_action": "CPU_ES_AMP",
+      "amp_verdict": "REJECT"
+    },
+    {
+      "round": 91,
+      "time": "2026-12-19 23:47:36",
+      "getup_action": "DEFER_GPU",
+      "getup_verdict": "SKIP",
+      "amp_action": "GPU_AMP_EQUIVARIANT",
+      "amp_verdict": "REJECT"
+    },
+    {
+      "round": 92,
+      "time": "2026-12-20 00:07:12",
+      "getup_action": "GPU_GETUP_NATURAL",
+      "getup_verdict": "REJECT",
+      "amp_action": "DEFER_GPU",
+      "amp_verdict": "SKIP"
+    },
+    {
+      "round": 93,
+      "time": "2026-12-20 00:39:11",
+      "getup_action": "CPU_ES_GETUP",
+      "getup_verdict": "REJECT",
+      "amp_action": "GPU_AMP_EQUIVARIANT",
+      "amp_verdict": "REJECT"
+    },
+    {
+      "round": 94,
+      "time": "2026-12-20 01:10:59",
+      "getup_action": "CPU_ES_GETUP",
+      "getup_verdict": "REJECT",
+      "amp_action": "GPU_AMP_EQUIVARIANT",
+      "amp_verdict": "REJECT"
+    },
+    {
+      "round": 95,
+      "time": "2026-12-20 01:43:17",
+      "getup_action": "CPU_ES_GETUP",
+      "getup_verdict": "REJECT",
+      "amp_action": "GPU_AMP_EQUIVARIANT",
+      "amp_verdict": "REJECT"
+    }
+  ]
+}

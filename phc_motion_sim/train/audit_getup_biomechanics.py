@@ -84,7 +84,10 @@ def audit_getup_xray(
 
         qa_rise, qa_stand, qv_rise = [], [], []
         lift_kn, lift_comp, lift_fpxy, lift_slip = [], [], [], []
+        end_rks, end_lks, end_splits, end_yaws = [], [], [], []
+        max_low_foot_z = 0.0
         stage2_f = 0
+        both_load_f = 0
         hand_steps, bridge_steps = 0, 0
         max_knee, sat_cnt, tot_cnt = 0.0, 0, 0
         t_stand = -1.0
@@ -131,7 +134,17 @@ def audit_getup_xray(
                 l_s2 = (lf[2] < 0.085) and (d_lf < 0.42) and (lk_deg > 55.0)
                 if pz <= 0.68 and (r_s2 or l_s2):
                     stage2_f += 1
+                d_mid = float(np.hypot(d.qpos[0] - 0.5 * (rf[0] + lf[0]), d.qpos[1] - 0.5 * (rf[1] + lf[1])))
+                if pz >= 0.38 and rf[2] < 0.085 and lf[2] < 0.085 and d_mid < 0.35 and rk_deg > 25.0 and lk_deg > 25.0:
+                    both_load_f += 1
             prev_rf, prev_lf = rf, lf
+            if pz < 0.55 and st >= 10:
+                max_low_foot_z = max(max_low_foot_z, float(rf[2]), float(lf[2]))
+            if st >= 275:
+                end_rks.append(rk_deg)
+                end_lks.append(lk_deg)
+                end_splits.append(abs(float(np.rad2deg(d.qpos[7 + 19] - d.qpos[7 + 26]))))
+                end_yaws.append(abs(float(np.rad2deg(np.arctan2(R[1, 0], R[0, 0])))))
             if pz < 0.78:
                 qa_rise.append(qa)
                 qv_rise.append(np.abs(d.qvel[6:39]).copy())
@@ -156,17 +169,26 @@ def audit_getup_xray(
         l_xy = float(np.mean(lift_fpxy)) if lift_fpxy else 99.9
         l_slp = float(np.mean(lift_slip)) if lift_slip else 9.9
         l_sec = len(lift_kn) * 0.02
+        end_rk = float(np.mean(end_rks)) if end_rks else rk_deg
+        end_lk = float(np.mean(end_lks)) if end_lks else lk_deg
+        end_kn_min = min(end_rk, end_lk)
+        end_kn_hyper = max(0.0, 2.5 - end_kn_min)
+        end_split = float(np.mean(end_splits)) if end_splits else 90.0
+        end_yaw_err = float(np.mean(end_yaws)) if end_yaws else 180.0
         rows.append({
             "name": name, "pass": passed, "t_stand": t_stand, "qa_rise": qar, "qa_stand": qas,
             "p95v_rise": p95r, "hands": hand_steps, "max_knee": kn_deg, "bridge": bridge_steps, "sat": sat,
             "lift_knee": l_kn, "compass_pct": l_cmp, "lift_fp_xy": l_xy, "lift_slip": l_slp,
-            "stage2_f": stage2_f, "lift_s": l_sec,
+            "stage2_f": stage2_f, "both_load_f": both_load_f, "lift_s": l_sec,
+            "max_low_foot_z": max_low_foot_z, "end_knee_min": end_kn_min,
+            "end_knee_hyper": end_kn_hyper, "end_hip_split": end_split, "yaw_err_deg": end_yaw_err,
         })
         if verbose:
             st_s = "PASS" if passed else "FAIL"
             print(
                 f"  {name:14s} | {st_s} | t={t_stand:4.2f}s lift={l_sec:4.2f}s | liftKn={l_kn:5.1f}d comp={l_cmp:5.1f}% "
-                f"fpXY={l_xy:4.1f}cm lSlip={l_slp:.2f} s2={stage2_f:2d}f | qa_r={qar:5.1f} br={bridge_steps:2d}"
+                f"fpXY={l_xy:4.1f}cm s2={stage2_f:2d}f | lowFz={max_low_foot_z:.2f}m endKn={end_kn_min:+4.1f}d "
+                f"split={end_split:4.1f}d yawErr={end_yaw_err:5.1f}d | qa_r={qar:5.1f} br={bridge_steps:2d}"
             )
 
     summary = {
@@ -182,14 +204,24 @@ def audit_getup_xray(
         "lift_fp_xy": float(np.mean([r["lift_fp_xy"] for r in rows])),
         "lift_slip": float(np.mean([r["lift_slip"] for r in rows])),
         "stage2_poses": sum(int(r["stage2_f"] >= 4) for r in rows),
+        "both_load_poses": sum(int(r["both_load_f"] >= 3) for r in rows),
         "lift_s": float(np.mean([r["lift_s"] for r in rows])),
+        "max_low_foot_z": float(max(r["max_low_foot_z"] for r in rows)),
+        "mean_low_foot_z": float(np.mean([r["max_low_foot_z"] for r in rows])),
+        "min_end_knee": float(min(r["end_knee_min"] for r in rows)),
+        "end_knee_hyper": float(np.mean([r["end_knee_hyper"] for r in rows])),
+        "max_end_hip_split": float(max(r["end_hip_split"] for r in rows)),
+        "end_hip_split": float(np.mean([r["end_hip_split"] for r in rows])),
+        "yaw_err_deg": float(np.mean([r["yaw_err_deg"] for r in rows])),
+        "max_yaw_err_deg": float(max(r["yaw_err_deg"] for r in rows)),
     }
     if verbose:
         print(
             f"--> X-RAY SUMMARY: {summary['passed']}/6 | liftKn={summary['lift_knee']:.1f}d (CMU 127d) | "
-            f"compass={summary['compass_pct']:.1f}% (CMU 0%) | fpXY={summary['lift_fp_xy']:.1f}cm (CMU 28cm) | "
-            f"lSlip={summary['lift_slip']:.2f} (CMU 0.28) | stage2={summary['stage2_poses']}/6 | "
-            f"qa_rise={summary['qa_rise']:.1f} | bridge={summary['total_bridge']}"
+            f"compass={summary['compass_pct']:.1f}% | fpXY={summary['lift_fp_xy']:.1f}cm | "
+            f"lowFzMax={summary['max_low_foot_z']:.2f}m (<=0.42) | endKnMin={summary['min_end_knee']:+.1f}d (>=0.5) | "
+            f"splitMax={summary['max_end_hip_split']:.1f}d (<=16) | yawErr={summary['yaw_err_deg']:.1f}d (max {summary['max_yaw_err_deg']:.1f}d) | "
+            f"bothLoad={summary['both_load_poses']}/6 | qa_rise={summary['qa_rise']:.1f} | bridge={summary['total_bridge']}"
         )
     return summary
 
@@ -199,7 +231,7 @@ def main() -> None:
     p.add_argument("--bin", type=Path, default=None)
     args = p.parse_args()
     root = Path(__file__).resolve().parents[1]
-    gb = args.bin or (root / "train" / "checkpoints" / "getup_auto_r03" / "getup_policy.bin")
+    gb = args.bin or (root / "train" / "checkpoints" / "getup_muscle_es_v2" / "getup_policy.bin")
     audit_getup_xray(gb, verbose=True)
 
 

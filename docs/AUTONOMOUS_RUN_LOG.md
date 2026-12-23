@@ -558,3 +558,585 @@ This file is automatically maintained by `phc_motion_sim/train/run_local_autonom
 - **Lift X-Ray**: `--> X-RAY SUMMARY: 0/6 | liftKn=-0.9d (CMU 127d) | compass=100.0% (CMU 0%) | fpXY=92.6cm (CMU 28cm) | lSlip=9.90 (CMU 0.28) | stage2=0/6 | qa_rise=12.9 | bridge=0`
 - **Gate Line**: `CAND  (getup_auto_r55): std6=0/6 morph30=0/30 soft_total=152.32 | lift_ok=False (br=0 comp=100.0% liftKn=-0.9d fpXY=92.6cm lSlip=9.90 s2=0/6)`
 - **Next State**: `getup_stalls=0`, `next_sigma=0.0026`
+
+## Autonomous Session Started: 2026-12-18 00:54:39 (max_rounds=40, max_hours=5.0h, workers=12)
+- Initial Get-Up Champion: `getup_zerobridge_es_v1` (`soft_total=2.888186527821233`, `lift_ok=True`, `morph30=30/30`)
+- Initial AMP Champion: `amp_zerolimp_v4` (`soft_total=19.51353475403868`, `morph=7/7`, `push=8/8`)
+
+## Autonomous Session Started: 2026-12-18 00:57:00 (max_rounds=40, max_hours=5.0h, workers=10)
+- Initial Get-Up Champion: `getup_zerobridge_es_v1` (`soft_total=2.888186527821233`, `lift_ok=True`, `morph30=30/30`)
+- Initial AMP Champion: `amp_zerolimp_v4` (`soft_total=19.51353475403868`, `morph=7/7`, `push=8/8`)
+
+### Round 56 — Track A Get-Up (2026-12-18 01:13:40, 16.5 min) -> **ACCEPT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A1 (lift_ok=True, m30=30/30, soft=2.89, stalls=0 -> layers=head, focus=calm_muscle): qacc=76.5/qa_rise=110.0 dominant -> Uno-Kawato RFD + Hill F-V + Power economy (sigma=0.0022, lr=0.0008, patience=5).
+- **Base**: `getup_zerobridge_es_v1` -> **Candidate**: `getup_auto_r56`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=94.6% full_sole=92.1% tilt=4.9d | bangs=3.3 slip=0.12 | qacc=70.6 (<=65) rev=1.07/s (<=1.2) HF=12.9% (<=15%) | pz=0.89m kn=1.2d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=110.2d (CMU 127d) | compass=2.9% (CMU 0%) | fpXY=39.0cm (CMU 28cm) | lSlip=0.35 (CMU 0.28) | stage2=6/6 | qa_rise=92.4 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r56): std6=6/6 morph30=30/30 soft_total=2.15 | lift_ok=True (br=0 comp=2.9% liftKn=110.2d fpXY=39.0cm lSlip=0.35 s2=6/6)`
+- **Next State**: `getup_stalls=0`, `next_sigma=0.0019`
+
+### Round 56 — Track B Walk/Jog/Run AMP (2026-12-18 01:18:41, 4.9 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (falls=0, morph=7/7, push=8/8, soft=19.51, stalls=0 -> layers=head, focus=knee_economy): crouchZ=4.62, smoothZ=4.59, limpTurnZ=1.59 -> Crowninshield quad-fatigue + CoT + straight-knee pendulum focus (sigma=0.0016, lr=0.0006, patience=5).
+- **Candidate**: `amp_auto_r56`
+- **Gate**: `amp_auto_r56: falls=0 morph=7/7 push=8/8 soft_total=19.51` | `- SOFT: gain 0.0% < 3%`
+- **Next State**: `amp_stalls=1`, `next_sigma=0.0012`
+
+### Round 57 — Track A Get-Up (2026-12-18 01:24:53, 6.1 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A1 (lift_ok=True, m30=30/30, soft=2.15, stalls=0 -> layers=head, focus=calm_muscle): qacc=70.6/qa_rise=92.4 dominant -> Uno-Kawato RFD + Hill F-V + Power economy (sigma=0.0019, lr=0.0007, patience=5).
+- **Base**: `getup_auto_r56` -> **Candidate**: `getup_auto_r57`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=94.6% full_sole=92.1% tilt=4.9d | bangs=3.3 slip=0.12 | qacc=70.6 (<=65) rev=1.07/s (<=1.2) HF=12.9% (<=15%) | pz=0.89m kn=1.2d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=110.2d (CMU 127d) | compass=2.9% (CMU 0%) | fpXY=39.0cm (CMU 28cm) | lSlip=0.35 (CMU 0.28) | stage2=6/6 | qa_rise=92.4 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r57): std6=6/6 morph30=30/30 soft_total=2.15 | lift_ok=True (br=0 comp=2.9% liftKn=110.2d fpXY=39.0cm lSlip=0.35 s2=6/6)`
+- **Next State**: `getup_stalls=1`, `next_sigma=0.0015`
+
+### Round 57 — Track B Walk/Jog/Run AMP (2026-12-18 01:29:57, 4.9 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (falls=0, morph=7/7, push=8/8, soft=19.51, stalls=1 -> layers=last2, focus=knee_economy): crouchZ=4.62, smoothZ=4.59, limpTurnZ=1.59 -> Crowninshield quad-fatigue + CoT + straight-knee pendulum focus (sigma=0.0014, lr=0.0005, patience=5).
+- **Candidate**: `amp_auto_r57`
+- **Gate**: `amp_auto_r57: falls=0 morph=7/7 push=8/8 soft_total=19.51` | `- SOFT: gain 0.0% < 3%`
+- **Next State**: `amp_stalls=2`, `next_sigma=0.0008`
+
+### Round 58 — Track A Get-Up (2026-12-18 01:36:18, 6.2 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A1 (lift_ok=True, m30=30/30, soft=2.15, stalls=1 -> layers=last2, focus=calm_muscle): qacc=70.6/qa_rise=92.4 dominant -> Uno-Kawato RFD + Hill F-V + Power economy (sigma=0.0018, lr=0.0006, patience=5).
+- **Base**: `getup_auto_r56` -> **Candidate**: `getup_auto_r58`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=94.6% full_sole=92.1% tilt=4.9d | bangs=3.3 slip=0.12 | qacc=70.6 (<=65) rev=1.07/s (<=1.2) HF=12.9% (<=15%) | pz=0.89m kn=1.2d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=110.2d (CMU 127d) | compass=2.9% (CMU 0%) | fpXY=39.0cm (CMU 28cm) | lSlip=0.35 (CMU 0.28) | stage2=6/6 | qa_rise=92.4 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r58): std6=6/6 morph30=30/30 soft_total=2.15 | lift_ok=True (br=0 comp=2.9% liftKn=110.2d fpXY=39.0cm lSlip=0.35 s2=6/6)`
+- **Next State**: `getup_stalls=2`, `next_sigma=0.0012`
+
+### Round 58 — Track B Walk/Jog/Run AMP (2026-12-18 01:48:15, 11.8 min) -> **ACCEPT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (falls=0, morph=7/7, push=8/8, soft=19.51, stalls=2 -> layers=last2, focus=smooth_power): 2nd-stall alternate focus (smooth_power) with last2 unfreeze (sigma=0.0010, lr=0.0004, patience=5).
+- **Candidate**: `amp_auto_r58`
+- **Gate**: `amp_auto_r58: falls=0 morph=7/7 push=8/8 soft_total=15.06` | `- soft_total 19.51 -> 15.06 (gain +22.8%)`
+- **Next State**: `amp_stalls=0`, `next_sigma=0.0007`
+
+### Round 59 — Track A Get-Up (2026-12-18 02:05:35, 17.2 min) -> **ACCEPT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A1 (lift_ok=True, m30=30/30, soft=2.15, stalls=2 -> layers=last2, focus=balanced): 2nd-stall multi-objective last2 shake (sigma=0.0012, lr=0.0005, patience=5).
+- **Base**: `getup_auto_r56` -> **Candidate**: `getup_auto_r59`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=95.0% full_sole=92.8% tilt=5.2d | bangs=3.3 slip=0.11 | qacc=69.4 (<=65) rev=1.10/s (<=1.2) HF=13.1% (<=15%) | pz=0.89m kn=-0.1d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=112.8d (CMU 127d) | compass=2.7% (CMU 0%) | fpXY=38.5cm (CMU 28cm) | lSlip=0.36 (CMU 0.28) | stage2=6/6 | qa_rise=86.0 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r59): std6=6/6 morph30=30/30 soft_total=2.02 | lift_ok=True (br=0 comp=2.7% liftKn=112.8d fpXY=38.5cm lSlip=0.36 s2=6/6)`
+- **Next State**: `getup_stalls=0`, `next_sigma=0.0012`
+
+### Round 59 — Track B Walk/Jog/Run AMP (2026-12-18 02:10:38, 4.9 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (falls=0, morph=7/7, push=8/8, soft=15.06, stalls=0 -> layers=head, focus=knee_economy): crouchZ=3.73, smoothZ=3.71, limpTurnZ=0.10 -> Crowninshield quad-fatigue + CoT + straight-knee pendulum focus (sigma=0.0007, lr=0.0005, patience=5).
+- **Candidate**: `amp_auto_r59`
+- **Gate**: `amp_auto_r59: falls=0 morph=7/7 push=8/8 soft_total=15.06` | `- SOFT: gain 0.0% < 3%`
+- **Next State**: `amp_stalls=1`, `next_sigma=0.0005`
+
+### Round 60 — Track A Get-Up (2026-12-18 02:27:47, 17.0 min) -> **ACCEPT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A1 (lift_ok=True, m30=30/30, soft=2.02, stalls=0 -> layers=head, focus=calm_muscle): qacc=69.4/qa_rise=86.0 dominant -> Uno-Kawato RFD + Hill F-V + Power economy (sigma=0.0012, lr=0.0006, patience=5).
+- **Base**: `getup_auto_r59` -> **Candidate**: `getup_auto_r60`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=95.0% full_sole=92.7% tilt=5.2d | bangs=3.3 slip=0.11 | qacc=65.2 (<=65) rev=1.04/s (<=1.2) HF=12.1% (<=15%) | pz=0.89m kn=-2.5d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=112.0d (CMU 127d) | compass=2.0% (CMU 0%) | fpXY=39.0cm (CMU 28cm) | lSlip=0.31 (CMU 0.28) | stage2=6/6 | qa_rise=79.2 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r60): std6=6/6 morph30=30/30 soft_total=1.85 | lift_ok=True (br=0 comp=2.0% liftKn=112.0d fpXY=39.0cm lSlip=0.31 s2=6/6)`
+- **Next State**: `getup_stalls=0`, `next_sigma=0.0012`
+
+### Round 60 — Track B Walk/Jog/Run AMP (2026-12-18 02:32:52, 4.9 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (falls=0, morph=7/7, push=8/8, soft=15.06, stalls=1 -> layers=last2, focus=knee_economy): crouchZ=3.73, smoothZ=3.71, limpTurnZ=0.10 -> Crowninshield quad-fatigue + CoT + straight-knee pendulum focus (sigma=0.0014, lr=0.0004, patience=5).
+- **Candidate**: `amp_auto_r60`
+- **Gate**: `amp_auto_r60: falls=0 morph=7/7 push=8/8 soft_total=15.06` | `- SOFT: gain 0.0% < 3%`
+- **Next State**: `amp_stalls=2`, `next_sigma=0.0004`
+
+### Round 61 — Track A Get-Up (2026-12-18 02:39:11, 6.2 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A1 (lift_ok=True, m30=30/30, soft=1.85, stalls=0 -> layers=head, focus=calm_muscle): qacc=65.2/qa_rise=79.2 dominant -> Uno-Kawato RFD + Hill F-V + Power economy (sigma=0.0012, lr=0.0005, patience=5).
+- **Base**: `getup_auto_r60` -> **Candidate**: `getup_auto_r61`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=95.0% full_sole=92.7% tilt=5.2d | bangs=3.3 slip=0.11 | qacc=65.2 (<=65) rev=1.04/s (<=1.2) HF=12.1% (<=15%) | pz=0.89m kn=-2.5d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=112.0d (CMU 127d) | compass=2.0% (CMU 0%) | fpXY=39.0cm (CMU 28cm) | lSlip=0.31 (CMU 0.28) | stage2=6/6 | qa_rise=79.2 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r61): std6=6/6 morph30=30/30 soft_total=1.85 | lift_ok=True (br=0 comp=2.0% liftKn=112.0d fpXY=39.0cm lSlip=0.31 s2=6/6)`
+- **Next State**: `getup_stalls=1`, `next_sigma=0.0012`
+
+### Round 61 — Track B Walk/Jog/Run AMP (2026-12-18 02:44:19, 5.0 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (falls=0, morph=7/7, push=8/8, soft=15.06, stalls=2 -> layers=last2, focus=smooth_power): 2nd-stall alternate focus (smooth_power) with last2 unfreeze (sigma=0.0010, lr=0.0003, patience=5).
+- **Candidate**: `amp_auto_r61`
+- **Gate**: `amp_auto_r61: falls=0 morph=7/7 push=8/8 soft_total=15.06` | `- SOFT: gain 0.0% < 3%`
+- **Next State**: `amp_stalls=3`, `next_sigma=0.0004`
+
+### Round 62 — Track A Get-Up (2026-12-18 02:50:41, 6.2 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A1 (lift_ok=True, m30=30/30, soft=1.85, stalls=1 -> layers=last2, focus=calm_muscle): qacc=65.2/qa_rise=79.2 dominant -> Uno-Kawato RFD + Hill F-V + Power economy (sigma=0.0018, lr=0.0005, patience=5).
+- **Base**: `getup_auto_r60` -> **Candidate**: `getup_auto_r62`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=95.0% full_sole=92.7% tilt=5.2d | bangs=3.3 slip=0.11 | qacc=65.2 (<=65) rev=1.04/s (<=1.2) HF=12.1% (<=15%) | pz=0.89m kn=-2.5d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=112.0d (CMU 127d) | compass=2.0% (CMU 0%) | fpXY=39.0cm (CMU 28cm) | lSlip=0.31 (CMU 0.28) | stage2=6/6 | qa_rise=79.2 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r62): std6=6/6 morph30=30/30 soft_total=1.85 | lift_ok=True (br=0 comp=2.0% liftKn=112.0d fpXY=39.0cm lSlip=0.31 s2=6/6)`
+- **Next State**: `getup_stalls=2`, `next_sigma=0.0012`
+
+### Round 63 — Track A Get-Up (2026-12-18 02:57:12, 6.4 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A1 (lift_ok=True, m30=30/30, soft=1.85, stalls=2 -> layers=last2, focus=balanced): 2nd-stall multi-objective last2 shake (sigma=0.0012, lr=0.0004, patience=5).
+- **Base**: `getup_auto_r60` -> **Candidate**: `getup_auto_r63`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=95.0% full_sole=92.7% tilt=5.2d | bangs=3.3 slip=0.11 | qacc=65.2 (<=65) rev=1.04/s (<=1.2) HF=12.1% (<=15%) | pz=0.89m kn=-2.5d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=112.0d (CMU 127d) | compass=2.0% (CMU 0%) | fpXY=39.0cm (CMU 28cm) | lSlip=0.31 (CMU 0.28) | stage2=6/6 | qa_rise=79.2 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r63): std6=6/6 morph30=30/30 soft_total=1.85 | lift_ok=True (br=0 comp=2.0% liftKn=112.0d fpXY=39.0cm lSlip=0.31 s2=6/6)`
+- **Next State**: `getup_stalls=3`, `next_sigma=0.0012`
+
+## Autonomous Session Ended: 2026-12-18 02:57:12 (elapsed=120.2 min)
+- **Final Get-Up Champion**: `getup_auto_r60` (`std6=6/6`, `morph30=30/30`, `soft_total=1.8530164741476474`, `lift_ok=True`, `compass=1.9607843137254901%`, `liftKn=112.0462750915194d`, `fpXY=38.98877307350725cm`)
+- **Final AMP Champion**: `amp_auto_r58` (`soft_total=15.063431886404082`, `morph=7/7`, `push=8/8`)
+- **Handover Note for Next AI**: Check the latest champion paths above, wire them into `eval_*.py` & `view_*.bat` if newer than the currently wired defaults, run integration tests, and push to GitHub.
+
+---
+
+## Autonomous Session Started: 2026-12-18 06:42:11 (max_rounds=30, max_hours=12.0h, workers=12)
+- Initial Get-Up Champion: `getup_muscle_es_v2` (`soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `morph30=30/30`)
+- Initial AMP Champion: `amp_muscle_es_v3` (`soft_total=81.33027861221201`, `eq_ok=False`, `speed_ok=False`, `morph=7/7`, `push=8/8`)
+
+### Round 64 — Track B Walk/Jog/Run AMP (2026-12-18 07:14:33, 32.1 min) -> **REJECT**
+- **Decision Rule**: `GPU_AMP_EQUIVARIANT` — Case B0 (Zero-Limp & Full-Speed Hard Gate Failed: eq_ok=False [eq=0.1675, legCyc=7.2d, pelvZ=10.7mm], speed_ok=False, GPU attempt 1/4): Warm-starting 45M 4-Critic GPU AMP from amp_v45_eq (sym_weight=25, Straight-Knee Stance Economy + Muscle Physiology) + 15s Exact Mirror Distill.
+- **Candidate**: `amp_auto_r64`
+- **Gate**: `amp_auto_r64: falls=0 morph=6/7 push=8/8 eq_ok=True speed_ok=False soft_total=68.31` | ``
+- **Next State**: `b0_gpu_fails=1`, `amp_stalls=0`, `next_sigma=0.0014`
+
+### Round 65 — Track A Get-Up (2026-12-18 07:33:27, 18.8 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=0, lift_ok=True, posture_ok=False [lowFz=1.05m, knMin=-4.3d, split=33.2d, yawE=89.0d], GPU attempt 1/4): Training 65M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Goal-Yaw + Muscle Physiology, amp_w=0.7, seed=9101).
+- **Candidate**: `getup_auto_r65`
+- **Naturalness**: `--> GET-UP SUMMARY: 0/6 | flat=93.8% full_sole=92.5% tilt=11.1d | bangs=4.3 slip=0.19 | qacc=91.0 (<=65) rev=1.07/s HF=27.7% | lowFzMax=1.21m knMin=+6.8d splitMax=17.4d yawE=83.8d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 0/6 | liftKn=76.7d (CMU 127d) | compass=3.0% | fpXY=30.6cm | lowFzMax=1.20m (<=0.42) | endKnMin=+4.9d (>=0.5) | splitMax=17.4d (<=16) | yawErr=94.0d (max 148.4d) | qa_rise=37.3 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r65): std6=0/6 morph30=0/30 soft_total=20.09 | lift_ok=True (br=0 comp=3.0% liftKn=76.7d fpXY=30.6cm s2=6/6) | posture_ok=False (lowFz=1.21m knMin=+4.9d splitMax=17.4d yawE=83.8d)`
+- **Next State**: `a0_fails=1`, `getup_stalls=0`, `next_sigma=0.0024`
+
+### Round 66 — Track B Walk/Jog/Run AMP (2026-12-18 08:05:37, 31.9 min) -> **REJECT**
+- **Decision Rule**: `GPU_AMP_EQUIVARIANT` — Case B0 (Zero-Limp & Full-Speed Hard Gate Failed: eq_ok=False [eq=0.1675, legCyc=7.2d, pelvZ=10.7mm], speed_ok=False, GPU attempt 2/4): Warm-starting 45M 4-Critic GPU AMP from amp_v45_eq (sym_weight=25, Straight-Knee Stance Economy + Muscle Physiology) + 15s Exact Mirror Distill.
+- **Candidate**: `amp_auto_r66`
+- **Gate**: `amp_auto_r66: falls=0 morph=4/7 push=8/8 eq_ok=False speed_ok=False soft_total=85.69` | ``
+- **Next State**: `b0_gpu_fails=2`, `amp_stalls=0`, `next_sigma=0.0014`
+
+### Round 67 — Track A Get-Up (2026-12-18 08:24:38, 18.9 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=0, lift_ok=True, posture_ok=False [lowFz=1.05m, knMin=-4.3d, split=33.2d, yawE=89.0d], GPU attempt 2/4): Training 65M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Goal-Yaw + Muscle Physiology, amp_w=0.55, seed=9301).
+- **Candidate**: `getup_auto_r67`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=91.3% full_sole=90.1% tilt=7.6d | bangs=6.5 slip=0.23 | qacc=92.8 (<=65) rev=1.22/s HF=20.8% | lowFzMax=1.41m knMin=+3.9d splitMax=4.4d yawE=58.7d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=74.8d (CMU 127d) | compass=4.4% | fpXY=52.3cm | lowFzMax=1.47m (<=0.42) | endKnMin=+3.6d (>=0.5) | splitMax=4.2d (<=16) | yawErr=65.9d (max 148.6d) | qa_rise=176.9 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r67): std6=6/6 morph30=30/30 soft_total=19.77 | lift_ok=False (br=0 comp=4.4% liftKn=74.8d fpXY=52.3cm s2=0/6) | posture_ok=False (lowFz=1.47m knMin=+3.6d splitMax=4.4d yawE=58.7d)`
+- **Next State**: `a0_fails=2`, `getup_stalls=0`, `next_sigma=0.0024`
+
+### Round 68 — Track B Walk/Jog/Run AMP (2026-12-18 08:56:56, 32.1 min) -> **REJECT**
+- **Decision Rule**: `GPU_AMP_EQUIVARIANT` — Case B0 (Zero-Limp & Full-Speed Hard Gate Failed: eq_ok=False [eq=0.1675, legCyc=7.2d, pelvZ=10.7mm], speed_ok=False, GPU attempt 3/4): Warm-starting 45M 4-Critic GPU AMP from amp_v45_eq (sym_weight=25, Straight-Knee Stance Economy + Muscle Physiology) + 15s Exact Mirror Distill.
+- **Candidate**: `amp_auto_r68`
+- **Gate**: `amp_auto_r68: falls=0 morph=5/7 push=8/8 eq_ok=True speed_ok=True soft_total=61.69` | ``
+- **Next State**: `b0_gpu_fails=3`, `amp_stalls=0`, `next_sigma=0.0014`
+
+### Round 69 — Track A Get-Up (2026-12-18 09:15:44, 18.7 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=0, lift_ok=True, posture_ok=False [lowFz=1.05m, knMin=-4.3d, split=33.2d, yawE=89.0d], GPU attempt 3/4): Training 65M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Goal-Yaw + Muscle Physiology, amp_w=0.85, seed=9501).
+- **Candidate**: `getup_auto_r69`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=91.2% full_sole=90.0% tilt=7.4d | bangs=6.3 slip=0.17 | qacc=96.5 (<=65) rev=1.27/s HF=22.7% | lowFzMax=0.75m knMin=+9.9d splitMax=4.4d yawE=90.6d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 5/6 | liftKn=50.6d (CMU 127d) | compass=54.1% | fpXY=59.1cm | lowFzMax=0.61m (<=0.42) | endKnMin=+10.3d (>=0.5) | splitMax=16.4d (<=16) | yawErr=72.4d (max 133.7d) | qa_rise=172.7 | bridge=1`
+- **Gate Line**: `CAND  (getup_auto_r69): std6=6/6 morph30=30/30 soft_total=14.73 | lift_ok=False (br=1 comp=54.1% liftKn=50.6d fpXY=59.1cm s2=1/6) | posture_ok=False (lowFz=0.75m knMin=+9.9d splitMax=16.4d yawE=90.6d)`
+- **Next State**: `a0_fails=3`, `getup_stalls=0`, `next_sigma=0.0024`
+
+### Round 70 — Track B Walk/Jog/Run AMP (2026-12-18 09:48:09, 32.2 min) -> **REJECT**
+- **Decision Rule**: `GPU_AMP_EQUIVARIANT` — Case B0 (Zero-Limp & Full-Speed Hard Gate Failed: eq_ok=False [eq=0.1675, legCyc=7.2d, pelvZ=10.7mm], speed_ok=False, GPU attempt 4/4): Warm-starting 45M 4-Critic GPU AMP from amp_v45_eq (sym_weight=25, Straight-Knee Stance Economy + Muscle Physiology) + 15s Exact Mirror Distill.
+- **Candidate**: `amp_auto_r70`
+- **Gate**: `amp_auto_r70: falls=0 morph=5/7 push=8/8 eq_ok=True speed_ok=False soft_total=56.91` | ``
+- **Next State**: `b0_gpu_fails=4`, `amp_stalls=0`, `next_sigma=0.0014`
+
+### Round 71 — Track A Get-Up (2026-12-18 10:08:03, 19.8 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=0, lift_ok=True, posture_ok=False [lowFz=1.05m, knMin=-4.3d, split=33.2d, yawE=89.0d], GPU attempt 4/4): Training 65M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Goal-Yaw + Muscle Physiology, amp_w=0.65, seed=9701).
+- **Candidate**: `getup_auto_r71`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=91.2% full_sole=89.5% tilt=9.1d | bangs=3.7 slip=0.12 | qacc=78.0 (<=65) rev=0.89/s HF=16.7% | lowFzMax=0.89m knMin=+3.9d splitMax=13.0d yawE=95.4d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=97.1d (CMU 127d) | compass=12.2% | fpXY=38.2cm | lowFzMax=0.97m (<=0.42) | endKnMin=+3.5d (>=0.5) | splitMax=13.4d (<=16) | yawErr=88.4d (max 162.0d) | qa_rise=151.8 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r71): std6=6/6 morph30=30/30 soft_total=14.29 | lift_ok=False (br=0 comp=12.2% liftKn=97.1d fpXY=38.2cm s2=6/6) | posture_ok=False (lowFz=0.97m knMin=+3.5d splitMax=13.4d yawE=95.4d)`
+- **Next State**: `a0_fails=4`, `getup_stalls=0`, `next_sigma=0.0024`
+
+### Round 72 — Track A Get-Up (2026-12-18 10:13:18, 5.1 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A0-Fallback (a0_fails=4 reached; trying CPU-ES --focus posture_clean --layers head, stalls=0/3).
+- **Candidate**: `getup_auto_r72`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=95.0% full_sole=93.2% tilt=6.5d | bangs=3.0 slip=0.06 | qacc=51.6 (<=65) rev=0.80/s HF=12.8% | lowFzMax=1.05m knMin=-4.3d splitMax=32.4d yawE=89.0d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=109.7d (CMU 127d) | compass=0.0% | fpXY=12.5cm | lowFzMax=0.83m (<=0.42) | endKnMin=-4.3d (>=0.5) | splitMax=33.2d (<=16) | yawErr=97.9d (max 178.9d) | qa_rise=49.3 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r72): std6=6/6 morph30=30/30 soft_total=21.22 | lift_ok=True (br=0 comp=0.0% liftKn=109.7d fpXY=12.5cm s2=6/6) | posture_ok=False (lowFz=1.05m knMin=-4.3d splitMax=33.2d yawE=89.0d)`
+- **Next State**: `a0_fails=4`, `getup_stalls=1`, `next_sigma=0.0019`
+
+### Round 73 — Track A Get-Up (2026-12-18 10:18:10, 4.7 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A0-Fallback (a0_fails=4 reached; trying CPU-ES --focus posture_clean --layers last2, stalls=1/3).
+- **Candidate**: `getup_auto_r73`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=95.0% full_sole=93.2% tilt=6.5d | bangs=3.0 slip=0.06 | qacc=51.6 (<=65) rev=0.80/s HF=12.8% | lowFzMax=1.05m knMin=-4.3d splitMax=32.4d yawE=89.0d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=109.7d (CMU 127d) | compass=0.0% | fpXY=12.5cm | lowFzMax=0.83m (<=0.42) | endKnMin=-4.3d (>=0.5) | splitMax=33.2d (<=16) | yawErr=97.9d (max 178.9d) | qa_rise=49.3 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r73): std6=6/6 morph30=30/30 soft_total=21.22 | lift_ok=True (br=0 comp=0.0% liftKn=109.7d fpXY=12.5cm s2=6/6) | posture_ok=False (lowFz=1.05m knMin=-4.3d splitMax=33.2d yawE=89.0d)`
+- **Next State**: `a0_fails=4`, `getup_stalls=2`, `next_sigma=0.0015`
+
+### Round 74 — Track A Get-Up (2026-12-18 10:25:16, 7.0 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A0-Fallback (a0_fails=4 reached; trying CPU-ES --focus posture_clean --layers last2, stalls=2/3).
+- **Candidate**: `getup_auto_r74`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=95.1% full_sole=91.1% tilt=7.0d | bangs=3.3 slip=0.09 | qacc=54.5 (<=65) rev=0.83/s HF=12.9% | lowFzMax=0.79m knMin=-4.3d splitMax=31.5d yawE=75.7d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=105.8d (CMU 127d) | compass=0.0% | fpXY=20.8cm | lowFzMax=0.76m (<=0.42) | endKnMin=-4.3d (>=0.5) | splitMax=32.0d (<=16) | yawErr=75.2d (max 175.9d) | qa_rise=74.1 | bridge=1`
+- **Gate Line**: `CAND  (getup_auto_r74): std6=6/6 morph30=30/30 soft_total=18.12 | lift_ok=True (br=1 comp=0.0% liftKn=105.8d fpXY=20.8cm s2=6/6) | posture_ok=False (lowFz=0.79m knMin=-4.3d splitMax=32.0d yawE=75.7d)`
+- **Next State**: `a0_fails=4`, `getup_stalls=3`, `next_sigma=0.0012`
+
+## Autonomous Session Ended: 2026-12-18 10:25:16 (elapsed=223.1 min)
+- **Final Get-Up Champion**: `getup_muscle_es_v2` (`std6=6/6`, `morph30=30/30`, `soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `lowFz=1.0513398461077865m`, `knMin=-4.340899395776012d`, `split=33.205043674488955d`, `yawE=88.97894787102202d`)
+- **Final AMP Champion**: `amp_muscle_es_v3` (`soft_total=81.33027861221201`, `eq_ok=False`, `speed_ok=False`, `eq=0.1675003629290403`, `legCyc=7.160878490757278d`, `morph=7/7`, `push=8/8`)
+
+---
+
+## Autonomous Session Started: 2026-12-18 18:55:02 (max_rounds=30, max_hours=1.0h, workers=12)
+- Initial Get-Up Champion: `getup_muscle_es_v2` (`soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `morph30=30/30`)
+- Initial AMP Champion: `amp_muscle_es_v3` (`soft_total=81.33027861221201`, `eq_ok=False`, `speed_ok=False`, `morph=7/7`, `push=8/8`)
+
+### Round 76 — Track B Walk/Jog/Run AMP (2026-12-18 19:26:55, 31.7 min) -> **REJECT**
+- **Decision Rule**: `GPU_AMP_EQUIVARIANT` — Case B0 (Zero-Limp & Full-Speed Hard Gate Failed: eq_ok=False [eq=0.1675, legCyc=7.2d, pelvZ=10.7mm], speed_ok=False, GPU attempt 1/4): Warm-starting 45M 4-Critic GPU AMP from amp_v45_eq (sym_weight=25, Straight-Knee Stance Economy + Muscle Physiology) + 15s Exact Mirror Distill.
+- **Candidate**: `amp_auto_r76`
+- **Gate**: `amp_auto_r76: falls=0 morph=4/7 push=8/8 eq_ok=False speed_ok=False soft_total=71.81` | ``
+- **Next State**: `b0_gpu_fails=1`, `amp_stalls=0`, `next_sigma=0.0014`
+
+### Round 77 — Track A Get-Up (2026-12-18 19:46:55, 19.9 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=0, lift_ok=True, posture_ok=False [lowFz=1.05m, knMin=-4.3d, split=33.2d, yawE=89.0d], GPU attempt 1/4): Training 65M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Goal-Yaw + Muscle Physiology, amp_w=0.7, seed=10101).
+- **Candidate**: `getup_auto_r77`
+- **Naturalness**: `--> GET-UP SUMMARY: 0/6 | flat=86.1% full_sole=83.7% tilt=19.6d | bangs=2.7 slip=0.16 | qacc=77.9 (<=65) rev=1.04/s HF=17.3% | lowFzMax=1.07m knMin=+7.7d splitMax=42.1d yawE=95.3d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 0/6 | liftKn=81.3d (CMU 127d) | compass=0.0% | fpXY=34.1cm | lowFzMax=1.00m (<=0.42) | endKnMin=+8.0d (>=0.5) | splitMax=41.4d (<=16) | yawErr=73.5d (max 162.5d) | qa_rise=28.4 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r77): std6=0/6 morph30=0/30 soft_total=25.24 | lift_ok=True (br=0 comp=0.0% liftKn=81.3d fpXY=34.1cm s2=6/6) | posture_ok=False (lowFz=1.07m knMin=+7.7d splitMax=42.1d yawE=95.3d)`
+- **Next State**: `a0_fails=1`, `getup_stalls=0`, `next_sigma=0.0024`
+
+### Round 78 — Track B Walk/Jog/Run AMP (2026-12-18 20:18:22, 31.2 min) -> **REJECT**
+- **Decision Rule**: `GPU_AMP_EQUIVARIANT` — Case B0 (Zero-Limp & Full-Speed Hard Gate Failed: eq_ok=False [eq=0.1675, legCyc=7.2d, pelvZ=10.7mm], speed_ok=False, GPU attempt 2/4): Warm-starting 45M 4-Critic GPU AMP from amp_v45_eq (sym_weight=25, Straight-Knee Stance Economy + Muscle Physiology) + 15s Exact Mirror Distill.
+- **Candidate**: `amp_auto_r78`
+- **Gate**: `amp_auto_r78: falls=0 morph=3/7 push=8/8 eq_ok=False speed_ok=False soft_total=105.75` | ``
+- **Next State**: `b0_gpu_fails=2`, `amp_stalls=0`, `next_sigma=0.0014`
+
+## Autonomous Session Ended: 2026-12-18 20:18:22 (elapsed=83.3 min)
+- **Final Get-Up Champion**: `getup_muscle_es_v2` (`std6=6/6`, `morph30=30/30`, `soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `lowFz=1.0513398461077865m`, `knMin=-4.340899395776012d`, `split=33.205043674488955d`, `yawE=88.97894787102202d`)
+- **Final AMP Champion**: `amp_muscle_es_v3` (`soft_total=81.33027861221201`, `eq_ok=False`, `speed_ok=False`, `eq=0.1675003629290403`, `legCyc=7.160878490757278d`, `morph=7/7`, `push=8/8`)
+
+---
+
+## Autonomous Session Started: 2026-12-18 23:40:02 (max_rounds=4, max_hours=0.2h, workers=12)
+- Initial Get-Up Champion: `getup_muscle_es_v2` (`soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `morph30=30/30`)
+- Initial AMP Champion: `amp_v45_eq` (`soft_total=31.774191785127915`, `eq_ok=True`, `speed_ok=True`, `morph=7/7`, `push=8/8`)
+
+### Round 79 — Track A Get-Up (2026-12-19 00:03:06, 22.6 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=0, lift_ok=True, posture_ok=False [lowFz=1.05m, knMin=-4.3d, split=33.2d, yawE=89.0d], GPU attempt 1/4): Training 65M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Goal-Yaw + Muscle Physiology, amp_w=0.7, seed=11001).
+- **Candidate**: `getup_auto_r79`
+- **Naturalness**: `--> GET-UP SUMMARY: 0/6 | flat=56.6% full_sole=51.6% tilt=41.8d | bangs=3.3 slip=3.44 | qacc=81.3 (<=65) rev=1.49/s HF=29.9% | lowFzMax=1.36m knMin=-3.3d splitMax=32.9d yawE=53.0d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 0/6 | liftKn=47.2d (CMU 127d) | compass=34.9% | fpXY=49.8cm | lowFzMax=1.37m (<=0.42) | endKnMin=-3.3d (>=0.5) | splitMax=32.8d (<=16) | yawErr=49.0d (max 109.5d) | qa_rise=43.4 | bridge=17`
+- **Gate Line**: `CAND  (getup_auto_r79): std6=0/6 morph30=0/30 soft_total=73.27 | lift_ok=False (br=17 comp=34.9% liftKn=47.2d fpXY=49.8cm s2=4/6) | posture_ok=False (lowFz=1.37m knMin=-3.3d splitMax=32.9d yawE=53.0d)`
+- **Next State**: `a0_fails=1`, `getup_stalls=0`, `next_sigma=0.0024`
+
+### Round 79 — Track B Walk/Jog/Run AMP (2026-12-19 00:03:22, 22.9 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (eq_ok=True, speed_ok=True, soft=31.77, stalls=0 -> layers=head, focus=knee_economy): crouchZ=9.41, smoothZ=6.70, limpTurnZ=1.69 -> Crowninshield quad-fatigue + CoT + straight-knee pendulum focus (sigma=0.0014, lr=0.0006, patience=5 + 15s mirror snap-back).
+- **Candidate**: `amp_auto_r79`
+- **Gate**: `amp_auto_r79: falls=0 morph=7/7 push=8/8 eq_ok=True speed_ok=True soft_total=31.77` | `- SOFT: gain 0.0% < 3%`
+- **Next State**: `b0_gpu_fails=0`, `amp_stalls=1`, `next_sigma=0.0011`
+
+## Autonomous Session Ended: 2026-12-19 00:03:22 (elapsed=23.3 min)
+- **Final Get-Up Champion**: `getup_muscle_es_v2` (`std6=6/6`, `morph30=30/30`, `soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `lowFz=1.0513398461077865m`, `knMin=-4.340899395776012d`, `split=33.205043674488955d`, `yawE=88.97894787102202d`)
+- **Final AMP Champion**: `amp_v45_eq` (`soft_total=31.774191785127915`, `eq_ok=True`, `speed_ok=True`, `eq=0.003594396797636125`, `legCyc=1.018155641895827d`, `morph=7/7`, `push=8/8`)
+
+---
+
+## Autonomous Session Started: 2026-12-19 00:12:00 (max_rounds=4, max_hours=0.2h, workers=12)
+- Initial Get-Up Champion: `getup_muscle_es_v2` (`soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `morph30=30/30`)
+- Initial AMP Champion: `amp_v45_eq` (`soft_total=31.774191785127915`, `eq_ok=True`, `speed_ok=True`, `morph=7/7`, `push=8/8`)
+
+### Round 80 — Track A Get-Up (2026-12-19 00:35:05, 22.6 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=0, lift_ok=True, posture_ok=False [lowFz=1.05m, knMin=-4.3d, split=33.2d, yawE=89.0d], GPU attempt 2/4): Training 65M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Goal-Yaw + Muscle Physiology, amp_w=0.55, seed=11101).
+- **Candidate**: `getup_auto_r80`
+- **Naturalness**: `--> GET-UP SUMMARY: 0/6 | flat=67.0% full_sole=67.5% tilt=24.1d | bangs=7.0 slip=0.50 | qacc=119.6 (<=65) rev=2.74/s HF=25.2% | lowFzMax=1.19m knMin=-2.7d splitMax=19.1d yawE=78.5d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 0/6 | liftKn=50.2d (CMU 127d) | compass=32.4% | fpXY=46.3cm | lowFzMax=1.28m (<=0.42) | endKnMin=-3.8d (>=0.5) | splitMax=19.3d (<=16) | yawErr=83.0d (max 141.0d) | qa_rise=78.0 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r80): std6=0/6 morph30=3/30 soft_total=39.16 | lift_ok=False (br=0 comp=32.4% liftKn=50.2d fpXY=46.3cm s2=6/6) | posture_ok=False (lowFz=1.28m knMin=-3.8d splitMax=19.3d yawE=78.5d)`
+- **Next State**: `a0_fails=2`, `getup_stalls=0`, `next_sigma=0.0024`
+
+### Round 80 — Track B Walk/Jog/Run AMP (2026-12-19 00:35:21, 23.0 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (eq_ok=True, speed_ok=True, soft=31.77, stalls=1 -> layers=last2, focus=knee_economy): crouchZ=9.41, smoothZ=6.70, limpTurnZ=1.69 -> Crowninshield quad-fatigue + CoT + straight-knee pendulum focus (sigma=0.0013, lr=0.0005, patience=5 + 15s mirror snap-back).
+- **Candidate**: `amp_auto_r80`
+- **Gate**: `amp_auto_r80: falls=0 morph=7/7 push=8/8 eq_ok=True speed_ok=True soft_total=31.77` | `- SOFT: gain 0.0% < 3%`
+- **Next State**: `b0_gpu_fails=0`, `amp_stalls=2`, `next_sigma=0.0009`
+
+## Autonomous Session Ended: 2026-12-19 00:35:21 (elapsed=23.3 min)
+- **Final Get-Up Champion**: `getup_muscle_es_v2` (`std6=6/6`, `morph30=30/30`, `soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `lowFz=1.0513398461077865m`, `knMin=-4.340899395776012d`, `split=33.205043674488955d`, `yawE=88.97894787102202d`)
+- **Final AMP Champion**: `amp_v45_eq` (`soft_total=31.774191785127915`, `eq_ok=True`, `speed_ok=True`, `eq=0.003594396797636125`, `legCyc=1.018155641895827d`, `morph=7/7`, `push=8/8`)
+
+---
+
+## Autonomous Session Started: 2026-12-19 07:10:28 (max_rounds=1, max_hours=1.0h, workers=12)
+- Initial Get-Up Champion: `getup_muscle_es_v2` (`soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `morph30=30/30`)
+- Initial AMP Champion: `amp_v45_eq` (`soft_total=31.774191785127915`, `eq_ok=True`, `speed_ok=True`, `morph=7/7`, `push=8/8`)
+
+### Round 81 — Track A Get-Up (2026-12-19 07:32:49, 21.9 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=0, lift_ok=True, posture_ok=False [lowFz=1.05m, knMin=-4.3d, split=33.2d, yawE=89.0d], GPU attempt 1/4): Training 65M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Goal-Yaw + Muscle Physiology, amp_w=0.7, seed=12001).
+- **Candidate**: `getup_auto_r81`
+- **Naturalness**: `--> GET-UP SUMMARY: 0/6 | flat=45.6% full_sole=44.6% tilt=46.5d | bangs=2.3 slip=3.72 | qacc=66.2 (<=65) rev=0.89/s HF=26.3% | lowFzMax=0.59m knMin=-4.2d splitMax=75.1d yawE=99.3d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 0/6 | liftKn=60.0d (CMU 127d) | compass=18.2% | fpXY=32.1cm | lowFzMax=1.08m (<=0.42) | endKnMin=-4.0d (>=0.5) | splitMax=75.0d (<=16) | yawErr=84.1d (max 178.7d) | bothLoad=5/6 | qa_rise=28.4 | bridge=5`
+- **Gate Line**: `CAND  (getup_auto_r81): std6=0/6 morph30=0/30 soft_total=79.85 | lift_ok=False (br=5 comp=18.2% liftKn=60.0d fpXY=32.1cm s2=3/6) | posture_ok=False (lowFz=1.08m knMin=-4.2d splitMax=75.1d yawE=99.3d)`
+- **Next State**: `a0_fails=1`, `getup_stalls=0`, `next_sigma=0.0024`
+
+### Round 81 — Track B Walk/Jog/Run AMP (2026-12-19 07:33:04, 22.2 min) -> **ACCEPT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (eq_ok=True, speed_ok=True, soft=31.77, stalls=0 -> layers=head, focus=knee_economy): crouchZ=9.41, smoothZ=6.70, limpTurnZ=1.69 -> Crowninshield quad-fatigue + CoT + straight-knee pendulum focus (sigma=0.0020, lr=0.0008, patience=5 + 15s mirror snap-back).
+- **Candidate**: `amp_auto_r81_eq`
+- **Gate**: `amp_auto_r81_eq: falls=0 morph=7/7 push=8/8 eq_ok=True speed_ok=True soft_total=22.68` | `- soft_total 31.77 -> 22.68 (gain +28.6%)`
+- **Next State**: `b0_gpu_fails=0`, `amp_stalls=0`, `next_sigma=0.0017`
+
+## Autonomous Session Ended: 2026-12-19 07:33:04 (elapsed=22.6 min)
+- **Final Get-Up Champion**: `getup_muscle_es_v2` (`std6=6/6`, `morph30=30/30`, `soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `lowFz=1.0513398461077865m`, `knMin=-4.340899395776012d`, `split=33.205043674488955d`, `yawE=88.97894787102202d`)
+- **Final AMP Champion**: `amp_auto_r81_eq` (`soft_total=22.676533359292502`, `eq_ok=True`, `speed_ok=True`, `eq=0.0024390189100370148`, `legCyc=0.767132378299584d`, `morph=7/7`, `push=8/8`)
+
+---
+
+## Autonomous Session Started: 2026-12-19 07:34:29 (max_rounds=1, max_hours=1.0h, workers=12)
+- Initial Get-Up Champion: `getup_muscle_es_v2` (`soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `morph30=30/30`)
+- Initial AMP Champion: `amp_auto_r81_eq` (`soft_total=22.676533359292502`, `eq_ok=True`, `speed_ok=True`, `morph=7/7`, `push=8/8`)
+
+### Round 82 — Track A Get-Up (2026-12-19 07:56:11, 21.2 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=0, lift_ok=True, posture_ok=False [lowFz=1.05m, knMin=-4.3d, split=33.2d, yawE=89.0d], GPU attempt 1/4): Training 65M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Goal-Yaw + Muscle Physiology, amp_w=0.7, seed=12101).
+- **Candidate**: `getup_auto_r82`
+- **Naturalness**: `--> GET-UP SUMMARY: 0/6 | flat=69.2% full_sole=50.0% tilt=27.1d | bangs=9.0 slip=0.48 | qacc=113.5 (<=65) rev=2.52/s HF=23.1% | lowFzMax=1.14m knMin=+26.3d splitMax=17.6d yawE=102.4d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 0/6 | liftKn=74.4d (CMU 127d) | compass=10.0% | fpXY=25.0cm | lowFzMax=1.21m (<=0.42) | endKnMin=-2.0d (>=0.5) | splitMax=41.6d (<=16) | yawErr=83.1d (max 148.5d) | bothLoad=6/6 | qa_rise=66.8 | bridge=1`
+- **Gate Line**: `CAND  (getup_auto_r82): std6=0/6 morph30=0/30 soft_total=40.48 | lift_ok=True (br=1 comp=10.0% liftKn=74.4d fpXY=25.0cm s2=6/6) | posture_ok=False (lowFz=1.21m knMin=-2.0d splitMax=41.6d yawE=102.4d)`
+- **Next State**: `a0_fails=1`, `getup_stalls=0`, `next_sigma=0.0024`
+
+### Round 82 — Track B Walk/Jog/Run AMP (2026-12-19 07:56:26, 21.6 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (eq_ok=True, speed_ok=True, soft=22.68, stalls=0 -> layers=head, focus=knee_economy): crouchZ=7.20, smoothZ=5.47, limpTurnZ=1.04 -> Crowninshield quad-fatigue + CoT + straight-knee pendulum focus (sigma=0.0017, lr=0.0006, patience=5 + 15s mirror snap-back).
+- **Candidate**: `amp_auto_r82`
+- **Gate**: `amp_auto_r82: falls=0 morph=7/7 push=8/8 eq_ok=True speed_ok=True soft_total=22.68` | `- SOFT: gain 0.0% < 3%`
+- **Next State**: `b0_gpu_fails=0`, `amp_stalls=1`, `next_sigma=0.0013`
+
+## Autonomous Session Ended: 2026-12-19 07:56:26 (elapsed=22.0 min)
+- **Final Get-Up Champion**: `getup_muscle_es_v2` (`std6=6/6`, `morph30=30/30`, `soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `lowFz=1.0513398461077865m`, `knMin=-4.340899395776012d`, `split=33.205043674488955d`, `yawE=88.97894787102202d`)
+- **Final AMP Champion**: `amp_auto_r81_eq` (`soft_total=22.676533359292502`, `eq_ok=True`, `speed_ok=True`, `eq=0.0024390189100370148`, `legCyc=0.767132378299584d`, `morph=7/7`, `push=8/8`)
+
+---
+
+## Autonomous Session Started: 2026-12-19 08:10:58 (max_rounds=1, max_hours=1.0h, workers=12)
+- Initial Get-Up Champion: `getup_muscle_es_v2` (`soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `morph30=30/30`)
+- Initial AMP Champion: `amp_auto_r81_eq` (`soft_total=36.67292872897243`, `eq_ok=True`, `speed_ok=True`, `morph=7/7`, `push=8/8`)
+
+### Round 83 — Track A Get-Up (2026-12-19 08:32:51, 21.4 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=0, lift_ok=True, posture_ok=False [lowFz=1.05m, knMin=-4.3d, split=33.2d, yawE=89.0d], GPU attempt 1/4): Training 65M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Goal-Yaw + Muscle Physiology, amp_w=0.7, seed=12201).
+- **Candidate**: `getup_auto_r83`
+- **Naturalness**: `--> GET-UP SUMMARY: 0/6 | flat=83.8% full_sole=79.2% tilt=16.5d | bangs=7.7 slip=0.30 | qacc=129.7 (<=65) rev=2.41/s HF=29.6% | lowFzMax=1.25m knMin=+0.5d splitMax=42.1d yawE=95.6d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 0/6 | liftKn=65.3d (CMU 127d) | compass=7.5% | fpXY=22.7cm | lowFzMax=1.21m (<=0.42) | endKnMin=+11.6d (>=0.5) | splitMax=27.7d (<=16) | yawErr=60.7d (max 100.1d) | bothLoad=6/6 | qa_rise=84.8 | bridge=3`
+- **Gate Line**: `CAND  (getup_auto_r83): std6=0/6 morph30=0/30 soft_total=35.13 | lift_ok=True (br=3 comp=7.5% liftKn=65.3d fpXY=22.7cm s2=6/6) | posture_ok=False (lowFz=1.25m knMin=+0.5d splitMax=42.1d yawE=95.6d)`
+- **Next State**: `a0_fails=1`, `getup_stalls=0`, `next_sigma=0.0024`
+
+### Round 83 — Track B Walk/Jog/Run AMP (2026-12-19 08:33:06, 21.7 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (eq_ok=True, speed_ok=True, soft=36.67, stalls=0 -> layers=head, focus=knee_economy): crouchZ=7.20, smoothZ=5.47, limpTurnZ=1.04 -> Crowninshield quad-fatigue + CoT + straight-knee pendulum focus (sigma=0.0018, lr=0.0007, patience=5 + 15s mirror snap-back).
+- **Candidate**: `amp_auto_r83`
+- **Gate**: `amp_auto_r83: falls=0 morph=7/7 push=8/8 eq_ok=False speed_ok=False soft_total=59.78` | `- SOFT: gain -63.0% < 3%`
+- **Next State**: `b0_gpu_fails=0`, `amp_stalls=1`, `next_sigma=0.0014`
+
+## Autonomous Session Ended: 2026-12-19 08:33:06 (elapsed=22.1 min)
+- **Final Get-Up Champion**: `getup_muscle_es_v2` (`std6=6/6`, `morph30=30/30`, `soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `lowFz=1.0513398461077865m`, `knMin=-4.340899395776012d`, `split=33.205043674488955d`, `yawE=88.97894787102202d`)
+- **Final AMP Champion**: `amp_auto_r81_eq` (`soft_total=36.67292872897243`, `eq_ok=True`, `speed_ok=True`, `eq=0.0024390189100370148`, `legCyc=0.767132378299584d`, `morph=7/7`, `push=8/8`)
+
+---
+
+## Autonomous Session Started: 2026-12-19 09:49:55 (max_rounds=1, max_hours=1.5h, workers=12)
+- Initial Get-Up Champion: `getup_muscle_es_v2` (`soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `morph30=30/30`)
+- Initial AMP Champion: `amp_auto_r81_eq` (`soft_total=36.67292872897243`, `eq_ok=True`, `speed_ok=True`, `morph=7/7`, `push=8/8`)
+
+### Round 84 — Track A Get-Up (2026-12-19 10:28:07, 37.7 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=0, lift_ok=True, posture_ok=False [lowFz=1.05m, knMin=-4.3d, split=33.2d, yawE=89.0d], GPU attempt 1/4): Training 90M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Both-Feet Squat RSI + Goal-Yaw + Muscle Physiology, amp_w=0.7, seed=12301).
+- **Candidate**: `getup_auto_r84`
+- **Naturalness**: `--> GET-UP SUMMARY: 0/6 | flat=59.3% full_sole=43.4% tilt=34.9d | bangs=2.0 slip=1.79 | qacc=50.5 (<=65) rev=0.65/s HF=26.5% | lowFzMax=1.03m knMin=-4.7d splitMax=3.2d yawE=62.4d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 0/6 | liftKn=4.5d (CMU 127d) | compass=100.0% | fpXY=78.2cm | lowFzMax=1.08m (<=0.42) | endKnMin=-4.7d (>=0.5) | splitMax=3.5d (<=16) | yawErr=67.2d (max 135.3d) | bothLoad=0/6 | qa_rise=20.1 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r84): std6=0/6 morph30=0/30 soft_total=50.94 | lift_ok=False (br=0 comp=100.0% liftKn=4.5d fpXY=78.2cm s2=0/6) | posture_ok=False (lowFz=1.08m knMin=-4.7d splitMax=3.5d yawE=62.4d)`
+- **Next State**: `a0_fails=1`, `getup_stalls=0`, `next_sigma=0.0024`
+
+### Round 84 — Track B Walk/Jog/Run AMP (2026-12-19 10:28:23, 38.1 min) -> **ACCEPT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (eq_ok=True, speed_ok=True, soft=36.67, stalls=0 -> layers=head, focus=knee_economy): crouchZ=7.20, smoothZ=5.47, limpTurnZ=1.04 -> Crowninshield quad-fatigue + CoT + straight-knee pendulum focus (sigma=0.0020, lr=0.0008, patience=5 + 15s mirror snap-back).
+- **Candidate**: `amp_auto_r84_eq`
+- **Gate**: `amp_auto_r84_eq: falls=0 morph=7/7 push=8/8 eq_ok=True speed_ok=True soft_total=18.43` | `- soft_total 36.67 -> 18.43 (gain +49.7%)`
+- **Next State**: `b0_gpu_fails=0`, `amp_stalls=0`, `next_sigma=0.0017`
+
+## Autonomous Session Ended: 2026-12-19 10:28:23 (elapsed=38.5 min)
+- **Final Get-Up Champion**: `getup_muscle_es_v2` (`std6=6/6`, `morph30=30/30`, `soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `lowFz=1.0513398461077865m`, `knMin=-4.340899395776012d`, `split=33.205043674488955d`, `yawE=88.97894787102202d`)
+- **Final AMP Champion**: `amp_auto_r84_eq` (`soft_total=18.43128257794031`, `eq_ok=True`, `speed_ok=True`, `eq=0.0029730229843594803`, `legCyc=0.6994977129708343d`, `morph=7/7`, `push=8/8`)
+
+---
+
+## Autonomous Session Started: 2026-12-19 10:37:12 (max_rounds=1, max_hours=1.0h, workers=12)
+- Initial Get-Up Champion: `getup_muscle_es_v2` (`soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `morph30=30/30`)
+- Initial AMP Champion: `amp_auto_r84_eq` (`soft_total=18.43128257794031`, `eq_ok=True`, `speed_ok=True`, `morph=7/7`, `push=8/8`)
+
+### Round 85 — Track A Get-Up (2026-12-19 11:01:54, 24.2 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=0, lift_ok=True, posture_ok=False [lowFz=1.05m, knMin=-4.3d, split=33.2d, yawE=89.0d], GPU attempt 2/4): Training 90M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Both-Feet Squat RSI + Goal-Yaw + Muscle Physiology, amp_w=0.55, seed=12401).
+- **Candidate**: `getup_auto_r85`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=94.3% full_sole=90.9% tilt=6.2d | bangs=3.7 slip=0.13 | qacc=77.1 (<=65) rev=0.85/s HF=14.7% | lowFzMax=0.94m knMin=+4.8d splitMax=9.3d yawE=74.1d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=117.7d (CMU 127d) | compass=1.9% | fpXY=33.9cm | lowFzMax=1.00m (<=0.42) | endKnMin=+3.2d (>=0.5) | splitMax=9.1d (<=16) | yawErr=83.5d (max 153.8d) | bothLoad=6/6 | qa_rise=120.2 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r85): std6=6/6 morph30=30/30 soft_total=11.68 | lift_ok=True (br=0 comp=1.9% liftKn=117.7d fpXY=33.9cm s2=6/6) | posture_ok=False (lowFz=1.00m knMin=+3.2d splitMax=9.3d yawE=74.1d)`
+- **Next State**: `a0_fails=2`, `getup_stalls=0`, `next_sigma=0.0024`
+
+### Round 85 — Track B Walk/Jog/Run AMP (2026-12-19 11:02:09, 24.6 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (eq_ok=True, speed_ok=True, soft=18.43, stalls=0 -> layers=head, focus=smooth_power): crouchZ=0.91, smoothZ=4.59, limpTurnZ=0.27 -> Uno-Kawato Min Torque-Change + Hill F-V + qacc focus (sigma=0.0017, lr=0.0006, patience=5 + 15s mirror snap-back).
+- **Candidate**: `amp_auto_r85`
+- **Gate**: `amp_auto_r85: falls=0 morph=7/7 push=8/8 eq_ok=True speed_ok=True soft_total=18.43` | `- SOFT: gain 0.0% < 3%`
+- **Next State**: `b0_gpu_fails=0`, `amp_stalls=1`, `next_sigma=0.0013`
+
+## Autonomous Session Ended: 2026-12-19 11:02:10 (elapsed=25.0 min)
+- **Final Get-Up Champion**: `getup_muscle_es_v2` (`std6=6/6`, `morph30=30/30`, `soft_total=21.22153110545043`, `lift_ok=True`, `posture_ok=False`, `lowFz=1.0513398461077865m`, `knMin=-4.340899395776012d`, `split=33.205043674488955d`, `yawE=88.97894787102202d`)
+- **Final AMP Champion**: `amp_auto_r84_eq` (`soft_total=18.43128257794031`, `eq_ok=True`, `speed_ok=True`, `eq=0.0029730229843594803`, `legCyc=0.6994977129708343d`, `morph=7/7`, `push=8/8`)
+
+---
+
+## Autonomous Session Started: 2026-12-19 11:11:47 (max_rounds=1, max_hours=1.0h, workers=12)
+- Initial Get-Up Champion: `getup_auto_r85` (`soft_total=11.679668091151804`, `lift_ok=True`, `posture_ok=False`, `morph30=30/30`)
+- Initial AMP Champion: `amp_auto_r84_eq` (`soft_total=18.43128257794031`, `eq_ok=True`, `speed_ok=True`, `morph=7/7`, `push=8/8`)
+
+### Round 86 — Track A Get-Up (2026-12-19 11:25:09, 4.7 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A0-Fallback (a0_fails=4 reached; trying CPU-ES --focus posture_clean --layers head, stalls=0/3).
+- **Candidate**: `getup_auto_r86`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=94.3% full_sole=90.9% tilt=6.2d | bangs=3.7 slip=0.13 | qacc=77.1 (<=65) rev=0.85/s HF=14.7% | lowFzMax=0.94m knMin=+4.8d splitMax=9.3d yawE=74.1d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=117.7d (CMU 127d) | compass=1.9% | fpXY=33.9cm | lowFzMax=1.00m (<=0.42) | endKnMin=+3.2d (>=0.5) | splitMax=9.1d (<=16) | yawErr=83.5d (max 153.8d) | bothLoad=6/6 | qa_rise=120.2 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r86): std6=6/6 morph30=30/30 soft_total=11.68 | lift_ok=True (br=0 comp=1.9% liftKn=117.7d fpXY=33.9cm s2=6/6) | posture_ok=False (lowFz=1.00m knMin=+3.2d splitMax=9.3d yawE=74.1d)`
+- **Next State**: `a0_fails=4`, `getup_stalls=1`, `next_sigma=0.0018`
+
+### Round 86 — Track B Walk/Jog/Run AMP (2026-12-19 11:25:25, 8.5 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (eq_ok=True, speed_ok=True, soft=18.43, stalls=1 -> layers=last2, focus=smooth_power): crouchZ=0.91, smoothZ=4.59, limpTurnZ=0.27 -> Uno-Kawato Min Torque-Change + Hill F-V + qacc focus (sigma=0.0018, lr=0.0005, patience=5 + 15s mirror snap-back).
+- **Candidate**: `amp_auto_r86`
+- **Gate**: `amp_auto_r86: falls=0 morph=7/7 push=8/8 eq_ok=False speed_ok=False soft_total=56.67` | `- SOFT: gain -207.4% < 3%`
+- **Next State**: `b0_gpu_fails=0`, `amp_stalls=2`, `next_sigma=0.0012`
+
+## Autonomous Session Ended: 2026-12-19 11:25:25 (elapsed=13.6 min)
+- **Final Get-Up Champion**: `getup_auto_r85` (`std6=6/6`, `morph30=30/30`, `soft_total=11.679668091151804`, `lift_ok=True`, `posture_ok=False`, `lowFz=0.9956481617195603m`, `knMin=3.241885557011592d`, `split=9.302511153466344d`, `yawE=74.0702114569802d`)
+- **Final AMP Champion**: `amp_auto_r84_eq` (`soft_total=18.43128257794031`, `eq_ok=True`, `speed_ok=True`, `eq=0.0029730229843594803`, `legCyc=0.6994977129708343d`, `morph=7/7`, `push=8/8`)
+
+---
+
+## Autonomous Session Started: 2026-12-19 11:33:33 (max_rounds=1, max_hours=1.0h, workers=12)
+- Initial Get-Up Champion: `getup_auto_r85` (`soft_total=11.679668091151804`, `lift_ok=True`, `posture_ok=False`, `morph30=30/30`)
+- Initial AMP Champion: `amp_auto_r84_eq` (`soft_total=18.43128257794031`, `eq_ok=True`, `speed_ok=True`, `morph=7/7`, `push=8/8`)
+
+### Round 87 — Track A Get-Up (2026-12-19 11:44:26, 4.7 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A0-Fallback (a0_fails=4 reached; trying CPU-ES --focus posture_clean --layers last2, stalls=1/3).
+- **Candidate**: `getup_auto_r87`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=94.3% full_sole=90.9% tilt=6.2d | bangs=3.7 slip=0.13 | qacc=77.1 (<=65) rev=0.85/s HF=14.7% | lowFzMax=0.94m knMin=+4.8d splitMax=9.3d yawE=74.1d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=117.7d (CMU 127d) | compass=1.9% | fpXY=33.9cm | lowFzMax=1.00m (<=0.42) | endKnMin=+3.2d (>=0.5) | splitMax=9.1d (<=16) | yawErr=83.5d (max 153.8d) | bothLoad=6/6 | qa_rise=120.2 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r87): std6=6/6 morph30=30/30 soft_total=11.68 | lift_ok=True (br=0 comp=1.9% liftKn=117.7d fpXY=33.9cm s2=6/6) | posture_ok=False (lowFz=1.00m knMin=+3.2d splitMax=9.3d yawE=74.1d)`
+- **Next State**: `a0_fails=4`, `getup_stalls=2`, `next_sigma=0.0014`
+
+### Round 87 — Track B Walk/Jog/Run AMP (2026-12-19 11:44:41, 6.1 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (eq_ok=True, speed_ok=True, soft=18.43, stalls=2 -> layers=last2, focus=knee_economy): 2nd-stall alternate focus (knee_economy) with last2 unfreeze (sigma=0.0011, lr=0.0004, patience=5 + 15s mirror snap-back).
+- **Candidate**: `amp_auto_r87`
+- **Gate**: `amp_auto_r87: falls=0 morph=7/7 push=8/8 eq_ok=True speed_ok=True soft_total=18.43` | `- SOFT: gain 0.0% < 3%`
+- **Next State**: `b0_gpu_fails=0`, `amp_stalls=3`, `next_sigma=0.0010`
+
+## Autonomous Session Ended: 2026-12-19 11:44:41 (elapsed=11.1 min)
+- **Final Get-Up Champion**: `getup_auto_r85` (`std6=6/6`, `morph30=30/30`, `soft_total=11.679668091151804`, `lift_ok=True`, `posture_ok=False`, `lowFz=0.9956481617195603m`, `knMin=3.241885557011592d`, `split=9.302511153466344d`, `yawE=74.0702114569802d`)
+- **Final AMP Champion**: `amp_auto_r84_eq` (`soft_total=18.43128257794031`, `eq_ok=True`, `speed_ok=True`, `eq=0.0029730229843594803`, `legCyc=0.6994977129708343d`, `morph=7/7`, `push=8/8`)
+
+---
+[2026-12-19 21:36:32] === 12-HOUR PHYSHUMAN AUTONOMOUS TRAINING CAMPAIGN STARTED ===
+[2026-12-19 21:36:32] Circuit breakers reset (a0_fails=0, b0_gpu_fails=0, amp_stalls=0, getup_stalls=0).
+[2026-12-19 21:36:32] Phase 1: Launching train_idle_gpu.py (16M steps from amp_auto_r84_eq)...
+[2026-12-19 21:36:38] Phase 1 finished (rc=1, elapsed=0.1 min).
+[2026-12-19 21:36:38] Phase 2: Launching run_local_autonomous_loop.py --hours 12.00...
+[2026-12-19 21:36:38] Phase 2 finished (rc=2, total_elapsed=0.00 h).
+[2026-12-19 21:36:38] === 12-HOUR PHYSHUMAN AUTONOMOUS TRAINING CAMPAIGN COMPLETE ===
+[2026-12-19 21:36:56] === 12-HOUR PHYSHUMAN AUTONOMOUS TRAINING CAMPAIGN STARTED ===
+[2026-12-19 21:36:56] Circuit breakers reset (a0_fails=0, b0_gpu_fails=0, amp_stalls=0, getup_stalls=0).
+[2026-12-19 21:36:56] Phase 1: Launching train_idle_gpu.py (16M steps from amp_auto_r84_eq)...
+[2026-12-19 21:40:20] Phase 1 finished (rc=0, elapsed=3.4 min).
+[2026-12-19 21:40:20] Phase 2: Launching run_local_autonomous_loop.py --max-hours 11.94...
+
+## Autonomous Session Started: 2026-12-19 21:40:21 (max_rounds=30, max_hours=11.9h, workers=12)
+- Initial Get-Up Champion: `getup_posture_es_r90` (`soft_total=5.8531590134901235`, `lift_ok=False`, `posture_ok=False`, `morph30=30/30`)
+- Initial AMP Champion: `amp_auto_r84_eq` (`soft_total=36.47172703370727`, `eq_ok=True`, `speed_ok=True`, `morph=7/7`, `push=8/8`)
+[2026-12-19 21:40:40] === 12-HOUR PHYSHUMAN AUTONOMOUS TRAINING CAMPAIGN STARTED ===
+[2026-12-19 21:40:40] Circuit breakers reset (a0_fails=0, b0_gpu_fails=0, amp_stalls=0, getup_stalls=0).
+[2026-12-19 21:40:40] Phase 1: Launching train_idle_gpu.py (16M steps from amp_auto_r84_eq)...
+[2026-12-19 21:51:53] Phase 1 finished (rc=0, elapsed=11.2 min).
+[2026-12-19 21:51:53] Phase 2: Launching run_local_autonomous_loop.py --max-hours 11.81...
+
+## Autonomous Session Started: 2026-12-19 21:51:53 (max_rounds=30, max_hours=11.8h, workers=12)
+- Initial Get-Up Champion: `getup_posture_es_r90` (`soft_total=5.8531590134901235`, `lift_ok=False`, `posture_ok=False`, `morph30=30/30`)
+- Initial AMP Champion: `amp_auto_r84_eq` (`soft_total=36.47172703370727`, `eq_ok=True`, `speed_ok=True`, `morph=7/7`, `push=8/8`)
+
+### Round 88 — Track A Get-Up (2026-12-19 22:21:49, 29.5 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=2, lift_ok=False, posture_ok=False [lowFz=0.70m, knMin=+3.5d, split=63.6d, yawE=38.0d], GPU attempt 1/4): Training 90M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Both-Feet Squat RSI + Goal-Yaw + Muscle Physiology, amp_w=0.7, seed=12701).
+- **Candidate**: `getup_auto_r88`
+- **Naturalness**: `--> GET-UP SUMMARY: 5/6 | flat=84.4% full_sole=62.1% tilt=15.4d | bangs=7.3 slip=0.30 | qacc=115.1 (<=65) rev=1.75/s HF=23.1% | lowFzMax=1.29m knMin=-3.1d splitMax=14.3d yawE=77.7d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 0/6 | liftKn=44.8d (CMU 127d) | compass=63.0% | fpXY=67.9cm | lowFzMax=1.16m (<=0.42) | endKnMin=-3.1d (>=0.5) | splitMax=13.9d (<=16) | yawErr=73.8d (max 133.0d) | bothLoad=0/6 | qa_rise=118.9 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r88): std6=5/6 morph30=14/30 soft_total=31.84 | lift_ok=False (br=0 comp=63.0% liftKn=44.8d fpXY=67.9cm s2=0/6) | posture_ok=False (lowFz=1.29m knMin=-3.1d splitMax=14.3d yawE=77.7d)`
+- **Next State**: `a0_fails=1`, `getup_stalls=0`, `next_sigma=0.0014`
+
+### Round 88 — Track B Walk/Jog/Run AMP (2026-12-19 22:22:04, 29.8 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (eq_ok=True, speed_ok=True, soft=36.47, stalls=0 -> layers=head, focus=smooth_power): crouchZ=0.91, smoothZ=4.59, limpTurnZ=0.27 -> Uno-Kawato Min Torque-Change + Hill F-V + qacc focus (sigma=0.0010, lr=0.0006, patience=5 + 15s mirror snap-back).
+- **Candidate**: `amp_auto_r88`
+- **Gate**: `amp_auto_r88: falls=0 morph=5/7 push=8/8 eq_ok=False speed_ok=False soft_total=165.72` | `- SOFT: gain -354.4% < 3%`
+- **Next State**: `b0_gpu_fails=0`, `amp_stalls=1`, `next_sigma=0.0008`
+
+### Round 89 — Track A Get-Up (2026-12-19 22:51:52, 29.4 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=2, lift_ok=False, posture_ok=False [lowFz=0.70m, knMin=+3.5d, split=63.6d, yawE=38.0d], GPU attempt 2/4): Training 90M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Both-Feet Squat RSI + Goal-Yaw + Muscle Physiology, amp_w=0.55, seed=12801).
+- **Candidate**: `getup_auto_r89`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=91.4% full_sole=91.0% tilt=6.2d | bangs=3.5 slip=0.13 | qacc=75.9 (<=65) rev=0.79/s HF=27.6% | lowFzMax=1.31m knMin=+3.5d splitMax=2.4d yawE=67.0d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 6/6 | liftKn=57.8d (CMU 127d) | compass=24.1% | fpXY=66.6cm | lowFzMax=1.29m (<=0.42) | endKnMin=+3.9d (>=0.5) | splitMax=2.3d (<=16) | yawErr=72.8d (max 144.0d) | bothLoad=0/6 | qa_rise=140.6 | bridge=0`
+- **Gate Line**: `CAND  (getup_auto_r89): std6=6/6 morph30=30/30 soft_total=18.01 | lift_ok=False (br=0 comp=24.1% liftKn=57.8d fpXY=66.6cm s2=0/6) | posture_ok=False (lowFz=1.31m knMin=+3.5d splitMax=2.4d yawE=67.0d)`
+- **Next State**: `a0_fails=2`, `getup_stalls=0`, `next_sigma=0.0014`
+
+### Round 89 — Track B Walk/Jog/Run AMP (2026-12-19 22:52:07, 29.7 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (eq_ok=True, speed_ok=True, soft=36.47, stalls=1 -> layers=last2, focus=smooth_power): crouchZ=0.91, smoothZ=4.59, limpTurnZ=0.27 -> Uno-Kawato Min Torque-Change + Hill F-V + qacc focus (sigma=0.0012, lr=0.0005, patience=5 + 15s mirror snap-back).
+- **Candidate**: `amp_auto_r89`
+- **Gate**: `amp_auto_r89: falls=1 morph=7/7 push=8/8 eq_ok=False speed_ok=False soft_total=225.30` | `- SOFT: gain -517.8% < 3%`
+- **Next State**: `b0_gpu_fails=0`, `amp_stalls=2`, `next_sigma=0.0006`
+
+### Round 90 — Track A Get-Up (2026-12-19 23:15:20, 22.8 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=2, lift_ok=False, posture_ok=False [lowFz=0.70m, knMin=+3.5d, split=63.6d, yawE=38.0d], GPU attempt 3/4): Training 90M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Both-Feet Squat RSI + Goal-Yaw + Muscle Physiology, amp_w=0.85, seed=12901).
+- **Candidate**: `getup_auto_r90`
+- **Naturalness**: `--> GET-UP SUMMARY: 4/6 | flat=62.1% full_sole=61.8% tilt=33.7d | bangs=2.5 slip=1.78 | qacc=66.4 (<=65) rev=0.82/s HF=21.8% | lowFzMax=1.21m knMin=-4.8d splitMax=22.0d yawE=117.1d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 0/6 | liftKn=34.8d (CMU 127d) | compass=68.5% | fpXY=82.0cm | lowFzMax=1.10m (<=0.42) | endKnMin=-4.6d (>=0.5) | splitMax=17.1d (<=16) | yawErr=108.0d (max 172.7d) | bothLoad=0/6 | qa_rise=39.8 | bridge=25`
+- **Gate Line**: `CAND  (getup_auto_r90): std6=4/6 morph30=20/30 soft_total=49.55 | lift_ok=False (br=25 comp=68.5% liftKn=34.8d fpXY=82.0cm s2=0/6) | posture_ok=False (lowFz=1.21m knMin=-4.8d splitMax=22.0d yawE=117.1d)`
+- **Next State**: `a0_fails=3`, `getup_stalls=0`, `next_sigma=0.0014`
+
+### Round 90 — Track B Walk/Jog/Run AMP (2026-12-19 23:15:35, 23.1 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_AMP` — Case B1 (eq_ok=True, speed_ok=True, soft=36.47, stalls=2 -> layers=last2, focus=knee_economy): 2nd-stall alternate focus (knee_economy) with last2 unfreeze (sigma=0.0008, lr=0.0004, patience=5 + 15s mirror snap-back).
+- **Candidate**: `amp_auto_r90`
+- **Gate**: `amp_auto_r90: falls=0 morph=7/7 push=8/8 eq_ok=True speed_ok=True soft_total=36.47` | `- SOFT: gain 0.0% < 3%`
+- **Next State**: `b0_gpu_fails=0`, `amp_stalls=3`, `next_sigma=0.0005`
+
+### Round 91 — Track B Walk/Jog/Run AMP (2026-12-19 23:47:36, 31.8 min) -> **REJECT**
+- **Decision Rule**: `GPU_AMP_EQUIVARIANT` — Case B0-MacroJump (CPU-ES stalled 3 rounds at soft=36.47, walk_ic_kn=21.6d; GPU jump 1/4): 45M 4-Critic GPU AMP fine-tune from amp_auto_r84_eq (sym_weight=25, lr=4.0e-5, std=0.055) + 15s Exact Mirror Distill.
+- **Candidate**: `amp_auto_r91`
+- **Gate**: `amp_auto_r91: falls=0 morph=3/7 push=8/8 eq_ok=True speed_ok=False soft_total=108.96` | `- SOFT: gain -198.8% < 3%`
+- **Next State**: `b0_gpu_fails=1`, `amp_stalls=3`, `next_sigma=0.0005`
+
+### Round 92 — Track A Get-Up (2026-12-20 00:07:12, 19.5 min) -> **REJECT**
+- **Decision Rule**: `GPU_GETUP_NATURAL` — Case A0 (Visual Posture/Bridge Upgrade Needed: br=2, lift_ok=False, posture_ok=False [lowFz=0.70m, knMin=+3.5d, split=63.6d, yawE=38.0d], GPU attempt 4/4): Training 90M GPU Human-GetUp PPO (Anti-Scorpion + Soft-Knee + Symmetric Stand + Both-Feet Squat RSI + Goal-Yaw + Muscle Physiology, amp_w=0.65, seed=13101).
+- **Candidate**: `getup_auto_r92`
+- **Naturalness**: `--> GET-UP SUMMARY: 0/6 | flat=51.5% full_sole=50.4% tilt=44.8d | bangs=2.8 slip=3.38 | qacc=55.8 (<=65) rev=1.34/s HF=20.3% | lowFzMax=1.38m knMin=-3.8d splitMax=48.9d yawE=106.3d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 0/6 | liftKn=47.1d (CMU 127d) | compass=34.9% | fpXY=61.4cm | lowFzMax=1.48m (<=0.42) | endKnMin=-3.8d (>=0.5) | splitMax=53.0d (<=16) | yawErr=91.0d (max 176.1d) | bothLoad=1/6 | qa_rise=33.1 | bridge=1`
+- **Gate Line**: `CAND  (getup_auto_r92): std6=0/6 morph30=0/30 soft_total=80.03 | lift_ok=False (br=1 comp=34.9% liftKn=47.1d fpXY=61.4cm s2=4/6) | posture_ok=False (lowFz=1.48m knMin=-3.8d splitMax=53.0d yawE=106.3d)`
+- **Next State**: `a0_fails=4`, `getup_stalls=0`, `next_sigma=0.0014`
+
+### Round 93 — Track A Get-Up (2026-12-20 00:38:58, 31.7 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A0-Fallback (a0_fails=4 reached; trying CPU-ES --focus posture_clean --layers head, stalls=0/3).
+- **Candidate**: `getup_auto_r93`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=95.1% full_sole=92.0% tilt=6.8d | bangs=3.2 slip=0.13 | qacc=75.8 (<=65) rev=0.88/s HF=13.6% | lowFzMax=0.57m knMin=+4.1d splitMax=8.7d yawE=38.0d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 5/6 | liftKn=117.1d (CMU 127d) | compass=2.7% | fpXY=33.7cm | lowFzMax=0.70m (<=0.42) | endKnMin=+3.5d (>=0.5) | splitMax=63.6d (<=16) | yawErr=44.4d (max 95.3d) | bothLoad=6/6 | qa_rise=119.0 | bridge=2`
+- **Gate Line**: `CAND  (getup_auto_r93): std6=6/6 morph30=30/30 soft_total=5.85 | lift_ok=False (br=2 comp=2.7% liftKn=117.1d fpXY=33.7cm s2=6/6) | posture_ok=False (lowFz=0.70m knMin=+3.5d splitMax=63.6d yawE=38.0d)`
+- **Next State**: `a0_fails=4`, `getup_stalls=1`, `next_sigma=0.0012`
+
+### Round 93 — Track B Walk/Jog/Run AMP (2026-12-20 00:39:11, 31.7 min) -> **REJECT**
+- **Decision Rule**: `GPU_AMP_EQUIVARIANT` — Case B0-MacroJump (CPU-ES stalled 3 rounds at soft=36.47, walk_ic_kn=21.6d; GPU jump 2/4): 45M 4-Critic GPU AMP fine-tune from amp_auto_r84_eq (sym_weight=25, lr=4.0e-5, std=0.055) + 15s Exact Mirror Distill.
+- **Candidate**: `amp_auto_r93`
+- **Gate**: `amp_auto_r93: falls=0 morph=3/7 push=8/8 eq_ok=False speed_ok=False soft_total=176.03` | `- SOFT: gain -382.6% < 3%`
+- **Next State**: `b0_gpu_fails=2`, `amp_stalls=3`, `next_sigma=0.0005`
+
+### Round 94 — Track A Get-Up (2026-12-20 01:10:47, 31.5 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A0-Fallback (a0_fails=4 reached; trying CPU-ES --focus posture_clean --layers last2, stalls=1/3).
+- **Candidate**: `getup_auto_r94`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=95.1% full_sole=92.0% tilt=6.8d | bangs=3.2 slip=0.13 | qacc=75.8 (<=65) rev=0.88/s HF=13.6% | lowFzMax=0.57m knMin=+4.1d splitMax=8.7d yawE=38.0d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 5/6 | liftKn=117.1d (CMU 127d) | compass=2.7% | fpXY=33.7cm | lowFzMax=0.70m (<=0.42) | endKnMin=+3.5d (>=0.5) | splitMax=63.6d (<=16) | yawErr=44.4d (max 95.3d) | bothLoad=6/6 | qa_rise=119.0 | bridge=2`
+- **Gate Line**: `CAND  (getup_auto_r94): std6=6/6 morph30=30/30 soft_total=5.85 | lift_ok=False (br=2 comp=2.7% liftKn=117.1d fpXY=33.7cm s2=6/6) | posture_ok=False (lowFz=0.70m knMin=+3.5d splitMax=63.6d yawE=38.0d)`
+- **Next State**: `a0_fails=4`, `getup_stalls=2`, `next_sigma=0.0012`
+
+### Round 94 — Track B Walk/Jog/Run AMP (2026-12-20 01:10:59, 31.5 min) -> **REJECT**
+- **Decision Rule**: `GPU_AMP_EQUIVARIANT` — Case B0-MacroJump (CPU-ES stalled 3 rounds at soft=36.47, walk_ic_kn=21.6d; GPU jump 3/4): 45M 4-Critic GPU AMP fine-tune from amp_auto_r84_eq (sym_weight=25, lr=4.0e-5, std=0.055) + 15s Exact Mirror Distill.
+- **Candidate**: `amp_auto_r94`
+- **Gate**: `amp_auto_r94: falls=0 morph=3/7 push=7/8 eq_ok=False speed_ok=False soft_total=112.29` | `- SOFT: gain -207.9% < 3%`
+- **Next State**: `b0_gpu_fails=3`, `amp_stalls=3`, `next_sigma=0.0005`
+
+### Round 95 — Track A Get-Up (2026-12-20 01:43:05, 32.0 min) -> **REJECT**
+- **Decision Rule**: `CPU_ES_GETUP` — Case A0-Fallback (a0_fails=4 reached; trying CPU-ES --focus posture_clean --layers last2, stalls=2/3).
+- **Candidate**: `getup_auto_r95`
+- **Naturalness**: `--> GET-UP SUMMARY: 6/6 | flat=95.1% full_sole=92.0% tilt=6.8d | bangs=3.2 slip=0.13 | qacc=75.8 (<=65) rev=0.88/s HF=13.6% | lowFzMax=0.57m knMin=+4.1d splitMax=8.7d yawE=38.0d`
+- **Lift X-Ray**: `--> X-RAY SUMMARY: 5/6 | liftKn=117.1d (CMU 127d) | compass=2.7% | fpXY=33.7cm | lowFzMax=0.70m (<=0.42) | endKnMin=+3.5d (>=0.5) | splitMax=63.6d (<=16) | yawErr=44.4d (max 95.3d) | bothLoad=6/6 | qa_rise=119.0 | bridge=2`
+- **Gate Line**: `CAND  (getup_auto_r95): std6=6/6 morph30=30/30 soft_total=5.85 | lift_ok=False (br=2 comp=2.7% liftKn=117.1d fpXY=33.7cm s2=6/6) | posture_ok=False (lowFz=0.70m knMin=+3.5d splitMax=63.6d yawE=38.0d)`
+- **Next State**: `a0_fails=4`, `getup_stalls=3`, `next_sigma=0.0012`
+
+### Round 95 — Track B Walk/Jog/Run AMP (2026-12-20 01:43:17, 32.0 min) -> **REJECT**
+- **Decision Rule**: `GPU_AMP_EQUIVARIANT` — Case B0-MacroJump (CPU-ES stalled 3 rounds at soft=36.47, walk_ic_kn=21.6d; GPU jump 4/4): 45M 4-Critic GPU AMP fine-tune from amp_auto_r84_eq (sym_weight=25, lr=4.0e-5, std=0.055) + 15s Exact Mirror Distill.
+- **Candidate**: `amp_auto_r95`
+- **Gate**: `amp_auto_r95: falls=2 morph=2/7 push=8/8 eq_ok=False speed_ok=False soft_total=204.77` | `- SOFT: gain -461.4% < 3%`
+- **Next State**: `b0_gpu_fails=4`, `amp_stalls=3`, `next_sigma=0.0005`
+
+## Autonomous Session Ended: 2026-12-20 01:43:17 (elapsed=231.4 min)
+- **Final Get-Up Champion**: `getup_posture_es_r90` (`std6=6/6`, `morph30=30/30`, `soft_total=5.8531590134901235`, `lift_ok=False`, `posture_ok=False`, `lowFz=0.7019334275351014m`, `knMin=3.504555314583885d`, `split=63.590269472251606d`, `yawE=37.99044479837007d`)
+- **Final AMP Champion**: `amp_auto_r84_eq` (`soft_total=36.47172703370727`, `eq_ok=True`, `speed_ok=True`, `eq=0.0029730229843594803`, `legCyc=0.6994977129708343d`, `morph=7/7`, `push=8/8`)
+
+---
+[2026-12-20 01:43:17] Phase 2 finished (rc=0, total_elapsed=4.04 h).
+[2026-12-20 01:43:17] === 12-HOUR PHYSHUMAN AUTONOMOUS TRAINING CAMPAIGN COMPLETE ===
