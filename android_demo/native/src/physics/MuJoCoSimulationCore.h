@@ -105,6 +105,22 @@ private:
         // Walk pivot-then-straight hysteresis (W6: 8/8 arrivals, avgLat=0.31m, zero orbiting!)
         bool walkPivoting = false;
         float walkRamp = 0.0f;
+        // Shuffle escalation detector: routes rare >=2 consecutive <=30cm STUMBLE steps to impactPolicy_
+        bool shufRightAir = false;
+        bool shufLeftAir = false;
+        float shufLastX = 0.0f;
+        float shufLastY = 0.0f;
+        float shufLastTime = -10.0f;
+        int shufStreak = 0;
+        bool shufEscalate = false;
+        // Pure-physics jump over fallen agents (zero fake vertical boost / zero animation)
+        bool jumping = false;
+        bool jumpHadAir = false;
+        float jumpTimer = 0.0f;
+        float jumpCooldown = 0.0f;
+        float jumpCmdSpeed = 1.5f;
+        float jumpTargetYaw = 0.0f;
+        int jumpObstacleId = -1;
         bool prevRightDown = false;
         bool prevLeftDown = false;
 
@@ -143,6 +159,7 @@ private:
     MlpPolicy idlePolicy_;
     MlpPolicy recoveryPolicy_;
     MlpPolicy impactPolicy_;
+    MlpPolicy jumpPolicy_;          // 149D AMPW pure-physics forward/run hurdle jump over fallen agents
     MlpPolicy getupPolicy_;         // calm_v5 (default, 50/50 FSM, qa_med=65.7)
     MlpPolicy getupCrispPolicy_;    // crisp_r90 (50/50 FSM, fast 0.30s settle)
     MlpPolicy getupSubduedPolicy_;  // subdued_v6 (144/144, qa_med=45.6 [-47%], ultra-quiet)

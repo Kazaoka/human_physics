@@ -1,6 +1,6 @@
 # PHC Motion Sim & PHYSHUMAN — 引き継ぎドキュメント（PHC_HANDOVER.md）
 
-最終更新: **2026-12-25** / **`PHYSHUMAN v2.9.0` (`versionCode=54`) クリスマスモード（`XMAS`・体型カラー連動サンタ衣装・雪化粧モミの木11本＆HDR発光オーナメント＆降雪）＋ `WALK` 急旋回短ステップ（トコトコ歩き）修正完了（Pixel 9a 未接続）**
+最終更新: **2026-12-25** / **`PHYSHUMAN v2.10.0` (`versionCode=55`) 倒れた人を跳び越える純粋物理ジャンプ（`jump_policy.bin`）＋ 6歩以上の `<=30cm` トコトコ歩き根本修正完了（Pixel 9a 未接続）**
 
 ---
 
@@ -13,13 +13,23 @@
 
 ---
 
-## 2. 現行リリース状態（`PHYSHUMAN v2.9.0`）
+## 2. 現行リリース状態（`PHYSHUMAN v2.10.0`）
 
-- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`20,085,692 bytes`, `19.16 MB`, `versionCode=54`, `versionName=2.9.0`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, `-O3 -flto=thin -fno-math-errno`, v3 署名 OK, `zipalign -c -P 16 4` OK, `resources.arsc` `ZIP_STORED(0)`, `lib*.so` `ZIP_DEFLATED(8)`, `SIGNED ENTRIES=39`, `MISSING_VS_V280=NONE`, `BAK_LEAK=0`, `libhuman_physics_demo.so` SHA-256 `11b490544ffd5b66`, `1,116,752 B` stripped）
-- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`（`19,772 bytes`）
-- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`（`PHYSHUMAN.apk` `20,085,692 B` / `index.html` `19,772 B` ともにリモートバイト数一致 `match=True` 確認済み）
-- **実機テスト状態**: Pixel 9a 未接続のため `v2.3.0`〜`v2.9.0` の実機目視・起動確認は未実施（`v2.2.0` までの発熱低減＆60 FPS は確認済み）。
-- **v2.9.0 主な更新点（クリスマスモード `XMAS` ＆ `WALK` 急旋回小股修正）**:
+- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`21,408,777 bytes`, `20.42 MB`, `versionCode=55`, `versionName=2.10.0`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, `-O3 -flto=thin -fno-math-errno`, v3 署名 OK, `zipalign -c -P 16 4` OK, `resources.arsc` `ZIP_STORED(0)`, `lib*.so` `ZIP_DEFLATED(8)`, `SIGNED ENTRIES=40`, `MISSING_VS_V290=NONE`, `ADDED=['assets/policies/jump_policy.bin']`, `BAK_LEAK=0`, `libhuman_physics_demo.so` SHA-256 `6e9b988cae796e03`, `1,120,064 B` stripped）
+- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`（`21,753 bytes`）
+- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`（`PHYSHUMAN.apk` `21,408,777 B` / `index.html` `21,753 B` ともにリモートバイト数一致 `match=True` 確認済み）
+- **実機テスト状態**: Pixel 9a 未接続のため `v2.3.0`〜`v2.10.0` の実機目視・起動確認は未実施（`v2.2.0` までの発熱低減＆60 FPS は確認済み）。
+- **v2.10.0 主な更新点（純粋物理ジャンプ `jump_policy.bin` ＆ 6歩以上の `<=30cm` 小股歩き解消）**:
+  - **純粋物理ジャンプ学習 & 倒れた人への跳躍連携** (`jump_policy.bin`, MD5 **`71CF181ABEBC`**, `1,426,752 B`):
+    - CMU 実モーション 14 クリップ（`16_01..10`, `13_11`, `49_04..05`, `118_01..02`）を `data/download_and_retarget_jump.py` で独立した `data/jump_clips.bin`（`1,040.3 KB`, `phc_clips.bin` 不変）へリターゲット。
+    - `train/train_jump_gpu.py`（149D `AMPW`、ミラー拡張＋空中フレーム 3x オーバーサンプリング＋35% RSI/65% 実歩行〜走行状態＋ワンショット `best_clear` 報酬）を RTX 3060 Ti で `39.3M` ステップ（`44,051 FPS`, 14.9m）学習。
+    - `MuJoCoSimulationCore.{h,cpp}` で追加障害物を置かず、倒れた／起立中の他個体（`other.inGetup || qpos.z < 0.55*hS`）に接近した際 **50% の確率** で迂回（`SOCIAL_AVOIDANCE`）せずジャンプを試行。**頂点後着地検出（`jumpTimer >= 0.44f && mfz > 0.14f*hS` → `mfz < 0.06f*hS || jumpTimer >= 1.04f`）** で2段ジャンプ化を防止。超えられるか転ぶかは 100% 純粋物理（外力ゼロ）。
+    - 実測（全 6 体型 × 3 モード）: **`WALK`: クリア `6/6` (`>=0.25m@0.9m`), `avg_clr=0.66m`, `td=0.85s`, `disp=1.43m`, 着地生存 `5/6`** / **`JOG`: 着地生存 `6/6`, `avg_clr=0.49m`, `td=0.58s`** / **`SPR`: 着地生存 `2/6`, `avg_clr=0.48m`**。
+  - **6歩以上続く `<=30cm` トコトコ歩きの根本修正** (`MuJoCoSimulationCore.{h,cpp}`):
+    - 全 6 ポリシー × 全 6 体型 × 外乱/傾斜/全方向横断スキャンで、21 件すべての発生源が **`walk`/`jog`/`spr` ではなく `stop_policy.bin`（`8/36` 件, max 7歩）・`recovery_policy.bin`（`2/36` 件, max 11歩）** と特定（`impact_policy.bin` は **`0/36` 件・転倒 0**）。
+    - `STUMBLE` 中に実リフト着地ステップ `<=0.30m` が **2 歩連続** したら `impact_policy.bin` へ切替（`shufEscalate`、ピンポン防止ガード `allowWideHo = (!shufEscalate || hSpd < 0.12)` 付）。
+    - 検証: **`stop ge6: 8/36 → 0/36 (max 7→3歩, <=30cm 139→80)`**, **`rec ge6: 2/36 → 0/36 (max 11→4歩, <=30cm 110→63)`**, 通常 `WALK 0.90/1.35/1.85`/`JOG 2.35`/`SPR 4.30 → STOP` は全 **`6/6`** 維持（`WALK` は `escs=0`・時間完全不変）。3 バリアント基準 `FSM50`: **`50/50 (rf=0)`**。
+- **v2.9.0 主な更新点（継承・クリスマスモード `XMAS` ＆ `WALK` 急旋回小股修正）**:
   - **100%独自プロシージャル C++20 クリスマス演出（外部アセット・ライセンス追加ゼロ）**:
     - `XMAS` ボタン追加（縦: `{0.74, 0.125, 0.97, 0.180}`, 横: `{0.415, 0.055, 0.550, 0.145}` — 縦横ともに重なりなし）。
     - **冬の夕暮れ環境＆HDR発光バイパス**: `SceneUBO::xmas_params` を全5シェーダーへ追加し、インディゴ夜空クリア色・月光にきらめく雪原床（`ICE` モードと両立）・暖色キーライトへ滑らかに遷移。`pbr_xray.frag` に `sss < -0.5` の無照明 HDR 発光パスを追加し、既存 Bloom でオーナメント・頂上スター・雪結晶が柔らかく発光（遷移途中も `albedo * xb` + 固定 `sss < -0.5` で破綻なし）。
@@ -102,6 +112,7 @@
 | `amp_policy.bin` | `walk_r12_upright` | `F2AD4E6E8C00` | 歩行 0.0–1.85 m/s。`sc9=20.74, chR_max=1.38° (全6体型 -0.2°〜-1.4°), chP=+1.2°〜+2.1°, hdR±0.6°〜±1.6°, drift=2.45°/s, slA=1.9%, stA=0.0%, hs=8.9/7.1°, eq_rmse=0.0208, qacc=101.5, cross=0.0%, W6=8/8`（旧 `walk_r8b` は `amp_policy_v270_bak.bin`） |
 | `run_policy.bin` | `jog_tall` | `159FE94E991A` | **`JOG`** 小走り・目標直進（6/6体型20秒周回 `short=0`）。`sc=6.33, 6tgt=6/6 (lat=0.276m), turn=-96.4/-3.0/+122.0°/s, chP=+6.1°〜+7.2°, |chR|max=1.2°, hdR±0.8°〜±2.1°, cross=0.0%`（旧 `run_r1a` は `run_policy_v270_bak.bin`） |
 | `sprint_policy.bin` | `spr_tall` | `8745C58DA791` | **`SPR`** 全力疾走・目標直進（6/6体型20秒周回＆停止）。`sc3=10.08, 6tgt=6/6 (stops=6/6, lat=0.502m), turn=-98.1/+104.1°/s, |chR|max=0.3° (std 2.1°–3.5°), hdR±0.9°〜±1.7°, spE=0.11, v_hi=4.60, short_43=0, str_slA=3.2%, str_dtA=0.9%, cross=0.0%`（旧 `sprint_r2` は `sprint_policy_v270_bak.bin`） |
+| `jump_policy.bin` | `jump_v1` | `71CF181ABEBC` | **障害物跳躍**（倒れた人に対し50%で試行・外力ゼロ）。`WALK: 6/6 clr>=0.25m@0.9m (avg_clr=0.66m, 5/6 land), JOG: 6/6 land (0.49m), SPR: 2/6 land (0.48m)` |
 | `impact_policy.bin` | `impact_r12a` | `8A21F02810CF` | 被弾・強衝撃回復。`24/24` 生存、`fh_arch 1.28→0.16s`, `ws_stop=0.86s`, `ws_tp=+10.6°`, `fh_min_tp=-10.1°`, `late=x0.0%/b55=0.0%/z4.4°`（＋`v2.5.0` 前庭アーム反射で `dir 0.00→1.00`, `pk_fr -45%`） |
 | `recovery_policy.bin` | `recovery_r4a` | `9BC4781874FC` | 起立後足寄せ・360°バランス。`23/24` (3var) / `24/24` (legacy) exits, `32/32 kicks, settle_med=0.28–0.32s, end_ch=0.2–0.5°`, `cross_ex/b55_ex/add_ex/cross_kk=0.0%`, `minHD=0.46`（＋`v2.5.0` 前庭アーム反射で `dir 0.00→1.00`, `pk_fr -54%`） |
 | `stop_policy.bin` | `stop_r4a` | `4C4EF9EADBEB` | 歩行/走行停止・軽押耐性。`nudges=16/16, score 70.93→44.88, mean_steps 3.79→2.33, mean_dist 0.79→0.63m, mean_st 1.13→0.77s, shZ 27.7→2.4°`（旧 `stop_r3` は `stop_policy_v220_bak.bin`） |
