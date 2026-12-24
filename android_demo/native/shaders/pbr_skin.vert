@@ -14,6 +14,7 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     vec4 camPos_xray;
     vec4 lightDir_ice;
     vec4 time_quake;
+    vec4 xmas_params;
 } ubo;
 
 layout(set = 0, binding = 1) readonly buffer MuscleSSBO {

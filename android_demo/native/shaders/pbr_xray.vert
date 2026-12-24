@@ -9,6 +9,7 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     vec4 camPos_xray;     // xyz = camera pos, w = xray blend [0..1]
     vec4 lightDir_ice;    // xyz = dir to light, w = ice blend [0..1]
     vec4 time_quake;      // x = time, y = quake intensity, z = focus depth, w = aspect
+    vec4 xmas_params;     // x = xmas blend [0..1], y = time, z = 0, w = 0
 } ubo;
 
 layout(push_constant) uniform Push {

@@ -40,6 +40,7 @@ public:
     void SetGravityVector(Vec3 gravity) override;
     void GatherAllToCenter() override;
     void SetRunMode(bool enabled) override;
+    void SetLocomotionMode(int mode) override;
     void OnResume() override;
 
 private:
@@ -74,8 +75,11 @@ private:
         float gatherGoalY = 0.0f;
         float gatherTimer = 0.0f;
         bool useRunPolicy = false;
+        bool useSprintPolicy = false;
         float runRampTimer = 0.0f;
         float hardImpactTimer = 0.0f;
+        float wideStanceHold = 0.0f;  // hands off frozen wide-stance STUMBLE -> recoveryPolicy_!
+        float sprintDecelTimer = 0.0f; // 0.50s gradual 2.0*hS decel before stopPolicy_ when leaving SPRINT
         AgentBehaviorState behavior = AgentBehaviorState::IDLE_LOOK_AROUND;
         float stateTimer = 4.5f;
         float stumbleTimer = 0.0f;
@@ -98,6 +102,9 @@ private:
         float orientGoalYaw = 0.0f;
         float orientSpeedRamp = 1.0f;
         float orientHeadYaw = 0.0f;
+        // Walk pivot-then-straight hysteresis (W6: 8/8 arrivals, avgLat=0.31m, zero orbiting!)
+        bool walkPivoting = false;
+        float walkRamp = 0.0f;
         bool prevRightDown = false;
         bool prevLeftDown = false;
 
@@ -131,6 +138,7 @@ private:
     mjData* d_ = nullptr;
     MlpPolicy ampPolicy_;
     MlpPolicy runPolicy_;
+    MlpPolicy sprintPolicy_;
     MlpPolicy stopPolicy_;
     MlpPolicy idlePolicy_;
     MlpPolicy recoveryPolicy_;
@@ -145,6 +153,7 @@ private:
 
     bool targetActive_ = false;
     bool runMode_ = false;
+    int locoMode_ = 0; // 0=Walk, 1=Jog (run_policy.bin), 2=Sprint (sprint_policy.bin)
     int lockedAgentId_ = -1;
     Vec3 targetPos_{}; // Vulkan world (X left, Y up, Z fwd)
     float targetPulse_ = 0.0f;

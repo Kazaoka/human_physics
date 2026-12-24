@@ -12,6 +12,7 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     vec4 camPos_xray;
     vec4 lightDir_ice;
     vec4 time_quake;
+    vec4 xmas_params;
 } ubo;
 
 layout(set = 0, binding = 1) readonly buffer MuscleSSBO {
@@ -81,8 +82,9 @@ void main() {
     float metallic = clamp(pc.params.x, 0.0, 1.0);
     float sss = pc.params.w;
 
+    float xmas = clamp(ubo.xmas_params.x, 0.0, 1.0);
     if (inIsFloor > 0.5) {
-        // Procedural studio stage floor (grid + micro-roughness + ice blend + distance fade)
+        // Procedural studio stage floor (blends to glistening moonlight snow field in Christmas mode!)
         float ice = ubo.lightDir_ice.w;
         vec2 g1 = abs(fract(inWorldPos.xz - 0.5) - 0.5) / max(fwidth(inWorldPos.xz), vec2(1e-4));
         float line1 = 1.0 - clamp(min(g1.x, g1.y), 0.0, 1.0);
@@ -95,12 +97,26 @@ void main() {
         albedo = baseFloor + gridCol * (0.28 * line1 + 0.55 * line5) * distFade;
         roughness = mix(0.62 + 0.14 * (noise - 0.5), 0.10 + 0.06 * noise, ice);
         metallic = mix(0.05, 0.18, ice);
+
+        if (xmas > 0.01) {
+            // Soft undulating snow drift tone + delicate sparkling ice crystals!
+            float drift = 0.5 + 0.5 * sin(inWorldPos.x * 0.45) * cos(inWorldPos.z * 0.42);
+            vec3 snowCol = mix(vec3(0.56, 0.64, 0.78), vec3(0.76, 0.83, 0.93), drift);
+            snowCol = mix(snowCol, vec3(0.32, 0.58, 0.82), ice * 0.75);
+            float frost = smoothstep(0.968, 0.999, fract(sin(dot(floor(inWorldPos.xz * 28.0), vec2(41.13, 97.71))) * 15731.743));
+            float tw = 0.5 + 0.5 * sin(ubo.xmas_params.y * 3.8 + noise * 25.0);
+            snowCol += vec3(0.85, 0.92, 1.25) * frost * tw * 0.85 * distFade;
+            snowCol += vec3(0.18, 0.24, 0.36) * line5 * 0.22 * distFade;
+            albedo = mix(albedo, snowCol, xmas);
+            roughness = mix(roughness, mix(0.78 + 0.12 * (noise - 0.5), 0.12 + 0.05 * noise, ice), xmas);
+        }
     }
 
     float NdotL = max(dot(N, L), 0.0);
     float NdotV = max(dot(N, V), 0.0);
     float shadow = calcShadow(inShadowCoord, NdotL);
 
+    vec3 keyCol = mix(vec3(2.8, 2.65, 2.45), vec3(2.90, 2.45, 1.98), xmas);
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
     float fh = 1.0 - max(dot(H, V), 0.0);
     float fh2 = fh * fh;
@@ -109,17 +125,25 @@ void main() {
     float G = geometrySchlickGGX(NdotV, roughness) * geometrySchlickGGX(NdotL, roughness);
     vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 1e-4);
     vec3 kD = (1.0 - F) * (1.0 - metallic);
-    vec3 direct = (kD * albedo / PI + spec) * vec3(2.8, 2.65, 2.45) * NdotL * shadow;
+    vec3 direct = (kD * albedo / PI + spec) * keyCol * NdotL * shadow;
 
     // Simplified warm subsurface scattering wrap for organic human segments
     float wrap = max((dot(N, L) + 0.45) / 1.45, 0.0);
     vec3 sssCol = albedo * vec3(1.15, 0.42, 0.30) * wrap * sss * (0.35 + 0.65 * shadow);
 
-    // Hemisphere ambient + subtle rim
-    vec3 skyAmb = mix(vec3(0.07, 0.08, 0.11), vec3(0.20, 0.27, 0.40), 0.5 * N.y + 0.5);
+    // Hemisphere ambient + subtle rim (shifts toward cozy winter twilight in Christmas mode)
+    vec3 ambLo = mix(vec3(0.07, 0.08, 0.11), vec3(0.08, 0.10, 0.18), xmas);
+    vec3 ambHi = mix(vec3(0.20, 0.27, 0.40), vec3(0.24, 0.34, 0.58), xmas);
+    vec3 skyAmb = mix(ambLo, ambHi, 0.5 * N.y + 0.5);
     float fv = 1.0 - NdotV;
-    float rim = fv * fv * fv;
-    vec3 color = albedo * skyAmb + direct + sssCol + rim * vec3(0.16, 0.26, 0.42);
+    float fv2 = fv * fv;
+    float rim = fv2 * fv;
+    vec3 rimCol = mix(vec3(0.16, 0.26, 0.42), vec3(0.28, 0.36, 0.58), xmas);
+    vec3 color = albedo * skyAmb + direct + sssCol + rim * rimCol;
+    // Emissive HDR ornament/star/snowflake bypass (sss < -0.5 signals unlit emissive glow!)
+    if (sss < -0.5) {
+        color = albedo * (-sss);
+    }
 
     // X-Ray Muscle Activation Emissive Glow
     float xray = ubo.camPos_xray.w;
@@ -135,7 +159,8 @@ void main() {
     if (inIsFloor > 0.5) {
         float dist = length(inWorldPos.xz - ubo.camPos_xray.xz);
         float fog = 1.0 - exp(-0.008 * dist * dist);
-        color = mix(color, vec3(0.045, 0.06, 0.09), clamp(fog, 0.0, 1.0));
+        vec3 fogCol = mix(vec3(0.045, 0.06, 0.09), vec3(0.024, 0.044, 0.105), xmas);
+        color = mix(color, fogCol, clamp(fog, 0.0, 1.0));
     }
 
     outColor = vec4(color, 1.0);

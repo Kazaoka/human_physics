@@ -30,6 +30,253 @@ void PushCircle(std::vector<LineVertex>& out, const Vec3& center, float radius, 
     }
 }
 
+void AppendTri(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx, const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& n) {
+    const uint32_t base = static_cast<uint32_t>(v.size());
+    v.push_back({{a.x, a.y, a.z}, {n.x, n.y, n.z}});
+    v.push_back({{b.x, b.y, b.z}, {n.x, n.y, n.z}});
+    v.push_back({{c.x, c.y, c.z}, {n.x, n.y, n.z}});
+    idx.push_back(base); idx.push_back(base + 1); idx.push_back(base + 2);
+}
+
+void AppendBox(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx, const Vec3& c, const Vec3& half, float tiltX = 0.0f) {
+    const float cs = std::cos(tiltX), sn = std::sin(tiltX);
+    auto xf = [&](float x, float y, float z) -> Vec3 {
+        return {c.x + x, c.y + y * cs - z * sn, c.z + y * sn + z * cs};
+    };
+    auto xn = [&](float x, float y, float z) -> Vec3 {
+        return {x, y * cs - z * sn, y * sn + z * cs};
+    };
+    const Vec3 p[8] = {
+        xf(-half.x, -half.y,  half.z), xf( half.x, -half.y,  half.z),
+        xf( half.x,  half.y,  half.z), xf(-half.x,  half.y,  half.z),
+        xf(-half.x, -half.y, -half.z), xf( half.x, -half.y, -half.z),
+        xf( half.x,  half.y, -half.z), xf(-half.x,  half.y, -half.z),
+    };
+    const int faces[6][4] = {
+        {0,1,2,3}, {5,4,7,6}, {1,5,6,2}, {4,0,3,7}, {3,2,6,7}, {4,5,1,0}
+    };
+    const Vec3 norms[6] = {
+        xn(0,0,1), xn(0,0,-1), xn(1,0,0), xn(-1,0,0), xn(0,1,0), xn(0,-1,0)
+    };
+    for (int f = 0; f < 6; ++f) {
+        const uint32_t b = static_cast<uint32_t>(v.size());
+        for (int k = 0; k < 4; ++k) {
+            const Vec3& q = p[faces[f][k]];
+            v.push_back({{q.x, q.y, q.z}, {norms[f].x, norms[f].y, norms[f].z}});
+        }
+        idx.push_back(b); idx.push_back(b + 1); idx.push_back(b + 2);
+        idx.push_back(b); idx.push_back(b + 2); idx.push_back(b + 3);
+    }
+}
+
+void AppendEllipTorus(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx,
+                      const Vec3& center, float rx, float rz, float tubeR,
+                      float tiltX = 0.0f, int majSegs = 28, int minSegs = 12,
+                      float fluffAmp = 0.0f) {
+    const float cs = std::cos(tiltX), sn = std::sin(tiltX);
+    auto xf = [&](const Vec3& p) -> Vec3 {
+        return {center.x + p.x, center.y + p.y * cs - p.z * sn, center.z + p.y * sn + p.z * cs};
+    };
+    auto xn = [&](const Vec3& n) -> Vec3 {
+        return Vec3{n.x, n.y * cs - n.z * sn, n.y * sn + n.z * cs}.normalized();
+    };
+    const uint32_t base = static_cast<uint32_t>(v.size());
+    for (int i = 0; i <= majSegs; ++i) {
+        const float u = (2.0f * kPi * i) / majSegs;
+        const float cu = std::cos(u), su = std::sin(u);
+        const Vec3 spine{rx * cu, 0.0f, rz * su};
+        Vec3 outDir{cu / std::max(rx, 1e-4f), 0.0f, su / std::max(rz, 1e-4f)};
+        outDir = outDir.normalized({cu, 0.0f, su});
+        const float wave = 1.0f + fluffAmp * std::sin(u * 9.0f);
+        for (int j = 0; j <= minSegs; ++j) {
+            const float w = (2.0f * kPi * j) / minSegs;
+            const float cw = std::cos(w), sw = std::sin(w);
+            const Vec3 locN = (outDir * cw + Vec3{0.0f, sw, 0.0f}).normalized();
+            const Vec3 p = xf(spine + locN * (tubeR * wave));
+            const Vec3 n = xn(locN);
+            v.push_back({{p.x, p.y, p.z}, {n.x, n.y, n.z}});
+        }
+    }
+    const int stride = minSegs + 1;
+    for (int i = 0; i < majSegs; ++i) {
+        for (int j = 0; j < minSegs; ++j) {
+            const uint32_t a = base + i * stride + j;
+            const uint32_t b = a + stride;
+            idx.push_back(a); idx.push_back(b); idx.push_back(a + 1);
+            idx.push_back(b); idx.push_back(b + 1); idx.push_back(a + 1);
+        }
+    }
+}
+
+void AppendEllipBeltBand(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx,
+                         const Vec3& center, float rxIn, float rzIn, float thick, float halfH, int segs = 32) {
+    const float rxOut = rxIn + thick, rzOut = rzIn + thick;
+    auto pushRing = [&](float rx, float rz, float y, const Vec3& ny, bool useRadial) {
+        const uint32_t b = static_cast<uint32_t>(v.size());
+        for (int i = 0; i <= segs; ++i) {
+            const float u = (2.0f * kPi * i) / segs;
+            const float cu = std::cos(u), su = std::sin(u);
+            const Vec3 p{center.x + rx * cu, center.y + y, center.z + rz * su};
+            Vec3 n = useRadial ? Vec3{cu / std::max(rx, 1e-4f), 0.0f, su / std::max(rz, 1e-4f)}.normalized() : ny;
+            v.push_back({{p.x, p.y, p.z}, {n.x, n.y, n.z}});
+        }
+        return b;
+    };
+    const uint32_t o0 = pushRing(rxOut, rzOut, -halfH, {0,0,0}, true);
+    const uint32_t o1 = pushRing(rxOut, rzOut,  halfH, {0,0,0}, true);
+    const uint32_t t0 = pushRing(rxIn,  rzIn,   halfH, {0,1,0}, false);
+    const uint32_t t1 = pushRing(rxOut, rzOut,  halfH, {0,1,0}, false);
+    const uint32_t b0 = pushRing(rxOut, rzOut, -halfH, {0,-1,0}, false);
+    const uint32_t b1 = pushRing(rxIn,  rzIn,  -halfH, {0,-1,0}, false);
+    for (int i = 0; i < segs; ++i) {
+        idx.push_back(o0 + i); idx.push_back(o0 + i + 1); idx.push_back(o1 + i + 1);
+        idx.push_back(o0 + i); idx.push_back(o1 + i + 1); idx.push_back(o1 + i);
+        idx.push_back(t0 + i); idx.push_back(t0 + i + 1); idx.push_back(t1 + i + 1);
+        idx.push_back(t0 + i); idx.push_back(t1 + i + 1); idx.push_back(t1 + i);
+        idx.push_back(b0 + i); idx.push_back(b0 + i + 1); idx.push_back(b1 + i + 1);
+        idx.push_back(b0 + i); idx.push_back(b1 + i + 1); idx.push_back(b1 + i);
+    }
+}
+
+void AppendSphere(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx, const Vec3& c, float r, int stacks = 10, int slices = 14) {
+    const uint32_t base = static_cast<uint32_t>(v.size());
+    for (int st = 0; st <= stacks; ++st) {
+        const float phi = (static_cast<float>(st) / stacks) * kPi;
+        for (int sl = 0; sl <= slices; ++sl) {
+            const float th = (static_cast<float>(sl) / slices) * 2.0f * kPi;
+            const Vec3 n{std::sin(phi) * std::cos(th), std::cos(phi), std::sin(phi) * std::sin(th)};
+            const Vec3 p = c + n * r;
+            v.push_back({{p.x, p.y, p.z}, {n.x, n.y, n.z}});
+        }
+    }
+    const int stride = slices + 1;
+    for (int st = 0; st < stacks; ++st) {
+        for (int sl = 0; sl < slices; ++sl) {
+            const uint32_t a = base + st * stride + sl;
+            const uint32_t b = a + stride;
+            idx.push_back(a); idx.push_back(b); idx.push_back(a + 1);
+            idx.push_back(b); idx.push_back(b + 1); idx.push_back(a + 1);
+        }
+    }
+}
+
+void AppendSantaHatCone(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx) {
+    // Swept tailored drooping Santa cap curving over the back-right of head (fits b3 head bounds above brows)
+    constexpr int kRings = 14;
+    constexpr int kSegs = 24;
+    const float tiltX = -0.19f;
+    const float cs = std::cos(tiltX), sn = std::sin(tiltX);
+    Vec3 centers[kRings + 1];
+    float rxs[kRings + 1], rzs[kRings + 1];
+    const Vec3 p0{0.000f, 0.212f,  0.036f};
+    const Vec3 p1{0.015f, 0.545f,  0.020f};
+    const Vec3 p2{0.130f, 0.262f, -0.076f};
+    for (int r = 0; r <= kRings; ++r) {
+        const float t = static_cast<float>(r) / kRings;
+        const float u = 1.0f - t;
+        // Exact quadratic Bezier arching cleanly above skull to pom-pom center at (+0.130, +0.262, -0.076)
+        centers[r] = p0 * (u * u) + p1 * (2.0f * u * t) + p2 * (t * t);
+        const float taper = std::pow(1.0f - t, 0.88f);
+        rxs[r] = 0.010f + 0.090f * taper;
+        rzs[r] = 0.010f + 0.114f * taper;
+    }
+    const uint32_t base = static_cast<uint32_t>(v.size());
+    for (int r = 0; r <= kRings; ++r) {
+        Vec3 tang{};
+        if (r == 0) tang = (centers[1] - centers[0]).normalized({0, 1, 0});
+        else if (r == kRings) tang = (centers[r] - centers[r - 1]).normalized({0, -1, 0});
+        else tang = (centers[r + 1] - centers[r - 1]).normalized({0, 1, 0});
+        Vec3 ref = (std::fabs(tang.z) < 0.85f) ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+        Vec3 side = tang.cross(ref).normalized({1, 0, 0});
+        Vec3 fwd = side.cross(tang).normalized({0, 0, 1});
+        // Keep base ring cleanly aligned with brim tilt (xf(0,0,1) = (0, -sn, cs))
+        if (r <= 1) {
+            side = {1.0f, 0.0f, 0.0f};
+            fwd = {0.0f, -sn, cs};
+        }
+        for (int s = 0; s <= kSegs; ++s) {
+            const float u = (2.0f * kPi * s) / kSegs;
+            const float cu = std::cos(u), su = std::sin(u);
+            const Vec3 p = centers[r] + side * (rxs[r] * cu) + fwd * (rzs[r] * su);
+            const Vec3 n = (side * cu + fwd * su + tang * 0.25f).normalized();
+            v.push_back({{p.x, p.y, p.z}, {n.x, n.y, n.z}});
+        }
+    }
+    const int stride = kSegs + 1;
+    for (int r = 0; r < kRings; ++r) {
+        for (int s = 0; s < kSegs; ++s) {
+            const uint32_t a = base + r * stride + s;
+            const uint32_t b = a + stride;
+            idx.push_back(a); idx.push_back(a + 1); idx.push_back(b + 1);
+            idx.push_back(a); idx.push_back(b + 1); idx.push_back(b);
+        }
+    }
+}
+
+void AppendChestPlacket(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx) {
+    // Follows b2 chest front contour (y=0.00 -> z=0.158, y=0.295 -> z=0.106)
+    const float ys[4] = {0.000f, 0.095f, 0.215f, 0.295f};
+    const float zf[4] = {0.162f, 0.164f, 0.138f, 0.112f};
+    const float zb[4] = {0.125f, 0.126f, 0.096f, 0.072f};
+    const float hw = 0.028f;
+    for (int i = 0; i < 3; ++i) {
+        const float y0 = ys[i], y1 = ys[i + 1];
+        const Vec3 p00{-hw, y0, zf[i]}, p10{hw, y0, zf[i]}, p11{hw, y1, zf[i+1]}, p01{-hw, y1, zf[i+1]};
+        const Vec3 q00{-hw, y0, zb[i]}, q10{hw, y0, zb[i]}, q11{hw, y1, zb[i+1]}, q01{-hw, y1, zb[i+1]};
+        const Vec3 nF = (p10 - p00).cross(p01 - p00).normalized({0, 0, 1});
+        AppendTri(v, idx, p00, p10, p11, nF); AppendTri(v, idx, p00, p11, p01, nF);
+        AppendTri(v, idx, p10, q10, q11, {1,0,0}); AppendTri(v, idx, p10, q11, p11, {1,0,0});
+        AppendTri(v, idx, q00, p00, p01, {-1,0,0}); AppendTri(v, idx, q00, p01, q01, {-1,0,0});
+    }
+}
+
+void AppendCone(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx,
+                float yBot, float yTop, float rBot, float rTop, int segs = 16, float scallop = 0.0f) {
+    const float dy = yTop - yBot;
+    const float slope = (rBot - rTop) / std::max(dy, 1e-4f);
+    const uint32_t base = static_cast<uint32_t>(v.size());
+    for (int s = 0; s <= segs; ++s) {
+        const float u = (2.0f * kPi * s) / segs;
+        const float sc = 1.0f + scallop * std::sin(u * 8.0f);
+        const float cu = std::cos(u), su = std::sin(u);
+        const Vec3 n = Vec3{cu, slope, su}.normalized();
+        v.push_back({{rBot * sc * cu, yBot, rBot * sc * su}, {n.x, n.y, n.z}});
+        v.push_back({{rTop * cu, yTop, rTop * su}, {n.x, n.y, n.z}});
+    }
+    for (int s = 0; s < segs; ++s) {
+        const uint32_t a = base + s * 2;
+        idx.push_back(a); idx.push_back(a + 2); idx.push_back(a + 3);
+        idx.push_back(a); idx.push_back(a + 3); idx.push_back(a + 1);
+    }
+    // Bottom cap
+    const uint32_t cb = static_cast<uint32_t>(v.size());
+    v.push_back({{0.0f, yBot, 0.0f}, {0.0f, -1.0f, 0.0f}});
+    for (int s = 0; s <= segs; ++s) {
+        const float u = (2.0f * kPi * s) / segs;
+        const float sc = 1.0f + scallop * std::sin(u * 8.0f);
+        v.push_back({{rBot * sc * std::cos(u), yBot, rBot * sc * std::sin(u)}, {0.0f, -1.0f, 0.0f}});
+    }
+    for (int s = 0; s < segs; ++s) {
+        idx.push_back(cb); idx.push_back(cb + 1 + s + 1); idx.push_back(cb + 1 + s);
+    }
+}
+
+void AppendStarTop(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx, float outerR = 0.22f, float innerR = 0.09f, float depth = 0.065f) {
+    const Vec3 front{0, 0, depth}, back{0, 0, -depth};
+    for (int i = 0; i < 10; ++i) {
+        const float a0 = kPi * 0.5f + (2.0f * kPi * i) / 10.0f;
+        const float a1 = kPi * 0.5f + (2.0f * kPi * (i + 1)) / 10.0f;
+        const float r0 = (i % 2 == 0) ? outerR : innerR;
+        const float r1 = ((i + 1) % 2 == 0) ? outerR : innerR;
+        const Vec3 p0{std::cos(a0) * r0, std::sin(a0) * r0, 0.0f};
+        const Vec3 p1{std::cos(a1) * r1, std::sin(a1) * r1, 0.0f};
+        const Vec3 nF = (p0 - front).cross(p1 - front).normalized({0, 0, 1});
+        const Vec3 nB = (p1 - back).cross(p0 - back).normalized({0, 0, -1});
+        AppendTri(v, idx, front, p0, p1, nF);
+        AppendTri(v, idx, back, p1, p0, nB);
+    }
+}
+
 } // namespace
 
 bool VulkanRenderer::CreateProceduralMeshes(VulkanContext& ctx) {
@@ -232,6 +479,51 @@ bool VulkanRenderer::CreateProceduralMeshes(VulkanContext& ctx) {
     uploadTex("models/human_atlas.bin",  VK_FORMAT_R8G8B8A8_SRGB,  {255, 255, 255, 255}, humanAtlasImg_);
     uploadTex("models/human_normal.bin", VK_FORMAT_R8G8B8A8_UNORM, {128, 128, 255, 255}, humanNormalImg_);
     uploadTex("models/human_orm.bin",    VK_FORMAT_R8G8B8A8_UNORM, {255, 160,   0, 255}, humanOrmImg_);
+
+    // Build 100% original license-clean Christmas & bespoke Santa outfit meshes tailored to human_mesh.bin bounds
+    std::vector<MeshVertex> xV;
+    std::vector<uint32_t> xI;
+    auto beginPart = [&]() -> uint32_t { return static_cast<uint32_t>(xI.size()); };
+    auto endPart = [&](uint32_t start) -> MeshRange {
+        return {start, static_cast<uint32_t>(xI.size()) - start};
+    };
+
+    uint32_t st = beginPart(); AppendSantaHatCone(xV, xI); santaHatCone_ = endPart(st);
+    st = beginPart(); AppendEllipTorus(xV, xI, {0.0f, 0.206f, 0.038f}, 0.103f, 0.129f, 0.025f, -0.19f, 28, 12, 0.06f); santaHatBrim_ = endPart(st);
+    st = beginPart(); AppendSphere(xV, xI, {0.130f, 0.262f, -0.076f}, 0.036f, 10, 14); santaHatPom_ = endPart(st);
+    st = beginPart(); AppendEllipTorus(xV, xI, {0.0f, 0.304f, 0.022f}, 0.105f, 0.088f, 0.027f, 0.0f, 28, 12, 0.05f); santaCollar_ = endPart(st);
+    st = beginPart(); AppendChestPlacket(xV, xI); santaPlacketChest_ = endPart(st);
+    st = beginPart(); AppendBox(xV, xI, {0.0f, 0.068f, 0.156f}, {0.027f, 0.038f, 0.018f}); santaPlacketSpine_ = endPart(st);
+    st = beginPart(); AppendEllipBeltBand(xV, xI, {0.0f, 0.020f, 0.057f}, 0.160f, 0.108f, 0.017f, 0.027f, 32); santaBelt_ = endPart(st);
+    st = beginPart(); AppendBox(xV, xI, {0.0f, 0.020f, 0.181f}, {0.036f, 0.030f, 0.011f}); santaBuckle_ = endPart(st);
+    st = beginPart(); AppendEllipTorus(xV, xI, {0.0f, 0.026f, 0.006f}, 0.178f, 0.138f, 0.026f, 0.0f, 30, 12, 0.06f); santaHem_ = endPart(st);
+    st = beginPart(); AppendEllipTorus(xV, xI, {0.0f, -0.226f, 0.004f}, 0.044f, 0.048f, 0.017f, 0.0f, 20, 10, 0.06f); santaCuff_ = endPart(st);
+    st = beginPart(); AppendEllipTorus(xV, xI, {0.0f, -0.394f, -0.020f}, 0.058f, 0.064f, 0.022f, 0.0f, 22, 10, 0.06f); santaBootCuff_ = endPart(st);
+
+    // Scenic pine tree: sturdy trunk + 3 scalloped evergreen cone tiers + frosted snow rim caps
+    st = beginPart(); AppendCone(xV, xI, 0.0f, 0.85f, 0.16f, 0.11f, 12); treeTrunk_ = endPart(st);
+    st = beginPart();
+    AppendCone(xV, xI, 0.65f, 1.95f, 1.18f, 0.36f, 18, 0.08f);
+    AppendCone(xV, xI, 1.48f, 2.75f, 0.90f, 0.25f, 18, 0.08f);
+    AppendCone(xV, xI, 2.25f, 3.48f, 0.60f, 0.03f, 16, 0.08f);
+    treeFoliage_ = endPart(st);
+    st = beginPart();
+    AppendCone(xV, xI, 1.15f, 1.98f, 0.85f, 0.35f, 16, 0.06f);
+    AppendCone(xV, xI, 1.96f, 2.78f, 0.64f, 0.24f, 16, 0.06f);
+    AppendCone(xV, xI, 2.72f, 3.52f, 0.43f, 0.025f, 14, 0.05f);
+    treeSnow_ = endPart(st);
+    st = beginPart(); AppendStarTop(xV, xI, 0.24f, 0.095f, 0.07f); starTop_ = endPart(st);
+
+    ctx.CreateBuffer(xV.size() * sizeof(MeshVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, santaVB_, true);
+    std::memcpy(santaVB_.mapped, xV.data(), xV.size() * sizeof(MeshVertex));
+    ctx.CreateBuffer(xI.size() * sizeof(uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, santaIB_, true);
+    std::memcpy(santaIB_.mapped, xI.data(), xI.size() * sizeof(uint32_t));
+    ctx.CreateBuffer(sizeof(MeshVertex) * kSnowVerts, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, snowVB_, true);
+    snowVerts_.resize(kSnowVerts);
+    HPD_LOGI("Christmas/Santa procedural meshes ready: %zu verts, %zu indices", xV.size(), xI.size());
     return true;
 }
 
@@ -808,6 +1100,8 @@ void VulkanRenderer::Shutdown(VulkanContext& ctx) {
     ctx.DestroyBuffer(sphereVB_); ctx.DestroyBuffer(sphereIB_);
     ctx.DestroyBuffer(floorVB_); ctx.DestroyBuffer(lineVB_);
     ctx.DestroyBuffer(skinVB_); ctx.DestroyBuffer(skinIB_);
+    ctx.DestroyBuffer(santaVB_); ctx.DestroyBuffer(santaIB_);
+    ctx.DestroyBuffer(snowVB_);
     ctx.DestroyImage(humanAtlasImg_);
     ctx.DestroyImage(humanNormalImg_);
     ctx.DestroyImage(humanOrmImg_);
@@ -958,8 +1252,12 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
 
     const VkExtent2D ext = ctx.SwapchainExtent();
     const Vec3 lightDir = Vec3{0.48f, 0.78f, 0.40f}.normalized();
-    const Mat4 lightVP = Mat4::orthoVulkan(-4.5f, 4.5f, -4.5f, 4.5f, 1.0f, 24.0f) *
-                         Mat4::lookAt(lightDir * 12.0f, {0.0f, 0.5f, 0.0f}, {0.0f, 1.0f, 0.0f});
+    const Vec3 shCenter = (settings.locoMode == 2)
+        ? Vec3{input.State().cameraTarget.x, 0.5f, input.State().cameraTarget.z}
+        : Vec3{0.0f, 0.5f, 0.0f};
+    const float shHalf = (settings.locoMode == 2) ? 5.5f : 4.5f;
+    const Mat4 lightVP = Mat4::orthoVulkan(-shHalf, shHalf, -shHalf, shHalf, 1.0f, 26.0f) *
+                         Mat4::lookAt(shCenter + lightDir * 12.0f, shCenter, {0.0f, 1.0f, 0.0f});
 
     // Update UBO + Muscle SSBO
     SceneUBO ubo{};
@@ -969,6 +1267,7 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
     ubo.lightDir_ice = {lightDir.x, lightDir.y, lightDir.z, settings.iceBlend};
     ubo.time_quake = {static_cast<float>(snap.simTimeSeconds), settings.quakeStrength, settings.focusDepth,
                       static_cast<float>(ext.width) / std::max(1.0f, static_cast<float>(ext.height))};
+    ubo.xmas_params = {settings.xmasBlend, static_cast<float>(snap.simTimeSeconds), 0.0f, 0.0f};
     std::memcpy(sceneUBO_.mapped, &ubo, sizeof(ubo));
 
     auto* mArr = static_cast<float*>(muscleSSBO_.mapped);
@@ -1020,7 +1319,8 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
     // 2) HDR Main Pass (Floor + Agents + Balls + Lines + GPU Particles)
     {
         VkClearValue clr[2]{};
-        clr[0].color = {{0.045f, 0.06f, 0.09f, 1.0f}};
+        const float xb = clampf(settings.xmasBlend, 0.0f, 1.0f);
+        clr[0].color = {{lerpf(0.045f, 0.024f, xb), lerpf(0.06f, 0.044f, xb), lerpf(0.09f, 0.105f, xb), 1.0f}};
         clr[1].depthStencil = {1.0f, 0};
         VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         rbi.renderPass = hdrRP_; rbi.framebuffer = hdrFB_;
@@ -1050,7 +1350,7 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
             for (size_t ai = 0; ai < snap.agents.size() && (ai + 1) * kBoneCount <= kMaxMuscles; ++ai) {
                 const auto& a = snap.agents[ai];
                 const bool isLocked = (a.id == settings.lockedAgentId);
-                const float boost = isLocked ? 1.28f : 1.00f;
+                const float boost = (isLocked ? 1.28f : 1.00f) * lerpf(1.0f, 1.18f, xb);
                 const float tint[4] = {
                     std::min(1.25f, a.shirtColor.x * boost + (isLocked ? 0.14f : 0.0f)),
                     std::min(1.25f, a.shirtColor.y * boost + (isLocked ? 0.10f : 0.0f)),
@@ -1060,6 +1360,159 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
                 vkCmdPushConstants(cmd, pbrSkinPL_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(tint), tint);
                 vkCmdDrawIndexed(cmd, skinIndexCount_, 1, 0, 0, 0);
             }
+        }
+
+        // Christmas Mode: Bespoke archetype-colored Santa outfit + perimeter pine trees + HDR ornaments + snow!
+        const bool drawXmas = (xb > 0.02f);
+        if (drawXmas && santaVB_.buffer && santaIB_.buffer) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pbrPipe_);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pbrPL_, 0, 1, &sceneDS_, 0, nullptr);
+            vkCmdBindVertexBuffers(cmd, 0, 1, &santaVB_.buffer, &zeroOff);
+            vkCmdBindIndexBuffer(cmd, santaIB_.buffer, 0, VK_INDEX_TYPE_UINT32);
+            auto drawRange = [&](const MeshRange& r, const Mat4& model, const Vec3& col, float rough, float metal, float sss) {
+                PbrPush pc{model, {col.x, col.y, col.z, rough}, {metal, -1.0f, 0.0f, sss}};
+                vkCmdPushConstants(cmd, pbrPL_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+                vkCmdDrawIndexed(cmd, r.indexCount, 1, r.firstIndex, 0, 0);
+            };
+            const Vec3 furCol{0.94f, 0.93f, 0.91f};
+            const Vec3 beltCol{0.06f, 0.055f, 0.06f};
+            const Vec3 goldCol{1.35f, 1.00f, 0.24f};
+            // Keep X-Ray silhouette uncluttered when X-Ray is heavily blended in
+            if (xb > 0.15f && settings.xrayBlend < 0.55f) {
+                for (size_t ai = 0; ai < snap.agents.size() && (ai + 1) * kBoneCount <= kMaxMuscles; ++ai) {
+                    const auto& a = snap.agents[ai];
+                    if (a.boneTransforms.size() < kBoneCount) continue;
+                    const auto boneMat = [&](int bi) -> Mat4 {
+                        return a.boneTransforms[bi] * Mat4::scale({a.widthScale, a.heightScale, a.widthScale});
+                    };
+                    const bool isLocked = (a.id == settings.lockedAgentId);
+                    const float hBoost = isLocked ? 1.24f : 1.06f;
+                    const Vec3 hatCol{
+                        std::min(1.22f, a.shirtColor.x * hBoost),
+                        std::min(1.22f, a.shirtColor.y * hBoost),
+                        std::min(1.22f, a.shirtColor.z * hBoost)
+                    };
+                    const Mat4 mHead = boneMat(kBoneHead);
+                    const Mat4 mChest = boneMat(kBoneChest);
+                    const Mat4 mSpine = boneMat(kBoneSpine);
+                    const Mat4 mPelvis = boneMat(kBonePelvis);
+                    drawRange(santaHatCone_, mHead, hatCol, 0.85f, 0.0f, 0.07f);
+                    drawRange(santaHatBrim_, mHead, furCol, 0.92f, 0.0f, 0.14f);
+                    drawRange(santaHatPom_, mHead, furCol, 0.94f, 0.0f, 0.16f);
+                    drawRange(santaCollar_, mChest, furCol, 0.92f, 0.0f, 0.14f);
+                    drawRange(santaPlacketChest_, mChest, furCol, 0.92f, 0.0f, 0.12f);
+                    drawRange(santaPlacketSpine_, mSpine, furCol, 0.92f, 0.0f, 0.12f);
+                    drawRange(santaBelt_, mSpine, beltCol, 0.28f, 0.15f, 0.0f);
+                    drawRange(santaBuckle_, mSpine, goldCol, 0.16f, 0.92f, 0.0f);
+                    drawRange(santaHem_, mPelvis, furCol, 0.92f, 0.0f, 0.14f);
+                    drawRange(santaCuff_, boneMat(kBoneRForearm), furCol, 0.92f, 0.0f, 0.14f);
+                    drawRange(santaCuff_, boneMat(kBoneLForearm), furCol, 0.92f, 0.0f, 0.14f);
+                    drawRange(santaBootCuff_, boneMat(kBoneRShin), furCol, 0.92f, 0.0f, 0.14f);
+                    drawRange(santaBootCuff_, boneMat(kBoneLShin), furCol, 0.92f, 0.0f, 0.14f);
+                }
+            }
+
+            // 11 perimeter evergreen pine trees (clear of play zone r<5.8m) riding elastic floor!
+            struct TreeDef { float x, z, s, yaw; };
+            static constexpr TreeDef kTrees[] = {
+                { 0.0f, -7.2f, 1.38f, 0.00f}, // Tall hero centerpiece tree!
+                {-3.8f, -6.4f, 1.05f, 0.70f},
+                { 3.9f, -6.2f, 1.00f, 1.30f},
+                {-6.8f, -3.5f, 0.94f, 2.10f},
+                { 6.9f, -3.2f, 1.12f, 0.45f},
+                {-7.9f,  1.2f, 0.88f, 1.80f},
+                { 8.0f,  1.4f, 0.92f, 2.65f},
+                {-6.4f,  5.6f, 0.86f, 0.95f},
+                { 6.6f,  5.8f, 0.95f, 1.55f},
+                {-2.8f,  8.6f, 0.84f, 2.30f},
+                { 3.2f,  8.8f, 0.88f, 0.25f},
+            };
+            const float floorY = snap.earthquakeVisualOffset;
+            const float simT = static_cast<float>(snap.simTimeSeconds);
+            for (const auto& tr : kTrees) {
+                const float sc = tr.s * xb;
+                const Mat4 tMat = Mat4::fromTRS({tr.x, floorY, tr.z}, Quat::fromAxisAngle({0, 1, 0}, tr.yaw), {sc, sc, sc});
+                drawRange(treeTrunk_, tMat, {0.16f, 0.09f, 0.05f}, 0.92f, 0.0f, 0.0f);
+                drawRange(treeFoliage_, tMat, {0.055f, 0.21f, 0.095f}, 0.82f, 0.0f, 0.08f);
+                drawRange(treeSnow_, tMat, {0.84f, 0.89f, 0.96f}, 0.86f, 0.0f, 0.12f);
+                const Mat4 sMat = Mat4::fromTRS({tr.x, floorY + 3.60f * sc, tr.z},
+                                                Quat::fromAxisAngle({0, 1, 0}, tr.yaw + simT * 0.45f), {sc, sc, sc});
+                const float starGlow = (0.85f + 0.17f * std::sin(simT * 2.5f + tr.x)) * xb;
+                drawRange(starTop_, sMat, {1.0f * starGlow, 0.82f * starGlow, 0.26f * starGlow}, 0.20f, 0.8f, -3.2f);
+            }
+
+            // Twinkling HDR ornament bulbs spiraling around each tree (10 per tree, 110 total)
+            vkCmdBindVertexBuffers(cmd, 0, 1, &sphereVB_.buffer, &zeroOff);
+            vkCmdBindIndexBuffer(cmd, sphereIB_.buffer, 0, VK_INDEX_TYPE_UINT16);
+            static constexpr Vec3 kBulbCols[4] = {
+                {1.00f, 0.18f, 0.20f}, // Ruby
+                {1.00f, 0.78f, 0.18f}, // Warm gold
+                {0.22f, 0.82f, 1.00f}, // Icy cyan
+                {0.28f, 1.00f, 0.46f}, // Emerald
+            };
+            for (size_t ti = 0; ti < sizeof(kTrees) / sizeof(kTrees[0]); ++ti) {
+                const auto& tr = kTrees[ti];
+                const float sc = tr.s * xb;
+                for (int k = 0; k < 10; ++k) {
+                    const float h = 0.85f + k * 0.245f;
+                    const float r = (1.10f - 0.29f * h) * sc;
+                    const float ang = tr.yaw + k * 2.39996f + ti * 0.6f;
+                    const float bx = tr.x + std::cos(ang) * r;
+                    const float bz = tr.z + std::sin(ang) * r;
+                    const float by = floorY + h * sc;
+                    const float tw = 0.65f + 0.35f * std::sin(simT * 3.1f + ti * 1.7f + k * 2.2f);
+                    const Vec3& bc = kBulbCols[(ti + k) & 3];
+                    const float br = (0.068f + 0.015f * tw) * sc;
+                    const float glow = tw * xb;
+                    PbrPush pc{Mat4::fromTRS({bx, by, bz}, Quat::identity(), {br, br, br}),
+                               {bc.x * glow, bc.y * glow, bc.z * glow, 0.2f}, {0.0f, -1.0f, 0.0f, -2.5f}};
+                    vkCmdPushConstants(cmd, pbrPL_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+                    vkCmdDrawIndexed(cmd, sphereIndexCount_, 1, 0, 0, 0);
+                }
+            }
+
+            // Falling tumbling bokeh snowflakes (1 single draw call wrapped smoothly around cameraTarget!)
+            const Vec3 tgt = input.State().cameraTarget;
+            const Vec3 fwd = (tgt - camPos).normalized({0, 0, -1});
+            const Vec3 right = fwd.cross({0, 1, 0}).normalized({1, 0, 0});
+            const Vec3 up = right.cross(fwd).normalized({0, 1, 0});
+            auto wrapPos = [](float v, float center, float span) -> float {
+                float d = std::fmod(v - center + span * 0.5f, span);
+                if (d < 0.0f) d += span;
+                return center - span * 0.5f + d;
+            };
+            for (uint32_t i = 0; i < kSnowCount; ++i) {
+                const float fi = static_cast<float>(i);
+                const float h1 = std::sin(fi * 12.9898f) * 43758.5453f;
+                const float h2 = std::sin(fi * 78.2330f) * 24634.6345f;
+                const float h3 = std::sin(fi * 39.4250f) * 31987.1234f;
+                const float rx = (h1 - std::floor(h1)) * 14.0f;
+                const float ry = (h2 - std::floor(h2)) * 7.0f;
+                const float rz = (h3 - std::floor(h3)) * 14.0f;
+                const float spd = 0.55f + 0.55f * (h1 - std::floor(h1));
+                const float sx = wrapPos(rx + std::sin(simT * 0.7f + fi) * 0.45f, tgt.x, 14.0f);
+                const float sz = wrapPos(rz + std::cos(simT * 0.6f + fi * 1.3f) * 0.45f, tgt.z, 14.0f);
+                const float sy = 0.15f + std::fmod(ry - simT * spd + 700.0f, 7.0f);
+                const float szFlake = (0.018f + 0.022f * (h3 - std::floor(h3))) * xb;
+                const float spin = simT * (0.9f + (h2 - std::floor(h2))) + fi;
+                const float cs = std::cos(spin), sn = std::sin(spin);
+                const Vec3 u = right * (cs * szFlake) + up * (sn * szFlake);
+                const Vec3 v = -right * (sn * szFlake) + up * (cs * szFlake);
+                const Vec3 c{sx, sy, sz};
+                const Vec3 p0 = c - u - v, p1 = c + u - v, p2 = c + u + v, p3 = c - u + v;
+                const uint32_t o = i * 6;
+                snowVerts_[o+0] = {{p0.x,p0.y,p0.z}, {0,1,0}};
+                snowVerts_[o+1] = {{p1.x,p1.y,p1.z}, {0,1,0}};
+                snowVerts_[o+2] = {{p2.x,p2.y,p2.z}, {0,1,0}};
+                snowVerts_[o+3] = {{p0.x,p0.y,p0.z}, {0,1,0}};
+                snowVerts_[o+4] = {{p2.x,p2.y,p2.z}, {0,1,0}};
+                snowVerts_[o+5] = {{p3.x,p3.y,p3.z}, {0,1,0}};
+            }
+            std::memcpy(snowVB_.mapped, snowVerts_.data(), kSnowVerts * sizeof(MeshVertex));
+            PbrPush spc{Mat4::identity(), {0.90f * xb, 0.94f * xb, 1.0f * xb, 0.2f}, {0.0f, -1.0f, 0.0f, -1.45f}};
+            vkCmdPushConstants(cmd, pbrPL_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(spc), &spc);
+            vkCmdBindVertexBuffers(cmd, 0, 1, &snowVB_.buffer, &zeroOff);
+            vkCmdDraw(cmd, kSnowVerts, 1, 0, 0);
         }
 
         // Thrown Balls (Glowing athletic orange-gold)
@@ -1135,7 +1588,8 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
     // 5) Final Composite (ACES + DoF + Quake Radial Blur) + OverlayUI
     {
         VkClearValue swClr{};
-        swClr.color = {{0.045f, 0.06f, 0.09f, 1.0f}};
+        const float sxb = clampf(settings.xmasBlend, 0.0f, 1.0f);
+        swClr.color = {{lerpf(0.045f, 0.024f, sxb), lerpf(0.06f, 0.044f, sxb), lerpf(0.09f, 0.105f, sxb), 1.0f}};
         VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         rbi.renderPass = swapRP_; rbi.framebuffer = swapFBs_[imgIdx]; rbi.renderArea.extent = ext;
         rbi.clearValueCount = 1; rbi.pClearValues = &swClr;
@@ -1152,7 +1606,9 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
         OverlayState ost{};
         ost.agentCount = static_cast<int>(snap.agents.size());
         ost.runOn = settings.runOn;
+        ost.locoMode = settings.locoMode;
         ost.xrayOn = settings.xrayTargetOn;
+        ost.xmasOn = settings.xmasOn;
         ost.iceOn = settings.iceOn;
         ost.tiltOn = settings.tiltOn;
         ost.slowMoOn = settings.slowMoHeld;

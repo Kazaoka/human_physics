@@ -331,11 +331,15 @@ void android_main(android_app* state) {
             ctx.simCore->GatherAllToCenter();
             break;
         case hpd::UIAction::ToggleRun:
-            ctx.settings.runOn = !ctx.settings.runOn;
-            ctx.simCore->SetRunMode(ctx.settings.runOn);
+            ctx.settings.locoMode = (ctx.settings.locoMode + 1) % 3;
+            ctx.settings.runOn = (ctx.settings.locoMode > 0);
+            ctx.simCore->SetLocomotionMode(ctx.settings.locoMode);
             break;
         case hpd::UIAction::ToggleXRay:
             ctx.settings.xrayTargetOn = !ctx.settings.xrayTargetOn;
+            break;
+        case hpd::UIAction::ToggleXmas:
+            ctx.settings.xmasOn = !ctx.settings.xmasOn;
             break;
         case hpd::UIAction::ToggleIce:
             ctx.settings.iceOn = !ctx.settings.iceOn;
@@ -358,6 +362,7 @@ void android_main(android_app* state) {
         ctx.settings.slowMoHeld = ctx.input.State().slowMoHeld;
         ctx.simTimeScale.store(ctx.settings.slowMoHeld ? 0.25f : 1.0f, std::memory_order_relaxed);
         ctx.settings.xrayBlend = hpd::lerpf(ctx.settings.xrayBlend, ctx.settings.xrayTargetOn ? 1.0f : 0.0f, hpd::clampf(rawDt * 8.0f, 0.0f, 1.0f));
+        ctx.settings.xmasBlend = hpd::lerpf(ctx.settings.xmasBlend, ctx.settings.xmasOn ? 1.0f : 0.0f, hpd::clampf(rawDt * 4.5f, 0.0f, 1.0f));
         ctx.settings.iceBlend = hpd::lerpf(ctx.settings.iceBlend, ctx.settings.iceOn ? 1.0f : 0.0f, hpd::clampf(rawDt * 5.0f, 0.0f, 1.0f));
         ctx.settings.slowMoBlend = hpd::lerpf(ctx.settings.slowMoBlend, ctx.settings.slowMoHeld ? 1.0f : 0.0f, hpd::clampf(rawDt * 12.0f, 0.0f, 1.0f));
 
@@ -384,13 +389,15 @@ void android_main(android_app* state) {
         if (ctx.gatherFocusTimer > 0.0f) ctx.gatherFocusTimer = std::max(0.0f, ctx.gatherFocusTimer - rawDt);
         hpd::Vec3 desiredTarget{0.0f, 0.85f, 0.0f};
         bool trackedSelected = false;
+        const float selClamp = (ctx.settings.locoMode == 2) ? 5.2f : ((ctx.settings.locoMode == 1) ? 3.6f : 2.8f);
+        const float grpClamp = (ctx.settings.locoMode == 2) ? 4.4f : ((ctx.settings.locoMode == 1) ? 3.0f : 2.0f);
         if (ctx.userSelectedAgentId >= 0) {
             for (const auto& a : snap.agents) {
                 if (a.id == ctx.userSelectedAgentId) {
                     desiredTarget = {
-                        hpd::clampf(a.rootPosition.x, -2.8f, 2.8f),
+                        hpd::clampf(a.rootPosition.x, -selClamp, selClamp),
                         hpd::clampf(a.rootPosition.y, 0.55f, 1.05f),
-                        hpd::clampf(a.rootPosition.z, -2.8f, 2.8f)
+                        hpd::clampf(a.rootPosition.z, -selClamp, selClamp)
                     };
                     trackedSelected = true;
                     break;
@@ -405,9 +412,9 @@ void android_main(android_app* state) {
             }
             const float invN = 1.0f / static_cast<float>(snap.agents.size());
             desiredTarget = {
-                hpd::clampf(sum.x * invN, -2.0f, 2.0f),
+                hpd::clampf(sum.x * invN, -grpClamp, grpClamp),
                 0.85f,
-                hpd::clampf(sum.z * invN, -2.0f, 2.0f)
+                hpd::clampf(sum.z * invN, -grpClamp, grpClamp)
             };
         }
         const float followRate = trackedSelected ? 3.8f : 2.0f;

@@ -116,6 +116,7 @@ public:
     virtual void SetGravityVector(Vec3 gravity) = 0;
     virtual void GatherAllToCenter() {}
     virtual void SetRunMode(bool /*enabled*/) {}
+    virtual void SetLocomotionMode(int mode) { SetRunMode(mode > 0); }
     virtual void OnResume() {}
 };
 

@@ -14,6 +14,7 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     vec4 camPos_xray;
     vec4 lightDir_ice;
     vec4 time_quake;
+    vec4 xmas_params;
 } ubo;
 
 layout(set = 0, binding = 2) uniform sampler2DShadow shadowMap;
@@ -119,14 +120,20 @@ void main() {
     float G = geometrySchlickGGX(NdotV, roughness) * geometrySchlickGGX(NdotL, roughness);
     vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 1e-4);
     vec3 kD = (1.0 - F) * (1.0 - metallic);
-    vec3 direct = (kD * albedo / PI + spec) * vec3(2.85, 2.70, 2.50) * NdotL * shadow;
+    float xmas = clamp(ubo.xmas_params.x, 0.0, 1.0);
+    vec3 keyCol = mix(vec3(2.85, 2.70, 2.50), vec3(2.95, 2.48, 2.02), xmas);
+    vec3 direct = (kD * albedo / PI + spec) * keyCol * NdotL * shadow;
 
     // Warm subsurface scattering wrap for skin (uses geometric normal for smooth wrap!)
     float wrap = max((dot(Ng, L) + 0.45) / 1.45, 0.0);
     vec3 sssCol = albedo * vec3(1.15, 0.42, 0.30) * wrap * inSSS * (0.35 + 0.65 * shadow);
 
     // Hemisphere diffuse ambient + roughness-attenuated specular IBL approximation (modulated by AO)
-    vec3 skyAmb = mix(vec3(0.08, 0.09, 0.12), vec3(0.25, 0.32, 0.46), 0.5 * N.y + 0.5);
+    vec3 skyAmb = mix(
+        mix(vec3(0.08, 0.09, 0.12), vec3(0.25, 0.32, 0.46), 0.5 * N.y + 0.5),
+        mix(vec3(0.11, 0.12, 0.19), vec3(0.28, 0.38, 0.62), 0.5 * N.y + 0.5),
+        xmas
+    );
     vec3 R = reflect(-V, N);
     vec3 envColor = mix(vec3(0.11, 0.12, 0.15), vec3(0.42, 0.52, 0.72), smoothstep(-0.25, 0.75, R.y));
     float fv = 1.0 - NdotV;

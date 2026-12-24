@@ -1,6 +1,6 @@
 # PHC Motion Sim & PHYSHUMAN — 引き継ぎドキュメント（PHC_HANDOVER.md）
 
-最終更新: **2026-12-23** / **`PHYSHUMAN v2.2.0` (`versionCode=44`) 省電力・発熱低減最適化 Pixel 9a 実機検証＆公開済み**
+最終更新: **2026-12-25** / **`PHYSHUMAN v2.9.0` (`versionCode=54`) クリスマスモード（`XMAS`・体型カラー連動サンタ衣装・雪化粧モミの木11本＆HDR発光オーナメント＆降雪）＋ `WALK` 急旋回短ステップ（トコトコ歩き）修正完了（Pixel 9a 未接続）**
 
 ---
 
@@ -13,13 +13,61 @@
 
 ---
 
-## 2. 現行リリース状態（`PHYSHUMAN v2.2.0`）
+## 2. 現行リリース状態（`PHYSHUMAN v2.9.0`）
 
-- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`18,295,661 bytes`, `17.45 MB`, `versionCode=44`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, `-O3 -flto=thin -fno-math-errno`, v3 署名 OK, `zipalign -c -P 16 4` OK, `resources.arsc` `ZIP_STORED`, `MISSING_VS_V210=NONE`）
-- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`
-- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`
-- **実機テスト状態（Pixel 9a `5B041JEBF23789`）**: 6体 `RUN` 2分連続運転でも **60.0 FPS** 安定、**BIG `77→48℃` / MID `77→47℃` / LITTLE `65→47℃` / G3D `59→46℃` / soc_therm `46.8→38.9℃`**（CPUクロックも `0.70–1.22 GHz` 帯へ低下）。`[-]` / `[+]` / ボール3発でのスリープ⇄起床（`nv_awake: 117/195/234/252`）・`XRAY`・画質完全維持を確認済み。
-- **v2.2.0 主な最適化（動作・画質不変）**:
+- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`20,085,692 bytes`, `19.16 MB`, `versionCode=54`, `versionName=2.9.0`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, `-O3 -flto=thin -fno-math-errno`, v3 署名 OK, `zipalign -c -P 16 4` OK, `resources.arsc` `ZIP_STORED(0)`, `lib*.so` `ZIP_DEFLATED(8)`, `SIGNED ENTRIES=39`, `MISSING_VS_V280=NONE`, `BAK_LEAK=0`, `libhuman_physics_demo.so` SHA-256 `11b490544ffd5b66`, `1,116,752 B` stripped）
+- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`（`19,772 bytes`）
+- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`（`PHYSHUMAN.apk` `20,085,692 B` / `index.html` `19,772 B` ともにリモートバイト数一致 `match=True` 確認済み）
+- **実機テスト状態**: Pixel 9a 未接続のため `v2.3.0`〜`v2.9.0` の実機目視・起動確認は未実施（`v2.2.0` までの発熱低減＆60 FPS は確認済み）。
+- **v2.9.0 主な更新点（クリスマスモード `XMAS` ＆ `WALK` 急旋回小股修正）**:
+  - **100%独自プロシージャル C++20 クリスマス演出（外部アセット・ライセンス追加ゼロ）**:
+    - `XMAS` ボタン追加（縦: `{0.74, 0.125, 0.97, 0.180}`, 横: `{0.415, 0.055, 0.550, 0.145}` — 縦横ともに重なりなし）。
+    - **冬の夕暮れ環境＆HDR発光バイパス**: `SceneUBO::xmas_params` を全5シェーダーへ追加し、インディゴ夜空クリア色・月光にきらめく雪原床（`ICE` モードと両立）・暖色キーライトへ滑らかに遷移。`pbr_xray.frag` に `sss < -0.5` の無照明 HDR 発光パスを追加し、既存 Bloom でオーナメント・頂上スター・雪結晶が柔らかく発光（遷移途中も `albedo * xb` + 固定 `sss < -0.5` で破綻なし）。
+    - **体型カラー連動サンタ衣装（`human_mesh.bin` 各ボーン実寸フィット）**: 既存シャツカラー `a.shirtColor` を赤の代わりにサンタ帽本体へ反映し（`pbr_skin` 胴体シャツも同色で連動）、**二次ベジェ曲線**で顎上〜頭頂（`y=0.392`）〜先端ポンポン中心（`{0.130, 0.262, -0.076}`）に 0.0mm 誤差で密着する垂れ帽＋チルト整合白ファー縁（`fwd={0,-sn,cs}`）、白ファー襟・胸部曲面追従前立て・腰前立て・黒革ベルト＆金バックル・コート裾・手首＆ブーツカフを装着（`XRAY` 重畳時は `xrayBlend < 0.55f` で自動非表示）。
+    - **背景ツリー＆降雪**: プレイ範囲外（`r=6.2..10.4m`）へ雪化粧モミの木11本（中央背面 `{0,0,-7.2}` に大型ヒーローツリー）＋110個の点滅 HDR オーナメント＋回転スター（弾性床 `earthquakeVisualOffset` 追従）と、`cameraTarget` 周囲 `14×7×14m` をループする260個のビルボードボケ雪（1ドローコール）を追加。
+  - **`WALK` 急旋回時の稀なトコトコ歩き（小股）修正** (`MuJoCoSimulationCore.cpp:1548–1553`): 実測で直進 `WALK` は小股 `0%` なのに対し、`Stocky (hS=0.92, wS=1.18)` の急旋回（`±60–90°`）×高速歩行（`1.00–1.35 m/s`）時のみ短周期ステップ（`dt<0.30s` が `4.9–12.3%`, 検証 `8/136=5.9%`）が発生。`W6` 操舵へ `|errB| ∈ [0.25..0.65]` で `0.85 m/s` へ滑らかに抑える `turnCap` を導入（ポリシー変更なし）。結果: **急旋回短ステップ `8/136 (5.9%) → 0/128 (0.0%)`**、全4体型 `W6` 到達 **`8/8 (100%)`・`short_dt=0, short_sl=0`・横ズレ完全不変**。
+- **v2.8.0 主な更新点（継承・6時間自律改善・3大不具合解消・ゼロ回帰検証済み）**:
+  - **`WALK` 上体傾き＆揺れ解消** (`amp_policy.bin` = `walk_r12_upright`, MD5 **`F2AD4E6E8C00`**): 旧 `walk_r8b` が骨盤 `up_z` のみ監視し胸のワールドロール/ピッチ・角速度揺れを見ていなかったため生じていた **`chR=-10.82° (±3.59°)`・`chP=-3.05° (±4.70°)`・`hdR±5.50°`・`drift=18.83°/s`** を、ワールド座標系 `trunk_roll`/`trunk_pitch`/`head_roll`/`head_pitch`/`pelv_roll`＋脊椎角速度ダンピング＋`0.00..0.40 m/s` 帯＋`W6` ピボットゲイン改善（`gain=1.50, thr=0.38`）で解消。結果: **`sc9=133.81 → 20.74`, `chR_max=1.38°`（全6体型 `0.55–1.35 m/s` で `-0.2°〜-1.4°`）, `chP=+1.2°〜+2.1°`, `hdR±0.6°〜±1.6°`, `drift=2.45°/s`, `slA=1.9%`, `stA=0.0%`, `hs=8.9/7.1°`, `eq_rmse=0.0208`, `cross=0.0%`, `W6=8/8 (avg_lat=0.542m)`**。
+  - **`JOG` 目標直進操舵＆低揺れ化** (`run_policy.bin` = `jog_tall`, MD5 **`159FE94E991A`** + `MuJoCoSimulationCore.cpp`): 従来の `useRunPolicy` は `MOVE_TO_USER_TARGET` 直接方位制御の対象外だったため目標到達 `0/6` だった。`MOVE_TO_USER_TARGET` へ直接方位＋`0.45*velYaw` ブレンド（`gain=1.15`, 到達 `0.38m`/`0.42m`）を追加し、実 `phc_humanoid_stocky.xml` (`hS=0.92, wS=1.18`) → 実 `phc_humanoid_tall.xml` (`hS=1.10, wS=0.88`) 硬化を実施。結果: **`sc=401.85 → 6.33`, 目標到達 `0/6 → 6/6 (avg_lat=0.276m)`, 旋回 `-96.4 / -3.0 / +122.0°/s`, 全6体型20秒周回 `6/6`・小股 `0`, `chP=+6.1°〜+7.2°`（旧 `+14.6°`）, `|chR|max=1.2°`, `hdR_std=0.8°〜2.1°`, `cross=0.0%`**。
+  - **`SPR` 逆転旋回解消＆頭部/体幹揺れ大幅低減** (`sprint_policy.bin` = `spr_tall`, MD5 **`8745C58DA791`** + `MuJoCoSimulationCore.cpp`): 旧 `sprint_r2` の `+60°/+90°` 逆転旋回（`-34.1 / -27.7°/s`）と大ロール揺れ（`chR±7.73°, hdR±10.55°`）を、物理バンク許容（`0.26 rad`）・45%カーブ・ワールド座標系アンチウォブル＋実 `Stocky`/`TallLean` XML 硬化と `MOVE_TO_USER_TARGET` 操舵（`gain=1.10`, 到達 `0.48m`/`0.52m`）で解消。結果: **`sc3=184.80 → 10.08`, 旋回 `-98.1 / +104.1°/s`, 目標到達＆停止 `6/6 (avg_lat=0.502m)`, 全6体型20秒周回＆停止 `6/6`, `|chR|max=0.3° (std 2.1°–3.5°)`, `hdR_std=0.9°〜1.7°`（最大10倍安定）, `spE=0.11`, `v_hi=4.60`, `short_43=0`, `str_slA=3.2%`, `str_dtA=0.9%`, `cross=0.0%`**。
+  - **旧バイナリ退避**: `v2.7.0` の3ポリシーは `*_v270_bak.bin` に退避（APK 梱包対象外）。3バリアント `FSM50`: **`calm=50/50 (rf=0)`, `crisp=48/50 (rf=0)`, `subdued=46/50 (rf=4)`**（退行ゼロ）。
+- **v2.7.0 主な更新点（継承・5項目すべて実装・実測検証済み）**:
+  - **`GATH` 中央集合修正** (`MuJoCoSimulationCore.cpp`): 従来の `ringN=3..6` 半径 `0.72m` に対し `SOCIAL_AVOIDANCE`（半径 `1.15m` / 重み `1.35`）が互いに外へ弾き飛ばしていたバグを修正。集合中は `avoidRad=0.62m, avoidWt=0.25`, リング半径 `0.88/1.48/2.05m`, `gatherTimer=15.0s` とし `W6` 直進制御と併用。6体同時集合 **`0/6 → 6/6`**（最終半径 `0.57–0.65m`）。
+  - **`WALK` 目標旋回→直進（`W6`）** (`MuJoCoSimulationCore.{h,cpp}`): `a.targetYaw` を `1.85 rad/s` で徐々に回す旧制御が周回ループを生んでいた原因（`LEFT/RIGHT/BACK` すべて未到達）を特定。さらに `walk_r8b` が `spd=0.4, |dy|>=45°` で `±90°/s` スピンする特性を実測し、直接ボディ誤差 `errB` + ピボットヒステリシス（`exit=0.48, enter=0.95`, `piv_spd=0.75, k=0.70`）+ 速度方向ブレンド（`0.5*velYaw`, `walk_k=2.4`）を実装。8方向テスト **`8/8 (100%)`**（`FWD 2.20s/0.10m`, `RIGHT 2.32s/0.13m`, `FAR_R 3.22s/0.08m`, `LEFT 2.74s/0.47m`、`OLD_v230` の `6/8` も上回る）。
+  - **`JOG`・`SPR` 小股ステッピング解消**:
+    - **`JOG` (`run_r1a`)**: 狭い `r=1.55m` 周回（`0.40G`）で `short=4/18 (0.16s/0.47m)` の小股乱れが出ていたため、レーンを **`r=2.65/2.90/3.15m`**（`v_cmd=2.25/2.45/2.65`, `lookAhead=0.52`, `fenceR=3.80`, `main.cpp` カメラ `±3.6/3.0m`）へ拡大。全3レーン **`short = 0/60`**。
+    - **`SPR` (`sprint_r2`, MD5 `CC7313FBF1A0`)**: `sprint_r1c` は直線 `4.30 m/s` でも **`sl=0.84/1.24m (slA=41.0%), dt=0.20/0.28s (dtA=31.5%), short=9/16`** の非対称ハッチを起こしていたため、`train_sprint_r2_gpu.py`（`sym_w=6.0`・`s_dur<0.31s` / `s_len<lt-0.20m` 直接床ペナルティ・左右交互接地非対称ペナルティ）で 26 分 GPU 再学習。`it=360` で **直線 `4.30 m/s`: `sl=1.44–1.48m, dt=0.32–0.34s, min_sl=1.28m, min_dt=0.30s, short=0/11, slA=0.7%, dtA=2.7%, cross=0.0%`、`4.80 m/s`: `slA=0.1%`、全6体型20秒周回 `6/6`（`TallBroad 5.43 m/s`, `TallLean 5.30 m/s`）、段階減速停止 `4/6 → 6/6`**（旧 `sprint_r1c` は `sprint_policy_v260_bak.bin` 退避）。
+  - **`TILT` 直立耐久強化（`FF2`）** (`MuJoCoSimulationCore.cpp`): 水平時 `gMag<=0.02` では `v2.6.0` と完全ビット一致（`FSM50` / `IMP_72` 退行ゼロ）。傾斜時は見かけ重力 `(gF, gL)` に対して膝屈曲＋足首（`8.0*gF/-6.0*gL`）・股関節（`1.2*gF/2.2*gL`）・体幹（`-0.70*gF/0.70*gL`）の前庭フィードフォワードを駆動し、直立耐傾斜角を **`FWD/BACK/LEFT/RIGHT: 2/2/4/4° → 8/8/10/10°`（`4×–5×`）** へ強化。
+  - **FaceCapture `#3` HighQuality リアル顔統合** (`android_demo/tools/export_mpfb_with_fc3.py`): `\\TRUENAS\smb\FaceCapture\#3\HighQuality\mesh_uv.obj` から黒いネット帽・シャツ切れ端・極端な裏毛を幾何的に除去し、おでこ・両耳・首を含む顔メッシュ（`2,741` 頂点 / `4,399` 三角形）を MPFB2 素体・`short02` 髪へ隙間なく統合（計 **`10,813` 頂点 / `18,340` 三角形, `human_mesh.bin = 1,129,408 B`**）。不要な MPFB `eyes`/`eyebrows` 領域を **`512×512` 専用 `fc_face` タイル** へ再割当して `1024×1024` アトラス容量据え置き（追加 VRAM ゼロ）、MPFB 手/首肌トーン一致・口元限定リップ光沢（`0.34`）・両瞳ウェット角膜（`0.07`）・自然なマット肌（`0.48–0.64`）を Blender 6アングル＋ORM/Normal 目視確認後に配備。
+- **v2.6.0 主な更新点（継承・開脚固まり解消＆3段階移動モード `RUN / JOG / SPR`）**:
+  - **開脚立ち固まり解消** (`MuJoCoSimulationCore.cpp`): 実測で `impact_r12a` が **`15/72 (20.8%)`** のキック後に足を開いたまま静止（`fL=0.34–0.78m, v=0.00`）して `STUMBLE` に閉じ込められる原因を特定。直立静止かつ開脚が `0.45s` 継続した場合に足寄せ特化 `recoveryPolicy_`（`REC`）へ自動ハンドオフする処理＋`latScale = max(0.95, wS)`（`TallLean` の狭すぎる `0.28m` 判定補正）を実装。
+    - 結果: **`IMP_72: 57/72 → 72/72 (100%)`**, `WIDE_STOP: 5/6 → 6/6`, `WIDE_IMP: 3/6 → 6/6`, 正確 C++ 再現 3バリアント FSM50 **`calm=50/0, crisp=48/0, subdued=46/4`（退行ゼロ）**。
+  - **3段階移動モード `RUN` → `JOG` → `SPR`** (`SimulationBridge.h`, `MuJoCoSimulationCore.{h,cpp}`, `OverlayUI.{h,cpp}`, `VulkanRenderer.{h,cpp}`, `main.cpp`):
+    - 従来の `RUN`（`run_r1a`, `2.45–3.05 m/s`, `r=1.55–1.99m`）を **`JOG`**（琥珀色）としてそのまま維持。
+    - 新規学習 **`sprint_policy.bin`**（`sprint_r1c`, `DED4B7DAE1F4`, CMU `clips 9..13` `3.5–6.6 m/s` ＋ `Stocky` 実XML仕上げ）を **`SPR`**（朱色・`r=4.2–5.0m`, `3.80–4.30×hS`）として追加。直線 **`4.37 m/s`（`slA=0.4–3.1%`, `air=51–56%`, `rom=48.8/48.7°`, `cross=0.0%`）**、全 6 体型 20 秒連続周回 **`6/6` 無転倒**（`TallBroad 4.22 m/s`, `TallLean 3.78 m/s`）、**`0.50s` 段階減速（`2.0×hS`）→ `stop_r4a` 停止 `6/6` 無転倒**（`TallLean 4.89 m/s → 1.92s`）。`SPR` 時はカメラ追従クランプ（`±5.2m`）とシャドウ正射影範囲（`±5.5m`＋注視点追従）も自動拡大。
+- **v2.5.0 主な更新点（継承・前庭・脊髄アーム反射）**:
+  - **C++ 前庭・脊髄アーム反射** (`MuJoCoSimulationCore.cpp:1446–1480`): `STUMBLE && !inGetup` 時のみ、身長正規化した並進速度 `(vFwdN, vLatN)`・体幹傾き `(pTilt, rTilt)`・角速度 `(wF, wL)` から MuJoCo の実筋アクチュエータ（肩Y/X/Z・肘、`rawAct[9..12, 14..17]`）を駆動。`hardImpact`/`postGetup` 時は `baseGain=0.55`、穏やかな停止（`stopPolicy_`）時は `baseGain=0.28`、安静直立・歩行時は厳密に `0.0`（外力ゼロ・アニメーションゼロ）。
+  - **実測改善（vs `v2.4.3`）**:
+    - 方向正答率 `dir`: 標準 `0.00 → 1.00`（6体型: `IMP 0.04 → 1.00`, `REC 0.09 → 1.00`）
+    - 初動（`0–0.70s`）肩角度: 6体型 `IMP shY 11.4→17.4° / shX 18.6→25.4°`（標準 `10.1→18.6° / 17.2→26.7°`）、`REC shY 14.9→19.1° / shX 18.6→28.2°`（標準 `15.8→20.4° / 18.0→28.1°`）
+    - 肩肘ピーク筋力比（標準40方向 `0.75–1.95 m/s`）: `IMP 0.583→0.319 (-45%)` / `REC 0.745→0.345 (-54%)`、`40/40` 全生存
+    - 6体型 `1.45*hS` 4方向: `IMP 24/24` / `REC 23/24`（退行ゼロ、`LATE cross=0.0%`）
+    - 6体型 `WALK/RUN→STOP`（`stop_gain=0.35`）: `24/24`, `LATE cross 5.5% → 2.3%`, `dist=0.68m`, `st=0.86s`
+    - 3バリアント `FSM50`: **`calm=50/50 (rf=0)`, `crisp=50/50 (rf=0)`, `subdued=46/50 (rf=4)`**
+- **v2.4.0 → v2.4.3 主な更新点（継承・3波自律研磨 8.8h・XREA 4回逐次公開）**:
+  - **`v2.4.0` (code=46)**: `impact_r10a`（`early=10.3/14.6°`, `dir=0.25`, `late x=0.0%/z=2.0°`）。
+  - **`v2.4.1` (code=47)**: **`walk_r8b`**（`amp_policy.bin`, `3FF0C56810B5`）— **`CoT 19.36 → 13.05 (-32.6%)`**, `slA 3.8% → 0.5%`, `stA 4.2% → 1.7%`, `0.55 m/s: slA 10.9→6.7%, stA 11.1→0.0%`, `1.75 m/s: slA 1.9→0.6%, b55=0.0%`（旧 `walk_r7a` は `*_v230_bak.bin` 退避）。
+  - **`v2.4.2` (code=48)**: `impact_r11_adapt`（`late shZ 31.8→4.2°, cross 5.0→0.0%, b55 17.5→0.0%, dir=0.50`、但し `fh_arch=1.28s`）。
+  - **`v2.4.3` (code=49)**: **`impact_r12a`**（`impact_policy.bin`, `8A21F02810CF`）— **`fh_arch 1.28s → 0.16s`**, `surv=24/24`, `ws_stop=0.86s`, `ws_tp=10.6°`, `fh_min_tp=-10.1°`, `late x=0.0%/b55=0.0%/z=4.4°`（`r13a/b` / `recovery_r8a/b` の外生窓 RL は昇格なし）。
+  - **`.so` 圧縮修正**: `lib*.so` を `ZIP_DEFLATED` 格納に戻し、APK を `22.3 MB → 17.4 MB (18,295,661 B)` へ軽量化。
+- **v2.3.0 主な更新点（継承・`run_18h_polish_campaign.py` 4h11m 完了＋FSM修正）**:
+  - **C++ FSM 到達停止修正** (`MuJoCoSimulationCore.cpp:1071, 1518`): `MOVE_TO_USER_TARGET` 距離 `<0.30m` 到達時に `IDLE` へ直行していたバグを `STUMBLE (hardImpact=false)` → `stopPolicy_` 経由へ修正＋接近最低速度 `1.35 → 0.90 m/s`（`WALK 1.35 m/s` でピンポン `pp=22 → 0`、停止距離 `1.74m → 0.63m`）。
+  - **走行 `run_policy.bin` 全面刷新** (`run_r1a`, `C67807C1EA23`): 対称 `walk_r6` 起点＋`shZ` 内旋中立化 CMU 6–13＋速度連動肘/肩バンド＋逆位相腕振り＋周回旋回学習。`score 220.41 → 7.38 (-96.7%)`, **`cross 87.6% → 0.0%`**, **`add 66.9% → 0.0%`**, **`bent85 90.7% → 0.0%`**, `slA 38.1% → 6.3%`, `slN 0.75 → 0.86`, `min_rom 17.1° → 29.8°`, `HS 36–51° → 8.4–19.5°`, `falls=0/12`（全6体型周回含む）。
+  - **腕交差修正 `recovery_policy.bin`** (`recovery_r4a`, `9BC4781874FC`): 起立出口 **`cross_ex 100.0% → 0.0%`, `bent55_ex 100.0% → 0.0%`, `add_ex 100.0% → 0.0%`, `minHD 0.10 → 0.46`**, キック **`cross_kk 50.5% → 0.0%`**（`24/24 exits, 32/32 kicks, end_ch 1.3° → 0.2°, settle_med 0.28s` 維持）。
+  - **歩行/走行停止 `stop_policy.bin`** (`stop_r4a`, `4C4EF9EADBEB`): 実 `walk`/`run` 中途ハンドオフバンク学習。`score 70.93 → 44.88`, `steps 3.79 → 2.33`（`WALK 0.90: 1.8歩/0.35m/0.56s`, `1.35: 2.4歩/0.63m/0.78s`, `RUN 2.25: 4.6歩/1.69m/1.22s`, `Stocky 1.35: pp 4→0, tp +19°→+10.9°`）, `shZ 27.7° → 2.4°`, `16/16` nudges。
+  - **歩行微研磨 `amp_policy.bin`** (`walk_r7a`, `E7C11CD56EA3`): `0.55 m/s` (`v 0.95→0.78, slA 18.0→10.9%, stA 15.0→11.1%`), `0.90 m/s` (`v 1.18→1.03, stA 19.1→13.6%`), `1.75 m/s` (`stA 3.7→0.3%, bent55 20.4→0.0%`), `eq_rmse 0.0286→0.0249`, `qacc 97.3→94.8`, `spd_err 0.288→0.169`。
+  - **`impact_policy.bin` 自動ロールバック**: `impact_r9a` は `cross=0.0%, shZ=2.1°` を達成したが結合 `fsm50` が `50/50 → 49/50 (rf=1)` となったため自動検知して `impact_r8`（`C7A24202095D`）へ戻し、**最終 `fsm50 = 50/50 (rf=0)`** を維持。
+- **v2.2.0 主な最適化（継承・動作・画質不変）**:
   - **MuJoCo 4.1.0 原生アイランドスリープ**: `<flag sleep='enable'/>` + `sleep='init'` + `WakeTree` / `SleepTree` / `SyncSleepArrays()`。待機個体・ボールを `mj_forward` / `mj_kinematics` 後に1ツリー自己サイクル睡眠させ、実計算 DOF を `1536 → 117（3体）/ 234（6体）` へ削減。
   - **CPU/推論最適化**: `MlpPolicy.cpp` に4行ブロック NEON GEMV（入力 `x` 共有で L1/L2 読込 1/4）＋高精度 NEON `FastExpNeon` / `SiLUNeon`、`CMakeLists.txt` に `-flto=thin -fno-math-errno`、`main.cpp` 外周ループ `120Hz → 60Hz`（物理 `200Hz` / 方策 `50Hz` 不変）＋ゼロコピー `PublishSwap`/`TakeLatest`＋不変 `gravity`/`lockedAgentId` のロック回避。
   - **GPU 最適化**: `kShadowSize 2048 → 1024`（`ortho [-4.5, 4.5]` で同一 `8.79mm/texel`）、4タップ bilinear ハードウェア PCF（`pbr_skin.frag`/`pbr_xray.frag`）、`pow` 乗算展開、1/4 解像度 Bloom ＋ 5タップバイリニアガウシアン（`post_blur.frag`）、PBR 3アトラスへの 3段ハードウェアミップマップ（`1024→512→256`、`VulkanContext::CreateImage`）、死滅時 `ParticleSystem` compute/barrier/draw スキップ。
@@ -51,11 +99,12 @@
 
 | ファイル | 由来モデル | MD5（先頭12桁） | 役割・主な verified 指標（vs `v1.7.2`） |
 |---|---|---|---|
-| `amp_policy.bin` | `walk_r6` | `811CB6F1805B` | 歩行 0.0–1.85 m/s。`StepLenAsym 19.9%→1.9%`, `StepTimeAsym 26.4%→0.7%`, `HS R/L 10.4/31.1°→5.4/4.8° (diff 0.6°)`, `EqRMSE 0.0562→0.0286`, `HeadYaw 4.3/9.4°`, `PelvZAsym 9.4→0.1mm`, `SpineYaw 3.96→0.47°`, `LegCycRMSE 9.21→1.53°`, `FootPitchCyc 26.24→1.86°`, `FVexc p99 1.09×→0.97×`, `qacc 114.6→97.3`, `CoT 16.02→15.16` |
-| `run_policy.bin` | `amp_pro_v10` | `68E8834409B0` | `RUN` 連続周回・スプリント専用。6/6 体型（42–90 kg）円周走行 `OK`（`mean_v=2.26 m/s`）、`roll3.0`: `v=2.95, slA=4.0%, stA=2.7%, HeadYaw=3.2°`, `ramp2.8`: `OK (2.84 m/s)` |
-| `impact_policy.bin` | `impact_r8` | `C7A24202095D` | 被弾・強衝撃回復。`24/24` 生存、`fh_arch 2.06→0.02s`, `ws_tp +15.1→+13.4°`, `ws_dist 1.10→0.76m`, `ws_stop 1.36→0.92s`, `rh_stop 0.80→0.64s`, `end_h=0.00` |
-| `recovery_policy.bin` | `recovery_r3` | `6D773E72DA70` | 起立後足寄せ・360°バランス。`24/24 exits`, kicks `25/32→32/32`, `settle_med 1.18→0.26s`, `end_ch 11.1→1.3°` |
-| `stop_policy.bin` | `stop_r3` | `DA00AA43923B` | 歩行停止・軽押耐性。nudges `8/16→16/16`, `ws_dist 0.95→0.53m`, `ws_end_h 0.05→0.00`, `ws_stop 1.32→0.94s`, `ws_tp=+9.8°` |
+| `amp_policy.bin` | `walk_r12_upright` | `F2AD4E6E8C00` | 歩行 0.0–1.85 m/s。`sc9=20.74, chR_max=1.38° (全6体型 -0.2°〜-1.4°), chP=+1.2°〜+2.1°, hdR±0.6°〜±1.6°, drift=2.45°/s, slA=1.9%, stA=0.0%, hs=8.9/7.1°, eq_rmse=0.0208, qacc=101.5, cross=0.0%, W6=8/8`（旧 `walk_r8b` は `amp_policy_v270_bak.bin`） |
+| `run_policy.bin` | `jog_tall` | `159FE94E991A` | **`JOG`** 小走り・目標直進（6/6体型20秒周回 `short=0`）。`sc=6.33, 6tgt=6/6 (lat=0.276m), turn=-96.4/-3.0/+122.0°/s, chP=+6.1°〜+7.2°, |chR|max=1.2°, hdR±0.8°〜±2.1°, cross=0.0%`（旧 `run_r1a` は `run_policy_v270_bak.bin`） |
+| `sprint_policy.bin` | `spr_tall` | `8745C58DA791` | **`SPR`** 全力疾走・目標直進（6/6体型20秒周回＆停止）。`sc3=10.08, 6tgt=6/6 (stops=6/6, lat=0.502m), turn=-98.1/+104.1°/s, |chR|max=0.3° (std 2.1°–3.5°), hdR±0.9°〜±1.7°, spE=0.11, v_hi=4.60, short_43=0, str_slA=3.2%, str_dtA=0.9%, cross=0.0%`（旧 `sprint_r2` は `sprint_policy_v270_bak.bin`） |
+| `impact_policy.bin` | `impact_r12a` | `8A21F02810CF` | 被弾・強衝撃回復。`24/24` 生存、`fh_arch 1.28→0.16s`, `ws_stop=0.86s`, `ws_tp=+10.6°`, `fh_min_tp=-10.1°`, `late=x0.0%/b55=0.0%/z4.4°`（＋`v2.5.0` 前庭アーム反射で `dir 0.00→1.00`, `pk_fr -45%`） |
+| `recovery_policy.bin` | `recovery_r4a` | `9BC4781874FC` | 起立後足寄せ・360°バランス。`23/24` (3var) / `24/24` (legacy) exits, `32/32 kicks, settle_med=0.28–0.32s, end_ch=0.2–0.5°`, `cross_ex/b55_ex/add_ex/cross_kk=0.0%`, `minHD=0.46`（＋`v2.5.0` 前庭アーム反射で `dir 0.00→1.00`, `pk_fr -54%`） |
+| `stop_policy.bin` | `stop_r4a` | `4C4EF9EADBEB` | 歩行/走行停止・軽押耐性。`nudges=16/16, score 70.93→44.88, mean_steps 3.79→2.33, mean_dist 0.79→0.63m, mean_st 1.13→0.77s, shZ 27.7→2.4°`（旧 `stop_r3` は `stop_policy_v220_bak.bin`） |
 | `getup_policy.bin` | `calm_v5`（**既定 45%**） | `5E0E9A23A39D` | 160D `GETW`。`6/6, 144/144, qv_med=1.92, vz95=1.03, qa_med=65.7 (-23%), split=6.0°, br=2, fsm50=50/50 (rf=0, A=2.36s)` |
 | `getup_policy_crisp.bin` | `crisp_r90`（**25%**） | `E58DAC230BA1` | 160D `GETW`。`5/6 (6/6@9s), 144/144, qv_med=2.07, vz95=1.21, qa_med=85.2, split=50.0°, br=2, fsm50=50/50 (rf=0, A=0.30s)` |
 | `getup_policy_subdued.bin` | `subdued_v6`（**30%**） | `C77BEBAEDC97` | 160D `GETW`。`6/6, 144/144, qv_med=1.48 (-29%), vz95=1.00, qa_med=45.6 (-47%, p10 22.3 vs CMU 21.7), split=6.5°, br=4, fsm50=46/50 (rf=4)` |
@@ -101,6 +150,8 @@ d:\human_physics\baseball_physics_sim\.venv\Scripts\python.exe d:\human_physics\
 ---
 
 ## 4. 次期優先タスク
-1. **`subdued_v6` と `recovery` の完全結合（`46/50 → 50/50`）** または `obs[155:157]` 1モデル統合への再挑戦（詳細は [`TRAINING_PLAYBOOK_LESSONS.md`](./TRAINING_PLAYBOOK_LESSONS.md) §6）。
-2. **`run_policy.bin` の膝屈曲改善**: 現行 `amp_pro_v10` は `6/6` 体型安定・`HeadYaw=3.2°`・`slA=4.0%` だが接地膝角は深め（`47.7/51.5°`）。さらに自然化するなら伸展接地＋`ramp` 安定を両立したラン専用学習を行う。
-3. **複数バリエーションのリアル人体モデル展開**: `export_mpfb_human.py` を拡張して女性体型・別衣装/髪型バリエーションを切替可能にできる（現行は `mpfb_human_base.blend` 1メッシュを6体型スケール＆6色シャツティントで共用）。
+1. **`PHYSHUMAN v2.6.0` Pixel 9a 実機目視確認**: 開脚立ち固まりが解消されて `IDLE` へ自然復帰すること、`RUN / JOG / SPR` 3段階切替（特に `SPR` 全力疾走と停止減速、追従カメラ・影）、ボール被弾時の前庭アーム反射、3バリアント起き上がりを確認する。
+2. **`subdued_v6` の `CrouchStumble` 4件改善（`46/50 → 50/50`）**: 現状の `4` 失敗はすべて `CrouchStumble` 開始 `0.08s` での過大初速（`vF=+2.97 m/s, vL=-1.72 m/s`）による `rf=1`。他 5 床姿勢は 100% だが、CrouchStumble 時の初速抑制で完全 `50/50` が狙える。
+3. **`walk_r8b` の `0.90 m/s` スタンス非対称（`stA=17.4%`）**: `walk_r9a`（15分・`cot_pen_w=0.065, sym_w=5.8`）では `cot` 過圧縮で `HS` が `10→17°`・`slA=58.4%` へ悪化し早期停止（`walk_r8b` の収束を確認済み）。再挑戦時は `cot_pen_w` を `0.045` 以下に抑え `0.90 m/s` 単独帯域の `stA` 罰を追加する。
+4. **`run_r1a` の `Stocky` 旋回耐性を保った直立化・速度追従改善**: `run_r2a/r2b/w5/r3a/r3b` は直線 `spE=0.08–0.13` / `cp=7.7–13.1°` と大幅改善したが、全候補が `Stocky` 円周旋回（`r=1.55m`）で転倒したため `run_r1a` を維持中。
+5. **単一 160D 起き上がり統合 & 複数体型/衣装 MPFB2 メッシュ展開**（詳細は [`TRAINING_PLAYBOOK_LESSONS.md`](./TRAINING_PLAYBOOK_LESSONS.md) §6）。

@@ -28,6 +28,12 @@ struct alignas(16) SceneUBO {
     Vec4 camPos_xray;
     Vec4 lightDir_ice;
     Vec4 time_quake;
+    Vec4 xmas_params; // x=xmasBlend [0..1], y=time, z=0, w=0
+};
+
+struct MeshRange {
+    uint32_t firstIndex = 0;
+    uint32_t indexCount = 0;
 };
 
 struct alignas(16) ShadowPush {
@@ -47,7 +53,10 @@ struct RenderSettings {
     float quakeStrength = 0.0f;
     float slowMoBlend = 0.0f;
     bool xrayTargetOn = false;
+    bool xmasOn = false;
+    float xmasBlend = 0.0f;
     bool runOn = false;
+    int locoMode = 0; // 0=Walk, 1=Jog, 2=Sprint
     bool iceOn = false;
     bool tiltOn = false;
     bool slowMoHeld = false;
@@ -60,6 +69,8 @@ public:
     static constexpr uint32_t kShadowSize = 1024; // tight [-4.5, 4.5] ortho = identical 8.79mm/texel, 4x less GPU/BW!
     static constexpr uint32_t kMaxMuscles = 512; // 32 agents x 16 bones (4x upgrade!)
     static constexpr uint32_t kMaxLineVerts = 16384;
+    static constexpr uint32_t kSnowCount = 260;
+    static constexpr uint32_t kSnowVerts = kSnowCount * 6;
 
     bool Init(VulkanContext& ctx);
     void Shutdown(VulkanContext& ctx);
@@ -95,6 +106,25 @@ private:
     BufferResource skinIB_{};
     uint32_t skinIndexCount_ = 0;
     std::array<Mat4, kBoneCount> invBind_{};
+    // Procedural license-clean Christmas & archetype-colored Santa outfit meshes
+    BufferResource santaVB_{}, santaIB_{};
+    MeshRange santaHatCone_{};
+    MeshRange santaHatBrim_{};
+    MeshRange santaHatPom_{};
+    MeshRange santaCollar_{};
+    MeshRange santaPlacketChest_{};
+    MeshRange santaPlacketSpine_{};
+    MeshRange santaBelt_{};
+    MeshRange santaBuckle_{};
+    MeshRange santaHem_{};
+    MeshRange santaCuff_{};
+    MeshRange santaBootCuff_{};
+    MeshRange treeTrunk_{};
+    MeshRange treeFoliage_{};
+    MeshRange treeSnow_{};
+    MeshRange starTop_{};
+    BufferResource snowVB_{};
+    std::vector<MeshVertex> snowVerts_;
     std::vector<LineVertex> lineVerts_;
 
     // Uniform / SSBO / Textures

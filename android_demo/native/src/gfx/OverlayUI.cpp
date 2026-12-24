@@ -152,9 +152,12 @@ void OverlayUI::BuildAndDraw(VkCommandBuffer cmd, const InputHandler& input, con
         static const uint8_t kG[7] = {0x0E,0x11,0x10,0x17,0x11,0x11,0x0E};
         static const uint8_t kH[7] = {0x11,0x11,0x11,0x1F,0x11,0x11,0x11};
         static const uint8_t kI[7] = {0x1F,0x04,0x04,0x04,0x04,0x04,0x1F};
+        static const uint8_t kJ[7] = {0x07,0x02,0x02,0x02,0x12,0x12,0x0C};
         static const uint8_t kL[7] = {0x10,0x10,0x10,0x10,0x10,0x10,0x1F};
+        static const uint8_t kM[7] = {0x11,0x1B,0x15,0x15,0x11,0x11,0x11};
         static const uint8_t kN[7] = {0x11,0x19,0x15,0x13,0x11,0x11,0x11};
         static const uint8_t kO[7] = {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E};
+        static const uint8_t kP[7] = {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10};
         static const uint8_t kR[7] = {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11};
         static const uint8_t kS[7] = {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E};
         static const uint8_t kT[7] = {0x1F,0x04,0x04,0x04,0x04,0x04,0x04};
@@ -164,8 +167,8 @@ void OverlayUI::BuildAndDraw(VkCommandBuffer cmd, const InputHandler& input, con
         static const uint8_t kY[7] = {0x11,0x11,0x0A,0x04,0x04,0x04,0x04};
         switch (c) {
         case 'A': return kA; case 'B': return kB; case 'C': return kC; case 'E': return kE;
-        case 'G': return kG; case 'H': return kH; case 'I': return kI; case 'L': return kL;
-        case 'N': return kN; case 'O': return kO; case 'R': return kR; case 'S': return kS;
+        case 'G': return kG; case 'H': return kH; case 'I': return kI; case 'J': return kJ; case 'L': return kL;
+        case 'M': return kM; case 'N': return kN; case 'O': return kO; case 'P': return kP; case 'R': return kR; case 'S': return kS;
         case 'T': return kT; case 'U': return kU; case 'W': return kW; case 'X': return kX;
         case 'Y': return kY; default: return kSpace;
         }
@@ -233,13 +236,26 @@ void OverlayUI::BuildAndDraw(VkCommandBuffer cmd, const InputHandler& input, con
     PushBorder(input.BtnGather(), borderT * 1.1f, 0.30f, 0.88f, 0.98f, 0.85f);
     drawLabel(input.BtnGather(), "GATH", 0.72f, 0.96f, 1.0f, 0.96f);
 
-    // Run mode toggle button
-    drawBtn(input.BtnRun(), st.runOn, 0.95f, 0.72f, 0.16f);
-    drawLabel(input.BtnRun(), "RUN", st.runOn ? 1.0f : 0.92f, st.runOn ? 0.98f : 0.86f, st.runOn ? 0.85f : 0.65f, 0.96f);
+    // Locomotion mode cycle button: Walk ("RUN") -> Jog ("JOG") -> Full Sprint ("SPR")
+    if (st.locoMode == 2) {
+        drawBtn(input.BtnRun(), true, 1.00f, 0.34f, 0.16f);
+        drawLabel(input.BtnRun(), "SPR", 1.0f, 0.96f, 0.90f, 0.98f);
+    } else if (st.locoMode == 1 || st.runOn) {
+        drawBtn(input.BtnRun(), true, 0.95f, 0.72f, 0.16f);
+        drawLabel(input.BtnRun(), "JOG", 1.0f, 0.98f, 0.85f, 0.96f);
+    } else {
+        drawBtn(input.BtnRun(), false, 0.95f, 0.72f, 0.16f);
+        drawLabel(input.BtnRun(), "RUN", 0.92f, 0.86f, 0.65f, 0.96f);
+    }
 
     // X-Ray button
     drawBtn(input.BtnXRay(), st.xrayOn, 0.15f, 0.95f, 0.55f);
     drawLabel(input.BtnXRay(), "XRAY", st.xrayOn ? 0.95f : 0.85f, 1.0f, st.xrayOn ? 0.92f : 0.92f, 0.95f);
+
+    // Christmas Mode toggle button (festive red/green/gold!)
+    drawBtn(input.BtnXmas(), st.xmasOn, 0.88f, 0.18f, 0.22f);
+    PushBorder(input.BtnXmas(), borderT * 1.15f, st.xmasOn ? 1.00f : 0.30f, st.xmasOn ? 0.84f : 0.78f, st.xmasOn ? 0.26f : 0.42f, 0.94f);
+    drawLabel(input.BtnXmas(), "XMAS", st.xmasOn ? 1.00f : 0.94f, st.xmasOn ? 0.92f : 0.88f, st.xmasOn ? 0.55f : 0.80f, 0.98f);
 
     // Ice Floor button
     drawBtn(input.BtnIce(), st.iceOn, 0.35f, 0.80f, 1.00f);

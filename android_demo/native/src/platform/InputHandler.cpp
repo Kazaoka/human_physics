@@ -54,7 +54,8 @@ int32_t InputHandler::HandleEvent(const AInputEvent* event) {
     auto isInsideAnyUI = [&](float nx, float ny) {
         return BtnPlus().contains(nx, ny) || BtnMinus().contains(nx, ny) ||
                BtnGather().contains(nx, ny) || BtnRun().contains(nx, ny) ||
-               BtnXRay().contains(nx, ny) || BtnIce().contains(nx, ny) ||
+               BtnXRay().contains(nx, ny) || BtnXmas().contains(nx, ny) ||
+               BtnIce().contains(nx, ny) ||
                BtnTilt().contains(nx, ny) || BtnBall().contains(nx, ny) ||
                BtnSlowMo().contains(nx, ny);
     };
@@ -159,6 +160,7 @@ int32_t InputHandler::HandleEvent(const AInputEvent* event) {
                     else if (BtnGather().contains(nx, ny)) pendingAction_ = UIAction::GatherAll;
                     else if (BtnRun().contains(nx, ny))   pendingAction_ = UIAction::ToggleRun;
                     else if (BtnXRay().contains(nx, ny))  pendingAction_ = UIAction::ToggleXRay;
+                    else if (BtnXmas().contains(nx, ny))  pendingAction_ = UIAction::ToggleXmas;
                     else if (BtnIce().contains(nx, ny))   pendingAction_ = UIAction::ToggleIce;
                     else if (BtnTilt().contains(nx, ny))  pendingAction_ = UIAction::ToggleGravityTilt;
                     else if (BtnBall().contains(nx, ny))  pendingAction_ = UIAction::ThrowBall;

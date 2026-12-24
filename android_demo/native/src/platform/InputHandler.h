@@ -19,6 +19,7 @@ enum class UIAction : int {
     GatherAll,
     ToggleRun,
     ToggleXRay,
+    ToggleXmas,
     ToggleIce,
     ToggleGravityTilt,
     ThrowBall,
@@ -65,6 +66,7 @@ public:
     UIButtonRect BtnGather() const  { return IsPortrait() ? UIButtonRect{0.33f, 0.055f, 0.52f, 0.115f} : UIButtonRect{0.560f, 0.055f, 0.695f, 0.145f}; }
     UIButtonRect BtnRun() const     { return IsPortrait() ? UIButtonRect{0.54f, 0.055f, 0.72f, 0.115f} : UIButtonRect{0.705f, 0.055f, 0.830f, 0.145f}; }
     UIButtonRect BtnXRay() const    { return IsPortrait() ? UIButtonRect{0.74f, 0.055f, 0.97f, 0.115f} : UIButtonRect{0.840f, 0.055f, 0.975f, 0.145f}; }
+    UIButtonRect BtnXmas() const    { return IsPortrait() ? UIButtonRect{0.74f, 0.125f, 0.97f, 0.180f} : UIButtonRect{0.415f, 0.055f, 0.550f, 0.145f}; }
     UIButtonRect BtnIce() const     { return IsPortrait() ? UIButtonRect{0.03f, 0.865f, 0.25f, 0.930f} : UIButtonRect{0.025f, 0.830f, 0.145f, 0.925f}; }
     UIButtonRect BtnTilt() const    { return IsPortrait() ? UIButtonRect{0.27f, 0.865f, 0.49f, 0.930f} : UIButtonRect{0.155f, 0.830f, 0.285f, 0.925f}; }
     UIButtonRect BtnBall() const    { return IsPortrait() ? UIButtonRect{0.51f, 0.865f, 0.73f, 0.930f} : UIButtonRect{0.675f, 0.830f, 0.815f, 0.925f}; }
