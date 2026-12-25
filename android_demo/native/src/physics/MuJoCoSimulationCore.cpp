@@ -913,12 +913,24 @@ void MuJoCoSimulationCore::SetLocomotionMode(int mode) {
         if (locoMode_ == 2) {
             a.useSprintPolicy = true;
             a.useRunPolicy = false;
+            a.hardImpact = false;
+            a.postGetup = false;
+            a.sprintDecelTimer = 0.0f;
+            a.wideStanceHold = 0.0f;
+            a.shufStreak = 0;
+            a.shufEscalate = false;
             a.behavior = AgentBehaviorState::WANDER_SLOW;
             a.stateTimer = 8.0f;
             a.orientActive = false;
         } else if (locoMode_ == 1) {
             a.useSprintPolicy = false;
             if (runPolicy_.IsLoaded()) a.useRunPolicy = true;
+            a.hardImpact = false;
+            a.postGetup = false;
+            a.sprintDecelTimer = 0.0f;
+            a.wideStanceHold = 0.0f;
+            a.shufStreak = 0;
+            a.shufEscalate = false;
             a.behavior = AgentBehaviorState::WANDER_SLOW;
             a.stateTimer = 8.0f;
             a.orientActive = false;
@@ -1219,7 +1231,7 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
                 a.useSprintPolicy = false;
                 a.useRunPolicy = true;
                 a.runRampTimer = std::min(1.0f, a.runRampTimer + kControlDt * 1.3f);
-                tgtSpd = 1.25f + 1.30f * a.runRampTimer;
+                tgtSpd = 1.65f + 0.90f * a.runRampTimer;
             } else {
                 tgtSpd = clampf(dist * 1.2f, 1.30f, 1.75f);
             }
@@ -1251,7 +1263,7 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
                 a.useSprintPolicy = false;
                 a.useRunPolicy = true;
                 a.runRampTimer = std::min(1.0f, a.runRampTimer + kControlDt * 1.2f);
-                tgtSpd = 1.25f + 1.40f * a.runRampTimer;
+                tgtSpd = 1.65f + 1.00f * a.runRampTimer;
             } else {
                 tgtSpd = clampf(dist * 1.15f, 0.90f, 1.85f);
             }
@@ -1268,17 +1280,19 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
             goalY = std::sin(lookAheadAng) * lapRadius;
             tgtSpd = (1.70f + (2.10f + 0.25f * static_cast<float>(a.id % 3)) * a.runRampTimer) * hS;
         } else if (locoMode_ == 1 && runPolicy_.IsLoaded()) {
-            // Continuous circular jogging/running laps (r=2.65..3.15m eliminates tight-turn 0.16s stutter steps!)
+            // Continuous circular jogging/running laps (r=2.65..3.15m); smooth inward spiral if returning from SPR (r>3.8m)!
             a.useSprintPolicy = false;
             a.useRunPolicy = true;
             a.behavior = AgentBehaviorState::WANDER_SLOW;
             a.runRampTimer = std::min(1.0f, a.runRampTimer + kControlDt * 1.1f);
             const float lapRadius = 2.65f + 0.25f * static_cast<float>(a.id % 3);
+            const float curR = std::hypot(curX, curY);
+            const float targetR = (curR > lapRadius + 0.6f) ? std::max(lapRadius, curR - 1.10f) : lapRadius;
             const float curAng = std::atan2(curY, curX);
             const float lookAheadAng = curAng + 0.52f;
-            goalX = std::cos(lookAheadAng) * lapRadius;
-            goalY = std::sin(lookAheadAng) * lapRadius;
-            tgtSpd = 1.30f + (0.95f + 0.20f * static_cast<float>(a.id % 3)) * a.runRampTimer;
+            goalX = std::cos(lookAheadAng) * targetR;
+            goalY = std::sin(lookAheadAng) * targetR;
+            tgtSpd = 1.75f + (0.50f + 0.20f * static_cast<float>(a.id % 3)) * a.runRampTimer;
         } else {
             a.stateTimer -= kControlDt;
             a.lookTimer -= kControlDt;
@@ -1376,8 +1390,9 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
     }
 
     // Tight invisible stage fence: if pushed or drifted outside bounds, steer inward
+    // (skip hard (0,0) U-turn during JOG because lap controller above already spirals smoothly inward from SPR!)
     const float rCenter = std::hypot(curX, curY);
-    const float fenceR = (locoMode_ == 2) ? 5.60f : ((locoMode_ == 1) ? 3.80f : 2.25f);
+    const float fenceR = (locoMode_ == 2) ? 5.60f : ((locoMode_ == 1) ? 5.20f : 2.25f);
     if (rCenter > fenceR && !a.inGetup && a.behavior != AgentBehaviorState::MOVE_TO_USER_TARGET) {
         goalX = 0.0f;
         goalY = 0.0f;

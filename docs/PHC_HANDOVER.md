@@ -1,6 +1,6 @@
 # PHC Motion Sim & PHYSHUMAN — 引き継ぎドキュメント（PHC_HANDOVER.md）
 
-最終更新: **2026-12-25** / **`PHYSHUMAN v2.11.1` (`versionCode=57`) `XMAS` 長時間実行時の雪消失修正（正方向 `double` モジュロラップ）（Pixel 9a 未接続）**
+最終更新: **2026-12-26** / **`PHYSHUMAN v2.12.0` (`versionCode=58`) `JOG/SPR` トコトコ解消・実測バイオメカニクス準拠腕振り＆体幹刷新（Pixel 9a 未接続）**
 
 ---
 
@@ -13,13 +13,19 @@
 
 ---
 
-## 2. 現行リリース状態（`PHYSHUMAN v2.11.1`）
+## 2. 現行リリース状態（`PHYSHUMAN v2.12.0`）
 
-- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`21,404,681 bytes`, `20.41 MB`, `versionCode=57`, `versionName=2.11.1`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, `-O3 -flto=thin -fno-math-errno -ffp-contract=fast -fvisibility=hidden`, v3 署名 OK, `zipalign -c -P 16 4` OK, `resources.arsc` `ZIP_STORED(0)`, `lib*.so` `ZIP_DEFLATED(8)`, `SIGNED ENTRIES=40`, `MISSING_VS_V2110=NONE`, `ADDED=[]`, `BAK_LEAK=0`, `libhuman_physics_demo.so` SHA-256 `35382716ab075e89`, `1,111,160 B` stripped, `ANativeActivity_onCreate` export 確認済）
-- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`（`24,915 bytes`）
-- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`（`PHYSHUMAN.apk` `21,404,681 B` / `index.html` `24,915 B` ともにリモートバイト数一致 `match=True` 確認済み）
-- **実機テスト状態**: Pixel 9a 未接続のため `v2.3.0`〜`v2.11.1` の実機目視・FPS/発熱計測は未実施（`v2.2.0` までの発熱低減＆60 FPS は確認済み）。
-- **v2.11.1 主な更新点**:
+- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`21,408,777 bytes`, `20.42 MB`, `versionCode=58`, `versionName=2.12.0`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, `-O3 -flto=thin -fno-math-errno -ffp-contract=fast -fvisibility=hidden`, v3 署名 OK, `zipalign -c -P 16 4` OK, `resources.arsc` `ZIP_STORED(0)`, `lib*.so` `ZIP_DEFLATED(8)`, `SIGNED_ENTRIES=40`, `MISSING_VS_V2111=NONE`, `ADDED=[]`, `BAK_LEAK=0`, `libhuman_physics_demo.so` SHA-256 `492920febc66011c`, `1,111,272 B` stripped, `ANativeActivity_onCreate` export 確認済, APK 内 `run_policy.bin` MD5 **`C0D40D1D14FD2583014D2666AD45C680`** / `sprint_policy.bin` MD5 **`C96F6B6B016574F685B7308DDA1E0FFD`**）
+- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`（`28,010 bytes`）
+- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`（`PHYSHUMAN.apk` `21,408,777 B` / `index.html` `28,010 B` ともにリモートバイト数一致 `match=True` 確認済み）
+- **実機テスト状態**: Pixel 9a 未接続のため `v2.3.0`〜`v2.12.0` の実機目視・FPS/発熱計測は未実施（`v2.2.0` までの発熱低減＆60 FPS は確認済み）。
+- **v2.12.0 主な更新点（`IDLE→JOG→SPR→RUN減速→JOG` トコトコ解消 ＆ `JOG/SPR` 腕振り・体幹刷新）**:
+  - **C++ FSM 修正** (`MuJoCoSimulationCore.cpp`): `SetLocomotionMode(1/2)` で残留 `hardImpact`/`postGetup`/`sprintDecelTimer`/`wideStanceHold`/`shufStreak`/`shufEscalate` をクリア、`JOG` 目標/集合ランプ下限 `1.25→1.65 m/s`・周回下限 `1.30→1.75 m/s`、外周（`r > lapRadius+0.6m`）からの内向きスパイラル復帰＋`fenceR: 3.80→5.20m` で `SPR→RUN→JOG` 時の急な `(0,0)` U ターンを排除。
+  - **学習パイプライン根本バグ 3 件修正**: ①`phc_clips.bin` の `c12/c13` に速度バケット 0（立ち止まり/歩行相当、`c13` 肘最大 `-34.8°`）が 62% 混入→純粋走行 **`c9..c10` (`JOG`) / `c9..c11` (`SPR`)** のみへ限定、②ロールアウトの `env.reset_mask(done)` 漏れ修正、③**`std=0.05 × bfloat16` による PPO 比率誤差（平均 `9.3%` / 最大 `63.7%`）→ 完全 FP32 化**。併せて `out_dir` 相対パス解決バグ（`parents[1]`→`parent`）を修正。
+  - **`run_policy.bin` (`jog_biomech_r12_std`, MD5 `C0D40D1D...`, 旧 `159FE94E...` は `run_policy_v2111_bak.bin`)**: `score 404.42 → 145.87 (-63.9%)`, `falls=0`, `t6=6/6 (lat 0.718→0.477m)`, `laps=5/6` (`Stocky` のみ `t=5.9s` 転倒), `laps_sh_dt 21→0`, `sh_dt 12→1`, `turn90 5/6→6/6`, `turn_ok=False→True (-75.4/-3.3/+75.4°/s)`, `el_mean -59.0° (ROM 8.1°) → -84.5° (ROM 34.4°, fwd=-97.2°/bak=-66.8°)`, `shY -20..+25 → -20..+53°`, `rhX -0.05 → -0.24m`, `cross 20.0% → 2.4%`, `chR/hdR 3.2/5.0° → 2.1/2.2°`。
+  - **`sprint_policy.bin` (`spr_biomech_r12_std`, MD5 `C96F6B6B...`, 旧 `8745C58D...` は `sprint_policy_v2111_bak.bin`)**: `score 258.93 → 233.05 (-10.0%)`, `falls=0`, `t6=6/6 (lat 0.698→0.445m)`, `laps=5/6`, `std_v=4.08 m/s`, `stk_slA 1.9→0.3%`, `stk_dtA 4.5→1.5%`, `abdZ 73.5→65.8°`, `chZ 38.6→35.5°`, `el_mean -80.7° (ROM 7.4°) → -86.2° (ROM 12.6°, fwd=-86.9°/bak=-79.6°)`, `chR 3.8→3.0°`, `chP 9.7→7.0°`, `cross=2.4%`。
+  - **再現シーケンス検証** (`verify_v2120_sequence.py`: `IDLE 2s → JOG 8s → SPR 8s → RUN減速 6s → JOG 12s`): 初期3体（`Standard`/`TallLean`/`Petite`）が `2/3 → 3/3` 無転倒（旧 `TallLean JOG_2` 転倒解消）、`JOG_1/JOG_2` 計 155 歩で **`le30=0 / le50=0`**（`JOG_2` `dt25=0`）、`Stocky JOG_1` も **`le30 2→0 / le50 8→0 / slA 70.7%→3.7%`**。`Standard SPR` は **`abdZ 74.2→81.6° / chZ 45.3→46.4° / el_rom 15.4→23.4° (fwd=-87.0°/bak=-74.7°) / rhX +0.01→-0.04m / cross 0.0%`**。
+- **v2.11.1 主な更新点（継承）**:
   - `VulkanRenderer.cpp:1565`: 雪の Y 座標計算 `std::fmod(sd.ry - simT * sd.spd + 700.0f, 7.0f)` が 10.6〜21.2 分で負になり床下に消えていた不具合を、`double` 演算＋正方向ラップ（`wy < 0.0` 時に `+7.0`）へ修正（`0..1e9 s` で `sy ∈ [0.15, 7.15)` 確認済）。
 - **v2.11.0 主な更新点（継承・CPU/GPU 最適化 ＆ `Stocky` ジャンプ2段跳び解消）**:
   - **CPU / 推論最適化**:
