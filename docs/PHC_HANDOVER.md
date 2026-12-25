@@ -1,6 +1,6 @@
 # PHC Motion Sim & PHYSHUMAN — 引き継ぎドキュメント（PHC_HANDOVER.md）
 
-最終更新: **2026-12-26** / **`PHYSHUMAN v2.12.0` (`versionCode=58`) `JOG/SPR` トコトコ解消・実測バイオメカニクス準拠腕振り＆体幹刷新（Pixel 9a 未接続）**
+最終更新: **2026-12-26** / **`PHYSHUMAN v2.13.0` (`versionCode=59`) 起立後前後揺れ解消・単一歩幅寄せ・APA歩き出し＆`stop_v5_stk`停止刷新（Pixel 9a 未接続）**
 
 ---
 
@@ -13,13 +13,19 @@
 
 ---
 
-## 2. 現行リリース状態（`PHYSHUMAN v2.12.0`）
+## 2. 現行リリース状態（`PHYSHUMAN v2.13.0`）
 
-- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`21,408,777 bytes`, `20.42 MB`, `versionCode=58`, `versionName=2.12.0`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, `-O3 -flto=thin -fno-math-errno -ffp-contract=fast -fvisibility=hidden`, v3 署名 OK, `zipalign -c -P 16 4` OK, `resources.arsc` `ZIP_STORED(0)`, `lib*.so` `ZIP_DEFLATED(8)`, `SIGNED_ENTRIES=40`, `MISSING_VS_V2111=NONE`, `ADDED=[]`, `BAK_LEAK=0`, `libhuman_physics_demo.so` SHA-256 `492920febc66011c`, `1,111,272 B` stripped, `ANativeActivity_onCreate` export 確認済, APK 内 `run_policy.bin` MD5 **`C0D40D1D14FD2583014D2666AD45C680`** / `sprint_policy.bin` MD5 **`C96F6B6B016574F685B7308DDA1E0FFD`**）
-- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`（`28,010 bytes`）
-- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`（`PHYSHUMAN.apk` `21,408,777 B` / `index.html` `28,010 B` ともにリモートバイト数一致 `match=True` 確認済み）
-- **実機テスト状態**: Pixel 9a 未接続のため `v2.3.0`〜`v2.12.0` の実機目視・FPS/発熱計測は未実施（`v2.2.0` までの発熱低減＆60 FPS は確認済み）。
-- **v2.12.0 主な更新点（`IDLE→JOG→SPR→RUN減速→JOG` トコトコ解消 ＆ `JOG/SPR` 腕振り・体幹刷新）**:
+- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`21,412,873 bytes`, `20.42 MB`, `versionCode=59`, `versionName=2.13.0`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, `-O3 -flto=thin -fno-math-errno -ffp-contract=fast -fvisibility=hidden`, v3 署名 OK, `zipalign -c -P 16 4` OK, `resources.arsc` `ZIP_STORED(0)`, `lib*.so` `ZIP_DEFLATED(8)`, `SIGNED_ENTRIES=40`, `MISSING_VS_V2120=NONE`, `ADDED=[]`, `BAK_LEAK=0`, `libhuman_physics_demo.so` SHA-256 `6e14576dc1b017c4`, `1,121,064 B` stripped, `ANativeActivity_onCreate` export 確認済, APK 内 `stop_policy.bin` MD5 **`B9E5506BE9C5D02D6EB7248A731673B9`** / `recovery_policy.bin` MD5 **`9BC4781874FC81FAC9B3AAA9EB0BB6DA`** / `run_policy.bin` MD5 **`C0D40D1D14FD2583014D2666AD45C680`** / `sprint_policy.bin` MD5 **`C96F6B6B016574F685B7308DDA1E0FFD`**）
+- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`（`31,142 bytes`）
+- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`（`PHYSHUMAN.apk` `21,412,873 B` / `index.html` `31,142 B` ともにリモートバイト数一致 `match=True` 確認済み）
+- **実機テスト状態**: Pixel 9a 未接続のため `v2.3.0`〜`v2.13.0` の実機目視・FPS/発熱計測は未実施（`v2.2.0` までの発熱低減＆60 FPS は確認済み）。
+- **v2.13.0 主な更新点（100%純粋物理：起立後揺れ解消・単一歩幅寄せ・APA歩き出し・PGT/`stop_v5_stk`停止）**:
+  - **起立後バランス揺れ＆トコトコ解消** (`MuJoCoSimulationCore.cpp`): `STUMBLE → IDLE` 出口へ Hof (2005) Capture Point ゲート（`|XCoM_f| <= 0.090, |XCoM_l| <= 0.090`）＋胸直立ゲート（`chestUpZ > 0.945`）を追加。水平直立 `IDLE_PD`（`!tilted` のみ、`TILT FF2` は完全ビット一致維持）へ Horak–Nashner 矢状面股関節戦略＋前進時足首補償フェードを追加し、`IDLE` `tooWide` ヒステリシスを `0.36/0.26 → 0.38/0.28` へ拡大。**72試行起立テスト（Suite 1）: `idle_breaks 10 → 2 (-80%)`, `refalls = 3/72`（ゼロ増加）**。
+  - **開脚→狭脚の自然な単一歩幅寄せ** (`MuJoCoSimulationCore.{h,cpp}`): `recovery_policy.bin` への RL 微調整（`recovery_v5`/`v5b`）は軸足引きずり（`24–42cm`）と起立出口悪化（`ex_mv 4.7→21.6`）のため不採用とし、`recovery_r4a` を無傷で維持。代わって純粋 MuJoCo `<position>` 駆動の2相コントローラ（Phase 1: ピタゴラス拘束を解く支持膝屈曲＋実測ヤコビアン片脚重心移動＋`0.18s` ランプ＋タイムアウト時安全中断 / Phase 2: リフト先行・フルード則 `t_sw = 0.29*sqrt(hS)` 1歩スイングアーク→`IDLE_PD` 50/50 均等化）を実装。**Suite 2（4体型×`0.46/0.56m` = 8試行）: `8/8 (100%)` 単一歩収束（`1.04〜1.56s` vs 旧 `3.40〜9.90s`、`end_fLat=0.22〜0.32m`、`falls=0`、遊脚完全免荷 `min_rf_bw=0.0%`、軸足ズレ `0.5〜7.3cm`）**。
+  - **自然な歩き出し（APA 予測的姿勢制御）** (`MuJoCoSimulationCore.{h,cpp}`): `IDLE → WALK` 遷移時に `0.20s * max(1, wS)` の純粋物理 APA（支持側への重心移動＋遊脚膝アンロック）を経て `ampPolicy_`（`walkRamp=0.35`）へ接続。**Suite 3A（4体型×`0.90/1.25` = 8試行）: `apa_sign_ok 6/8 → 8/8 (100%)`、`first_step 4.2〜5.6cm → 37.1〜53.8cm`、`apa_lift_t 0.60〜0.72s → 0.44〜0.52s`、`init_qacc -25〜-45%`**。
+  - **自然な停止（`stop_policy.bin` = `stop_v5_stk`, MD5 `B9E5506BE9C5` ＋ PGT）**: 床擦り微小スライド罰＋XCoM 収束＋両側体幹ピッチ制限＋脱力腕報酬で完全 FP32 2段階（`Standard 6.5m → Stocky 4.8m`、`train_stop_pgt_gpu.py`、`stop_handoff_bank_v2130.npz`）再学習（旧 `stop_r4a` は `phc_motion_sim/train/checkpoints/stop_policy_v2120_bak.bin` 退避）。穏やかな停止時は前庭腕反射を抑制（`tilt > 0.22` のみ許可）し、`JOG` 停止前 `0.14s` プレ減速＋目標 `0.55m` 手前 PGT 減速を導入。**Suite 3B（4体型×`WALK 0.90/1.25 / JOG 2.25` = 12試行）: 総ステップ `80 → 44 (-45%)`、`WALK` 微小シャッフル `-69%`、`JOG` 微小シャッフル `-94%`（計1回）、最悪後反り `-26.2° → -8.7°`、全12ケース肩外転低減、`falls=0`, `bounces 1→0`, `shuf_esc=0`, 360° 軽押 `16/16`, `cross=0.0%`**。
+  - **全回帰確認ゼロ退行**: `TILT FF2` 4方向 PASS（`FWD 10°/BACK 8°/LEFT 10°/RIGHT 10°`）、実 `v2.13.0` FSM 5段階シーケンス（`IDLE→JOG→SPR→RUN減速→JOG`）**全4体型（Stocky含む）`4/4` 無転倒完走**、`JOG/SPR` バイオメカニクス不変、`FSM50` `Suite B 10/10 / Suite D 16/16 (rf=0)`。
+- **v2.12.0 主な更新点（継承・`IDLE→JOG→SPR→RUN減速→JOG` トコトコ解消 ＆ `JOG/SPR` 腕振り・体幹刷新）**:
   - **C++ FSM 修正** (`MuJoCoSimulationCore.cpp`): `SetLocomotionMode(1/2)` で残留 `hardImpact`/`postGetup`/`sprintDecelTimer`/`wideStanceHold`/`shufStreak`/`shufEscalate` をクリア、`JOG` 目標/集合ランプ下限 `1.25→1.65 m/s`・周回下限 `1.30→1.75 m/s`、外周（`r > lapRadius+0.6m`）からの内向きスパイラル復帰＋`fenceR: 3.80→5.20m` で `SPR→RUN→JOG` 時の急な `(0,0)` U ターンを排除。
   - **学習パイプライン根本バグ 3 件修正**: ①`phc_clips.bin` の `c12/c13` に速度バケット 0（立ち止まり/歩行相当、`c13` 肘最大 `-34.8°`）が 62% 混入→純粋走行 **`c9..c10` (`JOG`) / `c9..c11` (`SPR`)** のみへ限定、②ロールアウトの `env.reset_mask(done)` 漏れ修正、③**`std=0.05 × bfloat16` による PPO 比率誤差（平均 `9.3%` / 最大 `63.7%`）→ 完全 FP32 化**。併せて `out_dir` 相対パス解決バグ（`parents[1]`→`parent`）を修正。
   - **`run_policy.bin` (`jog_biomech_r12_std`, MD5 `C0D40D1D...`, 旧 `159FE94E...` は `run_policy_v2111_bak.bin`)**: `score 404.42 → 145.87 (-63.9%)`, `falls=0`, `t6=6/6 (lat 0.718→0.477m)`, `laps=5/6` (`Stocky` のみ `t=5.9s` 転倒), `laps_sh_dt 21→0`, `sh_dt 12→1`, `turn90 5/6→6/6`, `turn_ok=False→True (-75.4/-3.3/+75.4°/s)`, `el_mean -59.0° (ROM 8.1°) → -84.5° (ROM 34.4°, fwd=-97.2°/bak=-66.8°)`, `shY -20..+25 → -20..+53°`, `rhX -0.05 → -0.24m`, `cross 20.0% → 2.4%`, `chR/hdR 3.2/5.0° → 2.1/2.2°`。
@@ -131,12 +137,12 @@
 | ファイル | 由来モデル | MD5（先頭12桁） | 役割・主な verified 指標（vs `v1.7.2`） |
 |---|---|---|---|
 | `amp_policy.bin` | `walk_r12_upright` | `F2AD4E6E8C00` | 歩行 0.0–1.85 m/s。`sc9=20.74, chR_max=1.38° (全6体型 -0.2°〜-1.4°), chP=+1.2°〜+2.1°, hdR±0.6°〜±1.6°, drift=2.45°/s, slA=1.9%, stA=0.0%, hs=8.9/7.1°, eq_rmse=0.0208, qacc=101.5, cross=0.0%, W6=8/8`（旧 `walk_r8b` は `amp_policy_v270_bak.bin`） |
-| `run_policy.bin` | `jog_tall` | `159FE94E991A` | **`JOG`** 小走り・目標直進（6/6体型20秒周回 `short=0`）。`sc=6.33, 6tgt=6/6 (lat=0.276m), turn=-96.4/-3.0/+122.0°/s, chP=+6.1°〜+7.2°, |chR|max=1.2°, hdR±0.8°〜±2.1°, cross=0.0%`（旧 `run_r1a` は `run_policy_v270_bak.bin`） |
-| `sprint_policy.bin` | `spr_tall` | `8745C58DA791` | **`SPR`** 全力疾走・目標直進（6/6体型20秒周回＆停止）。`sc3=10.08, 6tgt=6/6 (stops=6/6, lat=0.502m), turn=-98.1/+104.1°/s, |chR|max=0.3° (std 2.1°–3.5°), hdR±0.9°〜±1.7°, spE=0.11, v_hi=4.60, short_43=0, str_slA=3.2%, str_dtA=0.9%, cross=0.0%`（旧 `sprint_r2` は `sprint_policy_v270_bak.bin`） |
-| `jump_policy.bin` | `jump_v1` | `71CF181ABEBC` | **障害物跳躍**（倒れた人に対し50%で試行・外力ゼロ）。`WALK: 6/6 clr>=0.25m@0.9m (avg_clr=0.66m, 5/6 land), JOG: 6/6 land (0.49m), SPR: 2/6 land (0.48m)` |
+| `run_policy.bin` | `jog_biomech_r12_std` | `C0D40D1D14FD` | **`JOG`** 小走り・腕振り＆体幹刷新。`score 145.87, falls=0, t6=6/6 (lat=0.477m), laps_sh_dt=0, turn90=6/6, turn_ok=True, el=-84.5° (ROM 34.4°, fwd=-97.2°/bak=-66.8°), cross=2.4%` |
+| `sprint_policy.bin` | `spr_biomech_r12_std` | `C96F6B6B0165` | **`SPR`** 全力疾走・腕振り刷新。`score 233.05, falls=0, t6=6/6 (lat=0.445m), std_v=4.08 m/s, el=-86.2° (ROM 12.6°), abdZ=65.8°, chZ=35.5°, cross=2.4%` |
+| `jump_policy.bin` | `jump_v1` | `71CF181ABEBC` | **障害物跳躍**（倒れた人に対し50%で試行・外力ゼロ）。`WALK: 6/6 clear & land (avg_clr=0.64m), JOG: 6/6 land (0.49m), SPR: 2/6 land (0.50m)` |
 | `impact_policy.bin` | `impact_r12a` | `8A21F02810CF` | 被弾・強衝撃回復。`24/24` 生存、`fh_arch 1.28→0.16s`, `ws_stop=0.86s`, `ws_tp=+10.6°`, `fh_min_tp=-10.1°`, `late=x0.0%/b55=0.0%/z4.4°`（＋`v2.5.0` 前庭アーム反射で `dir 0.00→1.00`, `pk_fr -45%`） |
 | `recovery_policy.bin` | `recovery_r4a` | `9BC4781874FC` | 起立後足寄せ・360°バランス。`23/24` (3var) / `24/24` (legacy) exits, `32/32 kicks, settle_med=0.28–0.32s, end_ch=0.2–0.5°`, `cross_ex/b55_ex/add_ex/cross_kk=0.0%`, `minHD=0.46`（＋`v2.5.0` 前庭アーム反射で `dir 0.00→1.00`, `pk_fr -54%`） |
-| `stop_policy.bin` | `stop_r4a` | `4C4EF9EADBEB` | 歩行/走行停止・軽押耐性。`nudges=16/16, score 70.93→44.88, mean_steps 3.79→2.33, mean_dist 0.79→0.63m, mean_st 1.13→0.77s, shZ 27.7→2.4°`（旧 `stop_r3` は `stop_policy_v220_bak.bin`） |
+| `stop_policy.bin` | `stop_v5_stk` | `B9E5506BE9C5` | 歩行/走行停止（PGT 1–2歩制動・軽押耐性）。`score 300.54→146.04, nudges=16/16, cross=0.0%, bent55=0.0%, Suite 3B 12件: moves 80→44 (-45%), WALK tiny15 -69%, JOG tiny15 -94%, chP -8.7°..+16.6° (旧 -26.2°), falls=0, bnc=0`（旧 `stop_r4a` は `checkpoints/stop_policy_v2120_bak.bin` 退避） |
 | `getup_policy.bin` | `calm_v5`（**既定 45%**） | `5E0E9A23A39D` | 160D `GETW`。`6/6, 144/144, qv_med=1.92, vz95=1.03, qa_med=65.7 (-23%), split=6.0°, br=2, fsm50=50/50 (rf=0, A=2.36s)` |
 | `getup_policy_crisp.bin` | `crisp_r90`（**25%**） | `E58DAC230BA1` | 160D `GETW`。`5/6 (6/6@9s), 144/144, qv_med=2.07, vz95=1.21, qa_med=85.2, split=50.0°, br=2, fsm50=50/50 (rf=0, A=0.30s)` |
 | `getup_policy_subdued.bin` | `subdued_v6`（**30%**） | `C77BEBAEDC97` | 160D `GETW`。`6/6, 144/144, qv_med=1.48 (-29%), vz95=1.00, qa_med=45.6 (-47%, p10 22.3 vs CMU 21.7), split=6.5°, br=4, fsm50=46/50 (rf=4)` |

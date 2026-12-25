@@ -539,6 +539,14 @@ void MuJoCoSimulationCore::ResetAgentPose(AgentSlot& a, float x, float y, float 
     a.runRampTimer = 0.0f;
     a.wideStanceHold = 0.0f;
     a.sprintDecelTimer = 0.0f;
+    a.jogDecelTimer = 0.0f;
+    a.narrowPhase = 0;
+    a.narrowTimer = 0.0f;
+    a.narrowCooldown = 0.0f;
+    a.narrowPrevSwLatValid = false;
+    a.apaPending = false;
+    a.apaTimer = 0.0f;
+    a.apaDur = 0.20f;
     a.behavior = AgentBehaviorState::IDLE_LOOK_AROUND;
     a.stateTimer = 4.5f + NextRand01() * 4.0f;
     a.stumbleTimer = 0.0f;
@@ -816,6 +824,9 @@ void MuJoCoSimulationCore::TriggerFloorImpulse(Vec3 worldImpulse) {
         if (worldImpulse.length() > 1.5f) {
             a.hardImpact = true;
             a.hardImpactTimer = 0.70f;
+            a.narrowPhase = 0;
+            a.apaTimer = 0.0f;
+            a.apaPending = false;
             a.behavior = AgentBehaviorState::STUMBLE;
             a.stumbleTimer = 0.45f;
         }
@@ -916,6 +927,10 @@ void MuJoCoSimulationCore::SetLocomotionMode(int mode) {
             a.hardImpact = false;
             a.postGetup = false;
             a.sprintDecelTimer = 0.0f;
+            a.jogDecelTimer = 0.0f;
+            a.narrowPhase = 0;
+            a.apaPending = false;
+            a.apaTimer = 0.0f;
             a.wideStanceHold = 0.0f;
             a.shufStreak = 0;
             a.shufEscalate = false;
@@ -928,6 +943,10 @@ void MuJoCoSimulationCore::SetLocomotionMode(int mode) {
             a.hardImpact = false;
             a.postGetup = false;
             a.sprintDecelTimer = 0.0f;
+            a.jogDecelTimer = 0.0f;
+            a.narrowPhase = 0;
+            a.apaPending = false;
+            a.apaTimer = 0.0f;
             a.wideStanceHold = 0.0f;
             a.shufStreak = 0;
             a.shufEscalate = false;
@@ -935,7 +954,10 @@ void MuJoCoSimulationCore::SetLocomotionMode(int mode) {
             a.stateTimer = 8.0f;
             a.orientActive = false;
         } else {
-            // Decelerate smoothly: 0.50s sprint decel (if sprinting) -> stopPolicy_ -> IDLE!
+            // Decelerate smoothly: 0.50s sprint decel or 0.30s jog pre-decel -> stopPolicy_ -> IDLE!
+            a.narrowPhase = 0;
+            a.apaPending = false;
+            a.apaTimer = 0.0f;
             if (a.behavior == AgentBehaviorState::WANDER_SLOW ||
                 a.behavior == AgentBehaviorState::SOCIAL_AVOIDANCE ||
                 a.behavior == AgentBehaviorState::MOVE_TO_USER_TARGET) {
@@ -943,13 +965,15 @@ void MuJoCoSimulationCore::SetLocomotionMode(int mode) {
                 a.hardImpact = false;
                 a.wideStanceHold = 0.0f;
                 a.sprintDecelTimer = a.useSprintPolicy ? 0.50f : 0.0f;
-                a.stumbleTimer = a.useSprintPolicy ? 0.78f : 0.28f;
+                a.jogDecelTimer = (!a.useSprintPolicy && a.useRunPolicy) ? 0.14f : 0.0f;
+                a.stumbleTimer = a.useSprintPolicy ? 0.78f : (a.jogDecelTimer > 0.0f ? 0.35f : 0.25f);
                 a.settleTimer = 1.4f;
-                if (!a.useSprintPolicy) a.useRunPolicy = false;
+                if (!a.useSprintPolicy && a.jogDecelTimer <= 0.0f) a.useRunPolicy = false;
             } else {
                 a.useRunPolicy = false;
                 a.useSprintPolicy = false;
                 a.sprintDecelTimer = 0.0f;
+                a.jogDecelTimer = 0.0f;
             }
         }
     }
@@ -1011,6 +1035,14 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
         a.hardImpact = false;
         a.postGetup = false;
         a.wideStanceHold = 0.0f;
+        a.jogDecelTimer = 0.0f;
+        a.sprintDecelTimer = 0.0f;
+        a.narrowPhase = 0;
+        a.narrowTimer = 0.0f;
+        a.narrowCooldown = 0.0f;
+        a.narrowPrevSwLatValid = false;
+        a.apaPending = false;
+        a.apaTimer = 0.0f;
         a.shufStreak = 0;
         a.shufEscalate = false;
         a.jumping = false;
@@ -1043,6 +1075,12 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
         a.hardImpact = true;
         a.postGetup = true;
         a.wideStanceHold = 0.0f;
+        a.narrowPhase = 0;
+        a.narrowTimer = 0.0f;
+        a.narrowCooldown = 0.45f;
+        a.narrowPrevSwLatValid = false;
+        a.jogDecelTimer = 0.0f;
+        a.sprintDecelTimer = 0.0f;
         a.hardImpactTimer = 1.60f;
         a.behavior = AgentBehaviorState::STUMBLE;
         a.stumbleTimer = 0.25f;
@@ -1077,7 +1115,7 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
 
     // Track real foot-lift-then-plant steps (<=30cm) during STUMBLE so stop_r4a/recovery_r4a
     // cannot linger in 6-15 step micro-shuffles under pushes, leans, or tilt.
-    if (a.behavior == AgentBehaviorState::STUMBLE && !a.inGetup) {
+    if (a.behavior == AgentBehaviorState::STUMBLE && !a.inGetup && a.narrowPhase == 0) {
         const float rz = static_cast<float>(rfPos[2]);
         const float lz = static_cast<float>(lfPos[2]);
         if (rz > 0.045f) a.shufRightAir = true;
@@ -1140,34 +1178,91 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
         }
     }
 
+    // Compute otolith gravity vector early so single-step narrow & APA know whether floor is flat
+    const Vec3 gM = V2M(baseGravity_);
+    const float gNorm = std::max(1e-3f, std::sqrt(gM.x * gM.x + gM.y * gM.y + gM.z * gM.z));
+    const float gF = static_cast<float>((gM.x * ch + gM.y * sh) / gNorm);
+    const float gL = static_cast<float>((-gM.x * sh + gM.y * ch) / gNorm);
+    const float gMag = std::hypot(gF, gL);
+    const bool tilted = (gMag > 0.02f);
+
+    if (a.narrowCooldown > 0.0f) a.narrowCooldown = std::max(0.0f, a.narrowCooldown - kControlDt);
+    const double chestUpZ_cur = d_->xmat[a.bodyIds[kBoneChest] * 9 + 8];
     if (a.behavior == AgentBehaviorState::STUMBLE && !a.inGetup) {
         a.stumbleTimer -= kControlDt;
         const double hSpd = std::hypot(pv[0], pv[1]);
         const double aSpd = std::hypot(pv[3], pv[4]);
         const bool feetOk = (footLat <= 0.32 * latScale && footFwd <= 0.22 * hS);
-        const bool comOk  = (std::fabs(eFwdN) <= 0.08 && std::fabs(eLatN) <= 0.08);
+        // Hof (2005) Capture Point (XCoM = e + v/sqrt(g/L), omega0 = 3.16): prevents post-getup slow tiptoe sway!
+        const double xcomF = eFwdN + vFwdN / 3.16;
+        const double xcomL = eLatN + vLatN / 3.16;
+        const bool comOk  = (std::fabs(eFwdN) <= 0.08 && std::fabs(eLatN) <= 0.08 &&
+                             std::fabs(xcomF) <= 0.090 && std::fabs(xcomL) <= 0.090 &&
+                             chestUpZ_cur > (tilted ? 0.905 : 0.945));
         if (a.hardImpact) {
             a.hardImpactTimer -= kControlDt;
             // Keep recoveryPolicy_ active all the way until truly calm IDLE entry!
         }
-        // Anti-freeze wide-stance handoff: impact_r12a catches balance stationary (hSpd=0) with wide feet
-        // on ~21% of kicks. Hand off to foot-gathering specialist recoveryPolicy_ (IMP 57/72 -> 72/72, ZERO FSM3 regression!).
-        // Guard against ping-pong back into rec shuffle loops after shuffle escalation (only hand off when truly stationary).
-        const bool allowWideHo = (!a.shufEscalate) || (hSpd < 0.12);
-        if (!a.postGetup && allowWideHo && !feetOk && upZ > 0.86 && pz > 0.79 * hS &&
-            hSpd < 0.25 && aSpd < 1.0 && std::fabs(eFwdN) <= 0.12 && std::fabs(eLatN) <= 0.12) {
-            a.wideStanceHold += kControlDt;
-            if (a.wideStanceHold >= 0.45f) {
-                a.postGetup = true;
+        // Safety abort for single-step wide->narrow if disturbed, tilted, hunched, drifting fore-aft, or on ICE
+        if (a.narrowPhase > 0) {
+            if (upZ < 0.84 || chestUpZ_cur < 0.92 || pz < 0.70 * hS || floorFriction_ < 0.40f || tilted ||
+                aSpd > 2.2 || hSpd > 0.85 || std::fabs(eFwdN) > 0.15 || std::fabs(vFwdN) > 0.45) {
+                a.narrowPhase = 0;
+                a.narrowTimer = 0.0f;
+                a.narrowCooldown = 1.6f;
+                a.narrowPrevSwLatValid = false;
                 a.hardImpact = true;
-                a.wideStanceHold = 0.0f;
-                HPD_LOGI("Wide-stance handoff to recoveryPolicy a%d (fL=%.2f fF=%.2f)", a.id, footLat, footFwd);
+                a.postGetup = true;
+                a.stumbleTimer = 0.30f;
             }
-        } else {
-            a.wideStanceHold = 0.0f;
         }
-        // Strict calm-settle exit
-        if (a.stumbleTimer <= 0.0f && upZ > 0.89 && pz > 0.82 * hS && hSpd < 0.25 && aSpd < 1.0 && feetOk && comOk) {
+        // Pure-physics unilateral weight-shift -> single lifted step -> bilateral 50/50 wide->narrow trigger!
+        // Activates whenever upright & calm on flat normal-friction floor with lateral wide stance (0.36*latScale..0.62*hS).
+        const bool canSingleStep = (a.narrowPhase == 0 && a.narrowCooldown <= 0.0f && floorFriction_ >= 0.40f && !tilted &&
+                                    footLat > 0.36 * latScale && footLat <= 0.62 * hS && footFwd <= 0.18 * hS &&
+                                    upZ > 0.89 && chestUpZ_cur > 0.955 && pz > 0.80 * hS && hSpd < 0.20 && aSpd < 0.85 &&
+                                    std::fabs(eFwdN) <= 0.09 && std::fabs(eLatN) <= 0.11);
+        if (canSingleStep) {
+            a.wideStanceHold += kControlDt;
+            if (a.wideStanceHold >= 0.14f) {
+                a.narrowPhase = 1;
+                a.narrowTimer = 0.0f;
+                a.narrowYaw0 = static_cast<float>(std::atan2(sh, ch));
+                a.narrowPrevSwLatValid = false;
+                // Choose natural stance foot: prefer front foot on fore-aft splits, otherwise foot closer to COM
+                const double rfProj = rfPos[0] * ch + rfPos[1] * sh;
+                const double lfProj = lfPos[0] * ch + lfPos[1] * sh;
+                if (footFwd > 0.14 * hS) {
+                    a.narrowSide = (lfProj > rfProj) ? 1.0f : -1.0f;
+                } else if (std::fabs(eLatN) >= 0.015) {
+                    a.narrowSide = (eLatN >= 0.0) ? 1.0f : -1.0f;
+                } else {
+                    a.narrowSide = ((a.id & 1) != 0) ? 1.0f : -1.0f;
+                }
+                a.wideStanceHold = 0.0f;
+                a.shufStreak = 0;
+                a.shufEscalate = false;
+                HPD_LOGI("Single-step wide->narrow a%d (fL=%.2f fF=%.2f side=%+.0f)", a.id, footLat, footFwd, a.narrowSide);
+            }
+        } else if (a.narrowPhase == 0) {
+            // Fallback for extreme splits (>0.60*hS) or ICE: route to recoveryPolicy_
+            const bool allowWideHo = (!a.shufEscalate) || (hSpd < 0.12);
+            if (!a.postGetup && allowWideHo && !feetOk && upZ > 0.86 && pz > 0.79 * hS &&
+                hSpd < 0.25 && aSpd < 1.0 && std::fabs(eFwdN) <= 0.12 && std::fabs(eLatN) <= 0.12) {
+                a.wideStanceHold += kControlDt;
+                if (a.wideStanceHold >= 0.45f) {
+                    a.postGetup = true;
+                    a.hardImpact = true;
+                    a.wideStanceHold = 0.0f;
+                    HPD_LOGI("Wide-stance handoff to recoveryPolicy a%d (fL=%.2f fF=%.2f)", a.id, footLat, footFwd);
+                }
+            } else {
+                a.wideStanceHold = 0.0f;
+            }
+        }
+        // Strict calm-settle exit (requires Capture Point XCoM <= 0.090 & decel timers finished!)
+        if (a.narrowPhase == 0 && a.stumbleTimer <= 0.0f && a.sprintDecelTimer <= 0.0f && a.jogDecelTimer <= 0.0f &&
+            upZ > 0.89 && pz > 0.82 * hS && hSpd < 0.25 && aSpd < 1.0 && feetOk && comOk) {
             a.hardImpact = false;
             a.postGetup = false;
             a.wideStanceHold = 0.0f;
@@ -1186,7 +1281,12 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
         a.behavior = AgentBehaviorState::STUMBLE;
         a.hardImpact = true;
         a.postGetup = false;
+        a.narrowPhase = 0;
+        a.apaPending = false;
+        a.apaTimer = 0.0f;
         a.wideStanceHold = 0.0f;
+        a.jogDecelTimer = 0.0f;
+        a.sprintDecelTimer = 0.0f;
         a.shufStreak = 0;
         a.shufEscalate = false;
         a.hardImpactTimer = 0.85f;
@@ -1214,12 +1314,15 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
                 a.behavior = AgentBehaviorState::STUMBLE;
                 a.hardImpact = false;
                 a.wideStanceHold = 0.0f;
+                a.apaPending = false;
+                a.apaTimer = 0.0f;
                 a.sprintDecelTimer = a.useSprintPolicy ? 0.50f : 0.0f;
-                a.stumbleTimer = a.useSprintPolicy ? 0.78f : 0.25f;
+                a.jogDecelTimer = (!a.useSprintPolicy && a.useRunPolicy) ? 0.14f : 0.0f;
+                a.stumbleTimer = a.useSprintPolicy ? 0.78f : (a.jogDecelTimer > 0.0f ? 0.35f : 0.25f);
                 a.stateTimer = 6.5f + NextRand01() * 4.5f;
                 a.settleTimer = 1.4f;
                 a.orientActive = false;
-                a.useRunPolicy = false;
+                if (a.jogDecelTimer <= 0.0f) a.useRunPolicy = false;
                 if (a.sprintDecelTimer <= 0.0f) a.useSprintPolicy = false;
                 tgtSpd = 0.0f;
             } else if (locoMode_ == 2 && sprintPolicy_.IsLoaded()) {
@@ -1246,12 +1349,15 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
                 a.behavior = AgentBehaviorState::STUMBLE;
                 a.hardImpact = false;
                 a.wideStanceHold = 0.0f;
+                a.apaPending = false;
+                a.apaTimer = 0.0f;
                 a.sprintDecelTimer = a.useSprintPolicy ? 0.50f : 0.0f;
-                a.stumbleTimer = a.useSprintPolicy ? 0.78f : 0.25f;
+                a.jogDecelTimer = (!a.useSprintPolicy && a.useRunPolicy) ? 0.14f : 0.0f;
+                a.stumbleTimer = a.useSprintPolicy ? 0.78f : (a.jogDecelTimer > 0.0f ? 0.35f : 0.25f);
                 a.stateTimer = 5.5f + NextRand01() * 4.5f;
                 a.settleTimer = 1.6f;
                 a.orientActive = false;
-                a.useRunPolicy = false;
+                if (a.jogDecelTimer <= 0.0f) a.useRunPolicy = false;
                 if (a.sprintDecelTimer <= 0.0f) a.useSprintPolicy = false;
                 tgtSpd = 0.0f;
             } else if (locoMode_ == 2 && sprintPolicy_.IsLoaded()) {
@@ -1352,13 +1458,16 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
                     // Calm stop via stopPolicy_ (hardImpact=false) -> smoothly decelerates to 0 m/s in ~0.65s!
                     a.behavior = AgentBehaviorState::STUMBLE;
                     a.hardImpact = false;
+                    a.apaPending = false;
+                    a.apaTimer = 0.0f;
                     a.stumbleTimer = 0.25f;
                     a.stateTimer = 7.0f + NextRand01() * 5.0f;
                     a.settleTimer = 1.6f;
                     a.orientActive = false;
                     tgtSpd = 0.0f;
                 } else {
-                    tgtSpd = 0.90f;
+                    // Planned Gait Termination (PGT): smoothly ease pace in final 0.55m before stopping
+                    tgtSpd = (d2 < 1.05f) ? clampf(0.62f + (d2 - 0.50f) * 0.51f, 0.62f, 0.90f) : 0.90f;
                 }
             }
         }
@@ -1472,13 +1581,16 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
 
     float rawAct[33]{};
 
-    // Otolith gravity vector in agent heading frame (strictly 0 when phone is level -> ZERO flat regression!)
-    const Vec3 gM = V2M(baseGravity_);
-    const float gNorm = std::max(1e-3f, std::sqrt(gM.x * gM.x + gM.y * gM.y + gM.z * gM.z));
-    const float gF = static_cast<float>((gM.x * ch + gM.y * sh) / gNorm);
-    const float gL = static_cast<float>((-gM.x * sh + gM.y * ch) / gNorm);
-    const float gMag = std::hypot(gF, gL);
-    const bool tilted = (gMag > 0.02f);
+    // Arm pure-physics 0.20s APA Gait Initiation when transitioning from quiet upright IDLE into forward WALK!
+    if (prevBehavior == AgentBehaviorState::IDLE_LOOK_AROUND &&
+        (a.behavior == AgentBehaviorState::WANDER_SLOW || a.behavior == AgentBehaviorState::MOVE_TO_USER_TARGET) &&
+        !a.useRunPolicy && !a.useSprintPolicy && !a.inGetup) {
+        a.apaPending = true;
+    } else if (a.behavior == AgentBehaviorState::IDLE_LOOK_AROUND || a.behavior == AgentBehaviorState::STUMBLE ||
+               a.useRunPolicy || a.useSprintPolicy || a.inGetup) {
+        a.apaPending = false;
+        a.apaTimer = 0.0f;
+    }
 
     // Hysteresis guard (wider than STUMBLE exit thresholds -> zero ping-pong!)
     if (a.behavior == AgentBehaviorState::IDLE_LOOK_AROUND && !a.inGetup) {
@@ -1486,7 +1598,7 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
         const double maxVel = (a.settleTimer > 0.0f) ? 0.85 : 0.62;
         const double minUp  = ((a.settleTimer > 0.0f) ? 0.82 : 0.84) - (tilted ? std::min(0.06, 0.35 * gMag) : 0.0);
         const double minPz  = (tilted ? 0.72 : 0.76) * hS;
-        const bool tooWide  = (footLat > 0.36 * latScale || footFwd > 0.26 * hS);
+        const bool tooWide  = (footLat > 0.38 * latScale || footFwd > 0.28 * hS);
         // Also guard chest uprightness (~20 deg flat, relaxed slightly under sustained gravity tilt)
         const double chestUpZ = d_->xmat[a.bodyIds[kBoneChest] * 9 + 8];
         const bool chestBad = (chestUpZ < (tilted ? 0.90 : 0.94));
@@ -1545,10 +1657,259 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
         if (!anyNearDown) a.jumpObstacleId = -1;
     }
 
-    // Verified 60-second pure MuJoCo quiet-standing ankle-PD controller + otolith gravity-tilt bracing (FF2):
-    // Flat: exact bit-for-bit v2.6.0 (FSM50 calm=50/0, crisp=48/0, subdued=46/4, IMP_72=72/72).
-    // Tilted: holds FWD=10d, BACK=8d, LEFT=10d, RIGHT=10d upright via knee/ankle/hip bracing (4x-5x!).
-    if (a.behavior == AgentBehaviorState::IDLE_LOOK_AROUND && !a.inGetup && !a.jumping && upZ > 0.74 && pz > (tilted ? 0.68 : 0.72) * hS) {
+    // Trigger pure-physics 0.20s APA Gait Initiation right as forward walk departure begins!
+    if (a.apaPending && a.apaTimer <= 0.0f && !a.inGetup && !a.jumping && a.narrowPhase == 0 &&
+        (a.behavior == AgentBehaviorState::WANDER_SLOW || a.behavior == AgentBehaviorState::MOVE_TO_USER_TARGET) &&
+        !a.useRunPolicy && !a.useSprintPolicy) {
+        const float distG = std::hypot(goalX - curX, goalY - curY);
+        const float errB_apa = WrapAngle(rawDesiredYaw - curBodyYaw);
+        if (a.walkPivoting && std::fabs(errB_apa) < 0.38f) {
+            a.walkPivoting = false;
+            a.walkRamp = 0.0f;
+        }
+        if (!a.walkPivoting && (!a.orientActive || a.orientTimer >= 0.26f) && distG > 0.45f) {
+            const double hSpdA = std::hypot(pv[0], pv[1]);
+            if (hSpdA < 0.20 && upZ > 0.88 && pz > 0.82 * hS && !tilted && floorFriction_ >= 0.40f) {
+                a.apaDur = 0.20f * std::max(1.0f, wS);
+                a.apaTimer = a.apaDur;
+                a.apaSide = (((a.id + static_cast<int>(simTime_)) & 1) != 0) ? 1.0f : -1.0f;
+            }
+            a.apaPending = false;
+        }
+    }
+
+    // Verified 60-second pure MuJoCo quiet-standing ankle+hip PD controller + otolith gravity-tilt bracing (FF2):
+    // Flat: adds Horak-Nashner sagittal hip+ankle strategy (eliminates post-getup slow tiptoe forward sway!).
+    // Tilted: exact bit-for-bit FF2 (holds FWD=10d, BACK=8d, LEFT=10d, RIGHT=10d upright).
+    if (a.behavior == AgentBehaviorState::STUMBLE && a.narrowPhase > 0 && !a.inGetup && !a.jumping) {
+        // Pure-physics 2-phase unilateral weight-shift -> single Froude-scaled lifted swing step -> IDLE_PD 50/50!
+        std::memset(rawAct, 0, sizeof(rawAct));
+        const float side = a.narrowSide;
+        const double* stPos = (side > 0.0f) ? lfPos : rfPos;
+        const double* swPos = (side > 0.0f) ? rfPos : lfPos;
+        const int stOff = (side > 0.0f) ? 26 : 19;
+        const int swOff = (side > 0.0f) ? 19 : 26;
+        const double dxSt = com[0] - stPos[0];
+        const double dySt = com[1] - stPos[1];
+        const double eF_st = (dxSt * ch + dySt * sh) * invH;
+        const double eL_st = (-dxSt * sh + dySt * ch) * invH;
+        const double dfxSw = swPos[0] - stPos[0];
+        const double dfySw = swPos[1] - stPos[1];
+        const double swFwdRel = (dfxSw * ch + dfySw * sh) * invH;
+        const double swLatRel = (-dfxSw * sh + dfySw * ch) * invH;
+        const double swVlat = a.narrowPrevSwLatValid ? ((swLatRel - a.narrowPrevSwLat) / kControlDt) : 0.0;
+        a.narrowPrevSwLat = static_cast<float>(swLatRel);
+        a.narrowPrevSwLatValid = true;
+        const double tgtLatRel = -side * 0.25 * static_cast<double>(wS) * invH;
+        const double swZ = swPos[2] * invH;
+        double avW_n[3];
+        QuatRotate(&pq[3], &pv[3], avW_n);
+        const float rollVel = static_cast<float>(avW_n[0] * ch + avW_n[1] * sh);
+        const float yawVel = static_cast<float>(avW_n[2]);
+        const float yawErr = WrapAngle(curBodyYaw - a.narrowYaw0);
+        const float hzHold = clampf(1.4f * yawErr + 0.30f * yawVel, -0.35f, 0.35f);
+        const float vF = static_cast<float>(vFwdN);
+        const float vL = static_cast<float>(vLatN);
+        const float pT = static_cast<float>(pTilt);
+        const float rT = static_cast<float>(rTilt);
+        const float abdVelY = static_cast<float>(pv[6 + 1]);
+        const float abdVelX = static_cast<float>(pv[6 + 2]);
+        const float chVelY  = static_cast<float>(pv[6 + 4]);
+        const float chVelX  = static_cast<float>(pv[6 + 5]);
+
+        a.narrowTimer += kControlDt;
+        if (a.narrowPhase == 1) {
+            const float r1 = std::min(1.0f, a.narrowTimer / 0.18f);
+            const float latB = std::max(1.0f, 1.0f / std::max(0.84f, wS));
+            const float errLraw = static_cast<float>(eL_st) - (-side * 0.042f);
+            const float errL = errLraw * r1;
+            const float errF = static_cast<float>(eF_st) - 0.024f;
+            const float xcomL_st = errLraw + vL / 3.16f;
+            const float xcomF_st = errF + vF / 3.16f;
+            const float span = static_cast<float>(std::hypot(footLat * invH, footFwd * invH));
+            const float stKn = clampf((0.20f + 1.15f * std::max(0.0f, span - 0.28f)) * r1 + 0.10f * (1.0f - r1), 0.20f, 0.76f);
+            const float stHy = -0.48f * stKn - 1.35f * errF - 0.40f * vF;
+            const float stAy = clampf(-0.32f * stKn + 12.0f * errF + 3.8f * vF, -0.75f, 0.75f);
+            const float stHx = clampf((2.7f * latB) * errL + 0.85f * vL - 0.85f * rT + 0.22f * rollVel, -0.55f, 0.55f);
+            const float stAx = clampf((-7.8f * latB) * errL - 2.6f * vL, -0.62f, 0.62f);
+            rawAct[stOff + 0] = stHy / kActScale[stOff + 0];
+            rawAct[stOff + 1] = stHx / kActScale[stOff + 1];
+            rawAct[stOff + 2] = hzHold / kActScale[stOff + 2];
+            rawAct[stOff + 3] = stKn / kActScale[stOff + 3];
+            rawAct[stOff + 4] = stAy / kActScale[stOff + 4];
+            rawAct[stOff + 5] = stAx / kActScale[stOff + 5];
+
+            const float pushU = clampf((-side * xcomL_st) / 0.16f, 0.0f, 1.0f) * r1;
+            const float swLegAng = clampf(static_cast<float>((swLatRel - eL_st + side * 0.10 * wS * invH) / 0.78), -0.62f, 0.62f);
+            const float swFwdAng = clampf(static_cast<float>((swFwdRel - eF_st) / 0.78), -0.42f, 0.42f);
+            const float swHx = clampf(swLegAng + (2.1f * latB) * errL * pushU, -0.68f, 0.68f);
+            const float swAx = clampf(-swLegAng - (3.8f * latB) * errL * pushU, -0.65f, 0.65f);
+            const float swHy = clampf(-swFwdAng - 0.55f * errF, -0.45f, 0.45f);
+            const float swAy = clampf(swFwdAng + 0.36f * pushU + 5.0f * errF, -0.45f, 0.65f);
+            rawAct[swOff + 0] = swHy / kActScale[swOff + 0];
+            rawAct[swOff + 1] = swHx / kActScale[swOff + 1];
+            rawAct[swOff + 2] = hzHold / kActScale[swOff + 2];
+            rawAct[swOff + 3] = 0.03f / kActScale[swOff + 3];
+            rawAct[swOff + 4] = swAy / kActScale[swOff + 4];
+            rawAct[swOff + 5] = swAx / kActScale[swOff + 5];
+
+            const float trLean = clampf(0.95f * errL, -0.18f, 0.18f);
+            rawAct[1] = (-0.95f * pT - 0.24f * abdVelY + 0.06f * stKn) / kActScale[1];
+            rawAct[2] = (-0.70f * rT - 0.18f * abdVelX + trLean) / kActScale[2];
+            rawAct[4] = (-0.65f * pT - 0.18f * chVelY) / kActScale[4];
+            rawAct[5] = (-0.50f * rT - 0.14f * chVelX + 0.65f * trLean) / kActScale[5];
+            rawAct[9] = 0.04f / kActScale[9]; rawAct[10] = -0.10f / kActScale[10]; rawAct[12] = -0.18f / kActScale[12];
+            rawAct[14] = 0.04f / kActScale[14]; rawAct[15] = 0.10f / kActScale[15]; rawAct[17] = -0.18f / kActScale[17];
+
+            const bool shiftedOk = (std::fabs(eL_st) < 0.105 && std::fabs(xcomL_st) < 0.060f &&
+                                    std::fabs(xcomF_st) < 0.075f && chestUpZ_cur > 0.945);
+            if (shiftedOk && a.narrowTimer >= 0.18f) {
+                a.narrowPhase = 2;
+                a.narrowTimer = 0.0f;
+                a.narrowSwHx0 = static_cast<float>(pq[7 + swOff + 1]);
+            } else if (a.narrowTimer >= 0.95f) {
+                // Never lift a loaded foot on timeout! Safely abort back to recoveryPolicy_.
+                a.narrowPhase = 0;
+                a.narrowTimer = 0.0f;
+                a.narrowCooldown = 1.6f;
+                a.narrowPrevSwLatValid = false;
+                a.hardImpact = true;
+                a.postGetup = true;
+                a.stumbleTimer = 0.30f;
+            }
+        } else {
+            // Phase 2: Froude-scaled lift-first crisp swing arc (t_sw = 0.29 * sqrt(hS)) -> safe IDLE_PD 50/50!
+            const float tSw = 0.29f * std::sqrt(std::max(0.5f, hS));
+            const float u = clampf(a.narrowTimer / tSw, 0.0f, 1.0f);
+            const float uArc = clampf(u / 0.86f, 0.0f, 1.0f);
+            const float liftBell = std::sin(kPi * uArc);
+            const float errL = static_cast<float>(eL_st) - (-side * (0.040f + 0.045f * std::max(0.0f, u - 0.50f) / 0.50f));
+            const float errF = static_cast<float>(eF_st) - 0.026f;
+            const float stKn = 0.06f + 0.22f * (1.0f - u);
+            const float stHy = -0.45f * stKn - 1.45f * errF - 0.42f * vF;
+            const float stAy = clampf(-0.22f * stKn + 12.5f * errF + 4.2f * vF, -0.80f, 0.80f);
+            const float stAx = clampf(-12.5f * errL - 4.2f * vL, -0.75f, 0.75f);
+            const float stHx = clampf(side * 0.14f + 2.6f * errL + 1.0f * vL - 1.5f * rT + 0.25f * rollVel, -0.50f, 0.50f);
+            rawAct[stOff + 0] = stHy / kActScale[stOff + 0];
+            rawAct[stOff + 1] = stHx / kActScale[stOff + 1];
+            rawAct[stOff + 2] = hzHold / kActScale[stOff + 2];
+            rawAct[stOff + 3] = stKn / kActScale[stOff + 3];
+            rawAct[stOff + 4] = stAy / kActScale[stOff + 4];
+            rawAct[stOff + 5] = stAx / kActScale[stOff + 5];
+
+            const float knAmp = 1.25f + 1.15f * std::max(0.0f, 1.0f - hS);
+            const float knSw = 0.06f + knAmp * liftBell;
+            const float stHyCur = static_cast<float>(pq[7 + stOff + 0]);
+            const float hySw = stHyCur - 0.58f * knAmp * liftBell + clampf(2.05f * static_cast<float>(swFwdRel), -0.55f, 0.55f);
+            const float latErr = static_cast<float>(swLatRel - tgtLatRel);
+            const float stHxCur = static_cast<float>(pq[7 + stOff + 1]);
+            const float outMin = clampf(0.088f + 0.36f * (1.0f - wS), 0.04f, 0.16f);
+            float hxTgt = clampf(stHxCur - side * (outMin + 0.015f) - 1.55f * latErr - 0.22f * static_cast<float>(swVlat), -0.45f, 0.45f);
+            if (side > 0.0f) hxTgt = std::min(hxTgt, -outMin);
+            else             hxTgt = std::max(hxTgt,  outMin);
+            // Lift-first: hold initial hip_x while clearing floor (u < 0.18), then smoothly adduct while airborne!
+            float adW = clampf((u - 0.18f) / 0.62f, 0.0f, 1.0f);
+            adW = adW * adW * (3.0f - 2.0f * adW);
+            const float hxSw = a.narrowSwHx0 + adW * (hxTgt - a.narrowSwHx0);
+            const float aySw = clampf(-0.34f * liftBell + (1.0f - liftBell) * (-0.04f), -0.55f, 0.45f);
+            rawAct[swOff + 0] = hySw / kActScale[swOff + 0];
+            rawAct[swOff + 1] = hxSw / kActScale[swOff + 1];
+            rawAct[swOff + 2] = 0.0f;
+            rawAct[swOff + 3] = knSw / kActScale[swOff + 3];
+            rawAct[swOff + 4] = aySw / kActScale[swOff + 4];
+            rawAct[swOff + 5] = (-0.5f * hxSw) / kActScale[swOff + 5];
+
+            const float trC = clampf(1.5f * errL + 0.5f * vL, -0.20f, 0.20f);
+            rawAct[1] = (-0.95f * pT - 0.24f * abdVelY) / kActScale[1];
+            rawAct[2] = (-0.75f * rT - 0.22f * abdVelX + trC) / kActScale[2];
+            rawAct[4] = (-0.65f * pT - 0.18f * chVelY) / kActScale[4];
+            rawAct[5] = (-0.50f * rT - 0.16f * chVelX + 0.6f * trC) / kActScale[5];
+            rawAct[9] = 0.04f / kActScale[9]; rawAct[10] = (-0.11f - 0.05f * liftBell) / kActScale[10]; rawAct[12] = -0.20f / kActScale[12];
+            rawAct[14] = 0.04f / kActScale[14]; rawAct[15] = (0.11f + 0.05f * liftBell) / kActScale[15]; rawAct[17] = -0.20f / kActScale[17];
+
+            if ((u >= 0.85f && swZ < 0.026) || a.narrowTimer >= (tSw + 0.08f)) {
+                a.narrowPhase = 0;
+                a.narrowTimer = 0.0f;
+                a.narrowCooldown = 1.2f;
+                a.narrowPrevSwLatValid = false;
+                const bool feetDone = (footLat <= 0.36 * latScale && footFwd <= 0.26 * hS);
+                if (chestUpZ_cur > 0.95 && upZ > 0.88 && feetDone && std::fabs(eFwdN) <= 0.11 && std::fabs(eLatN) <= 0.11) {
+                    a.hardImpact = false;
+                    a.postGetup = false;
+                    a.wideStanceHold = 0.0f;
+                    a.shufStreak = 0;
+                    a.shufEscalate = false;
+                    a.getupRetryCount = 0;
+                    a.behavior = AgentBehaviorState::IDLE_LOOK_AROUND;
+                    a.stateTimer = runMode_ ? 0.25f : (7.0f + NextRand01() * 5.0f);
+                    a.settleTimer = 1.4f;
+                    a.crouch = 0.28f;
+                    a.useSprintPolicy = (locoMode_ == 2 && sprintPolicy_.IsLoaded());
+                    a.useRunPolicy = (locoMode_ == 1 && runPolicy_.IsLoaded());
+                } else {
+                    a.hardImpact = true;
+                    a.postGetup = true;
+                    a.stumbleTimer = 0.22f;
+                }
+            }
+        }
+        for (int j = 0; j < 33; ++j) rawAct[j] = clampf(rawAct[j], -1.0f, 1.0f);
+    } else if (a.apaTimer > 0.0f && !a.inGetup && !a.jumping && a.behavior != AgentBehaviorState::STUMBLE) {
+        // Pure-physics Anticipatory Postural Adjustment (APA) for natural Gait Initiation:
+        // Shifts COM posterolaterally onto stance leg + unlocks swing knee before handing cleanly to ampPolicy_!
+        std::memset(rawAct, 0, sizeof(rawAct));
+        const float u = clampf((a.apaDur - a.apaTimer) / std::max(0.05f, a.apaDur), 0.0f, 1.0f);
+        const float wBoost = (wS > 1.05f) ? std::max(1.0f, wS * 1.15f) : 1.0f;
+        const float eF_t = 0.078f * u;
+        const float eL_t = a.apaSide * 0.095f * wBoost * u;
+        const float errF = static_cast<float>(eFwdN) - eF_t;
+        const float errL = static_cast<float>(eLatN) - eL_t;
+        const float vF = static_cast<float>(vFwdN);
+        const float vL = static_cast<float>(vLatN);
+        const float pT = static_cast<float>(pTilt);
+        const float rT = static_cast<float>(rTilt);
+        const float abdVelY = static_cast<float>(pv[6 + 1]);
+        const float abdVelX = static_cast<float>(pv[6 + 2]);
+        const float chVelY  = static_cast<float>(pv[6 + 4]);
+        const float chVelX  = static_cast<float>(pv[6 + 5]);
+        rawAct[1] = (-0.55f * pT - 0.16f * abdVelY + 0.04f * u) / kActScale[1];
+        rawAct[2] = (-0.45f * rT - 0.16f * abdVelX) / kActScale[2];
+        rawAct[4] = (-0.35f * pT - 0.12f * chVelY + 0.03f * u) / kActScale[4];
+        rawAct[5] = (-0.35f * rT - 0.12f * chVelX) / kActScale[5];
+        if (std::fabs(a.orientHeadYaw) > 0.02f) {
+            rawAct[6] = a.orientHeadYaw / kActScale[6];
+            rawAct[3] = trunkLeadYaw / kActScale[3];
+            rawAct[0] = abdLeadYaw / kActScale[0];
+        }
+        rawAct[9]  = ( 0.04f + 0.06f * a.apaSide * u) / kActScale[9];
+        rawAct[10] = -0.08f / kActScale[10];
+        rawAct[12] = -0.18f / kActScale[12];
+        rawAct[14] = ( 0.04f - 0.06f * a.apaSide * u) / kActScale[14];
+        rawAct[15] =  0.08f / kActScale[15];
+        rawAct[17] = -0.18f / kActScale[17];
+        const float ankY = clampf(10.5f * errF + 3.4f * vF, -0.75f, 0.75f);
+        const float ankX = clampf((-7.8f * wBoost) * errL - 2.4f * vL, -0.65f, 0.65f);
+        const float hipX = clampf((2.5f * wBoost) * errL + 0.9f * vL, -0.40f, 0.40f);
+        const int swOff = (a.apaSide > 0.0f) ? 19 : 26;
+        const int stOff = (a.apaSide > 0.0f) ? 26 : 19;
+        const float knSw = 0.04f + 0.30f * u;
+        const float knSt = 0.04f + 0.08f * u;
+        rawAct[stOff + 0] = (-0.02f - 0.06f * u) / kActScale[stOff + 0];
+        rawAct[stOff + 1] = (((stOff == 26) ? 0.015f : -0.015f) + hipX) / kActScale[stOff + 1];
+        rawAct[stOff + 3] = knSt / kActScale[stOff + 3];
+        rawAct[stOff + 4] = ankY / kActScale[stOff + 4];
+        rawAct[stOff + 5] = ankX / kActScale[stOff + 5];
+        rawAct[swOff + 0] = (-0.02f - 0.18f * u) / kActScale[swOff + 0];
+        rawAct[swOff + 1] = (((swOff == 26) ? 0.015f : -0.015f) + hipX) / kActScale[swOff + 1];
+        rawAct[swOff + 3] = knSw / kActScale[swOff + 3];
+        rawAct[swOff + 4] = (ankY - 0.14f * u) / kActScale[swOff + 4];
+        rawAct[swOff + 5] = ankX / kActScale[swOff + 5];
+        for (int j = 0; j < 33; ++j) rawAct[j] = clampf(rawAct[j], -1.0f, 1.0f);
+        a.apaTimer = std::max(0.0f, a.apaTimer - kControlDt);
+        if (a.apaTimer <= 0.0f) {
+            a.walkRamp = 0.35f; // seamless momentum handoff to ampPolicy_!
+        }
+    } else if (a.behavior == AgentBehaviorState::IDLE_LOOK_AROUND && !a.inGetup && !a.jumping && upZ > 0.74 && pz > (tilted ? 0.68 : 0.72) * hS) {
         const float br = std::sin(a.breathPhase);
         const float sw = std::sin(a.breathPhase * 0.45f + a.id);
         std::memset(rawAct, 0, sizeof(rawAct));
@@ -1557,16 +1918,21 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
         const float yawHead  = a.orientActive ? a.orientHeadYaw : (a.lookYawSmooth * 0.78f);
         const float yawChest = a.orientActive ? trunkLeadYaw    : (a.lookYawSmooth * 0.22f);
         const float yawAbd   = a.orientActive ? abdLeadYaw      : (a.lookYawSmooth * 0.12f);
+        // Horak & Nashner (1986) sagittal hip strategy on flat ground (strictly 0 when tilted -> bit-for-bit FF2!)
+        const double xcomF_idle = eFwdN + vFwdN / 3.16;
+        const float hipStrat = (!tilted && std::fabs(xcomF_idle) > 0.02)
+                                   ? clampf(static_cast<float>(1.35 * (std::fabs(xcomF_idle) - 0.02) * ((xcomF_idle > 0.0) ? 1.0 : -1.0)), -0.22f, 0.22f)
+                                   : 0.0f;
         // Joint angular velocities for derivative damping on abdomen_y/x & chest_y/x (pv[6+0..5])
         const float abdVelY = static_cast<float>(pv[6 + 1]);
         const float abdVelX = static_cast<float>(pv[6 + 2]);
         const float chVelY  = static_cast<float>(pv[6 + 4]);
         const float chVelX  = static_cast<float>(pv[6 + 5]);
         rawAct[0] = yawAbd / kActScale[0];                                                                                                      // abdomen_z
-        rawAct[1] = (0.006f * br - 0.70f * gF - (tilted ? 0.60f : 0.55f) * static_cast<float>(pTilt) - (tilted ? 0.20f : 0.16f) * abdVelY) / kActScale[1]; // damped abdomen_y
+        rawAct[1] = (0.006f * br - 0.70f * gF - (tilted ? 0.60f : 0.55f) * static_cast<float>(pTilt) - (tilted ? 0.20f : 0.16f) * abdVelY - 0.30f * hipStrat) / kActScale[1]; // damped abdomen_y
         rawAct[2] = (0.004f * sw + 0.70f * gL - (tilted ? 0.55f : 0.45f) * static_cast<float>(rTilt) - (tilted ? 0.20f : 0.16f) * abdVelX) / kActScale[2]; // damped abdomen_x
         rawAct[3] = yawChest / kActScale[3];                                                                                                    // chest_z
-        rawAct[4] = (0.006f * br - 0.56f * gF - (tilted ? 0.42f : 0.35f) * static_cast<float>(pTilt) - (tilted ? 0.15f : 0.12f) * chVelY) / kActScale[4];  // damped chest_y
+        rawAct[4] = (0.006f * br - 0.56f * gF - (tilted ? 0.42f : 0.35f) * static_cast<float>(pTilt) - (tilted ? 0.15f : 0.12f) * chVelY - 0.25f * hipStrat) / kActScale[4];  // damped chest_y
         rawAct[5] = ( 0.56f * gL - (tilted ? 0.42f : 0.35f) * static_cast<float>(rTilt) - (tilted ? 0.15f : 0.12f) * chVelX) / kActScale[5];                // damped chest_x
         rawAct[6] = yawHead / kActScale[6];                                                                                                     // neck_z (look / orient!)
         rawAct[7] = (a.lookPitchSmooth) / kActScale[7];                                                                                         // neck_y
@@ -1584,13 +1950,14 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
                                     hSpdIdle * 1.5f + std::max(0.0f, a.settleTimer / 1.4f) * 0.6f + 2.6f * gMag, 0.0f, 1.0f);
         a.crouch += ((tilted ? 0.80f : 0.50f) * instab - a.crouch) * (tilted ? 0.12f : 0.08f);
         const float kneeTgt = 0.04f + (tilted ? 0.46f : 0.32f) * a.crouch;
-        const float hipTgt  = -0.02f - (tilted ? 0.24f : 0.18f) * a.crouch + 1.20f * gF;
-        const float ankComp = -(tilted ? 0.22f : 0.14f) * a.crouch + 8.0f * gF;
-        // Shoulder-width upright legs + damped ankle + lateral hip strategy! (height-normalized!)
+        const float hipTgt  = -0.02f - (tilted ? 0.24f : 0.18f) * a.crouch + 1.20f * gF - hipStrat;
+        const float fwdFade = tilted ? 1.0f : clampf(1.0f - std::max(0.0f, static_cast<float>(xcomF_idle)) / 0.05f, 0.0f, 1.0f);
+        const float ankComp = -(tilted ? 0.22f : (0.14f * fwdFade)) * a.crouch + 8.0f * gF;
+        // Shoulder-width upright legs + damped ankle + sagittal/lateral hip strategy! (height-normalized!)
         const float ankYLim = tilted ? 1.10f : 0.75f;
         const float ankXLim = tilted ? 0.85f : 0.60f;
         const float hipXLim = tilted ? 0.50f : 0.35f;
-        const float ankY = clampf(static_cast<float>((tilted ? 12.0 : 9.0) * eFwdN + (tilted ? 3.5 : 3.0) * vFwdN) + ankComp, -ankYLim, ankYLim);
+        const float ankY = clampf(static_cast<float>((tilted ? 12.0 : 10.5) * eFwdN + (tilted ? 3.5 : 3.6) * vFwdN) + ankComp, -ankYLim, ankYLim);
         const float ankX = clampf(static_cast<float>((tilted ? -8.5 : -6.0) * eLatN - (tilted ? 2.6 : 2.2) * vLatN) - 6.0f * gL, -ankXLim, ankXLim);
         const float hipX = clampf(static_cast<float>((tilted ? 2.8 : 2.0) * eLatN + (tilted ? 1.1 : 0.9) * vLatN) + 2.2f * gL, -hipXLim, hipXLim);
         rawAct[19] = hipTgt / kActScale[19]; rawAct[26] = hipTgt / kActScale[26];                     // hips (soft bend -> straight)
@@ -1667,7 +2034,7 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
         // Always decelerate cleanly to 0.0 m/s during STUMBLE/stop so agents return
         // to IDLE_LOOK_AROUND promptly instead of cruising non-stop!
         float cmdSpd = tgtSpd;
-        if (a.behavior == AgentBehaviorState::STUMBLE && !a.inGetup) {
+        if (a.behavior == AgentBehaviorState::STUMBLE && !a.inGetup && a.narrowPhase == 0) {
             if (a.sprintDecelTimer > 0.0f && !a.hardImpact && !a.postGetup) {
                 a.sprintDecelTimer = std::max(0.0f, a.sprintDecelTimer - kControlDt);
                 cmdSpd = 2.0f * hS;
@@ -1675,12 +2042,17 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
                     a.useSprintPolicy = false;
                     a.useRunPolicy = false;
                 }
+            } else if (a.jogDecelTimer > 0.0f && !a.hardImpact && !a.postGetup) {
+                a.jogDecelTimer = std::max(0.0f, a.jogDecelTimer - kControlDt);
+                cmdSpd = 1.25f * hS;
+                if (a.jogDecelTimer <= 0.0f) {
+                    a.useRunPolicy = false;
+                }
             } else {
                 cmdSpd = 0.0f;
             }
         } else if (!a.useSprintPolicy && !a.useRunPolicy && !a.inGetup && tgtSpd > 0.0f) {
-            // W6 pivot-then-walk-straight controller (v2.8.0: walk_r12_upright, gain=1.50/thr=0.38, 6/6 arrivals!)
-            // Uses direct body-yaw error + velocity blending (eliminates target-orbiting loop!).
+            // W6 pivot-then-walk-straight controller + Planned Gait Termination (PGT) approach decel!
             const float distToGoal = std::hypot(goalX - curX, goalY - curY);
             if (distToGoal > 0.25f) {
                 const float errB = WrapAngle(rawDesiredYaw - curBodyYaw);
@@ -1703,9 +2075,11 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
                     const float maxW = a.gatherActive ? 1.35f : 1.15f;
                     const float turnFrac = clampf((std::fabs(errB) - 0.25f) / 0.40f, 0.0f, 1.0f);
                     const float turnCap = maxW + (0.85f - maxW) * turnFrac;
-                    const float spdT = std::min(turnCap, clampf(distToGoal * 1.15f, 0.75f, maxW) *
+                    // PGT approach decel in final 1.15m eases momentum smoothly into 1-2 step stop!
+                    const float pgtFloor = (distToGoal < 1.15f) ? 0.62f : 0.75f;
+                    const float spdT = std::min(turnCap, clampf(distToGoal * 1.05f, pgtFloor, maxW) *
                                                          std::max(0.45f, std::cos(std::min(1.2f, std::fabs(errB)))));
-                    cmdSpd = 0.75f + (spdT - 0.75f) * a.walkRamp;
+                    cmdSpd = pgtFloor + (spdT - pgtFloor) * a.walkRamp;
                 }
                 if (a.orientActive && a.orientTimer < 0.28f) {
                     cmdSpd *= a.orientSpeedRamp; // brief gaze->head lead before stepping off!
@@ -1713,7 +2087,7 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
             }
         } else if ((a.useRunPolicy || a.useSprintPolicy) && !a.inGetup && tgtSpd > 0.0f &&
                    a.behavior == AgentBehaviorState::MOVE_TO_USER_TARGET) {
-            // Direct body-yaw bearing + velocity blend for JOG & SPR target/GATH pursuit (v2.8.0: 6/6 straight arrival!)
+            // Direct body-yaw bearing + velocity blend + PGT approach decel for JOG & SPR target/GATH pursuit!
             const float distToGoal = std::hypot(goalX - curX, goalY - curY);
             if (distToGoal > 0.30f) {
                 const float errB = WrapAngle(rawDesiredYaw - curBodyYaw);
@@ -1723,7 +2097,10 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
                 const float gain = a.useSprintPolicy ? 1.10f : 1.15f;
                 dyaw = clampf(WrapAngle(rawDesiredYaw - effYaw) * gain, -1.55f, 1.55f);
                 const float cosFloor = a.useSprintPolicy ? 0.45f : 0.50f;
-                cmdSpd = tgtSpd * std::max(cosFloor, std::cos(std::min(1.2f, std::fabs(errB))));
+                const float pgtScale = a.useSprintPolicy
+                                           ? clampf(distToGoal / 2.20f, 0.52f, 1.0f)
+                                           : clampf(distToGoal / 1.55f, 0.55f, 1.0f);
+                cmdSpd = tgtSpd * pgtScale * std::max(cosFloor, std::cos(std::min(1.2f, std::fabs(errB))));
             }
         }
         obs[k++] = static_cast<float>(std::cos(dyaw));
@@ -1751,6 +2128,8 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
             recoveryPolicy_.Forward(obs, rawAct);
         } else if (a.behavior == AgentBehaviorState::STUMBLE && !a.inGetup && a.sprintDecelTimer > 0.0f && a.useSprintPolicy && sprintPolicy_.IsLoaded()) {
             sprintPolicy_.Forward(obs, rawAct);
+        } else if (a.behavior == AgentBehaviorState::STUMBLE && !a.inGetup && a.jogDecelTimer > 0.0f && a.useRunPolicy && runPolicy_.IsLoaded()) {
+            runPolicy_.Forward(obs, rawAct);
         } else if (a.behavior == AgentBehaviorState::STUMBLE && !a.inGetup && stopPolicy_.IsLoaded()) {
             stopPolicy_.Forward(obs, rawAct);
         } else if (a.useSprintPolicy && sprintPolicy_.IsLoaded()) {
@@ -1766,12 +2145,11 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
             rawAct[3] = clampf(rawAct[3] + trunkLeadYaw / kActScale[3], -1.0f, 1.0f);      // chest_z
             rawAct[0] = clampf(rawAct[0] + abdLeadYaw / kActScale[0], -1.0f, 1.0f);        // abdomen_z
         }
-        // Pure-physics vestibular/spinal arm counterbalance reflex during STUMBLE/recovery:
-        // Drives real forcelimited MuJoCo <position> shoulder/elbow actuators (zero external force,
-        // zero animation, strictly zero contribution when calmly standing or walking).
-        // Verified zero-regression across 6 body archetypes (IMP 24/24, REC 23/24, 40/40 hard kicks,
-        // dir 0.00->1.00, pk_fr -45..-54%, 3-var FSM50: calm=50/0, crisp=50/0, subdued=46/4).
-        if (a.behavior == AgentBehaviorState::STUMBLE && !a.inGetup) {
+        // Pure-physics vestibular/spinal arm counterbalance reflex during GENUINE STUMBLE/recovery:
+        // Strictly suppressed during calm voluntary gait termination (!hardImpact && !postGetup && tilt <= 0.22)!
+        const float tiltArm = static_cast<float>(std::hypot(pTilt, rTilt));
+        if (a.behavior == AgentBehaviorState::STUMBLE && !a.inGetup &&
+            (a.hardImpact || a.postGetup || tiltArm > 0.22f)) {
             const float hSpdN = static_cast<float>(std::hypot(vFwdN, vLatN));
             const float tilt = static_cast<float>(std::hypot(pTilt, rTilt));
             const float wF = static_cast<float>(ch * avW[0] + sh * avW[1]);
@@ -1845,7 +2223,12 @@ void MuJoCoSimulationCore::Step(float fixedDt) {
         // Use faster washout (0.35) during quiet upright standing so residual stepping torques clear immediately!
         for (auto& a : agents_) {
             if (!a.active) continue;
-            const float alpha = (a.behavior == AgentBehaviorState::IDLE_LOOK_AROUND && !a.inGetup) ? 0.35f : kMuscleAlpha;
+            float alpha = kMuscleAlpha;
+            if (!a.inGetup && !a.jumping) {
+                if (a.behavior == AgentBehaviorState::STUMBLE && a.narrowPhase == 2) alpha = 0.44f;
+                else if (a.behavior == AgentBehaviorState::STUMBLE && a.narrowPhase == 1) alpha = 0.26f;
+                else if (a.behavior == AgentBehaviorState::IDLE_LOOK_AROUND || a.apaTimer > 0.0f) alpha = 0.35f;
+            }
             for (int j = 0; j < 33; ++j) {
                 a.filtAct[j] += alpha * (a.prevAct[j] - a.filtAct[j]);
                 d_->ctrl[a.actAdr + j] = a.filtAct[j] * kActScale[j];
@@ -1884,12 +2267,15 @@ void MuJoCoSimulationCore::Step(float fixedDt) {
                     a.behavior = AgentBehaviorState::STUMBLE;
                     a.hardImpact = false;
                     a.wideStanceHold = 0.0f;
+                    a.apaPending = false;
+                    a.apaTimer = 0.0f;
                     a.sprintDecelTimer = a.useSprintPolicy ? 0.50f : 0.0f;
-                    a.stumbleTimer = a.useSprintPolicy ? 0.78f : 0.25f;
+                    a.jogDecelTimer = (!a.useSprintPolicy && a.useRunPolicy) ? 0.14f : 0.0f;
+                    a.stumbleTimer = a.useSprintPolicy ? 0.78f : (a.jogDecelTimer > 0.0f ? 0.35f : 0.25f);
                     a.stateTimer = 5.5f + NextRand01() * 4.5f;
                     a.settleTimer = 1.6f;
                     a.orientActive = false;
-                    a.useRunPolicy = false;
+                    if (a.jogDecelTimer <= 0.0f) a.useRunPolicy = false;
                     if (a.sprintDecelTimer <= 0.0f) a.useSprintPolicy = false;
                 }
                 break;

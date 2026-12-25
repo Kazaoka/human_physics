@@ -78,8 +78,23 @@ private:
         bool useSprintPolicy = false;
         float runRampTimer = 0.0f;
         float hardImpactTimer = 0.0f;
-        float wideStanceHold = 0.0f;  // hands off frozen wide-stance STUMBLE -> recoveryPolicy_!
+        float wideStanceHold = 0.0f;  // hands off frozen wide-stance STUMBLE -> single-step narrow / recoveryPolicy_!
         float sprintDecelTimer = 0.0f; // 0.50s gradual 2.0*hS decel before stopPolicy_ when leaving SPRINT
+        float jogDecelTimer = 0.0f;    // 0.14s gradual 1.25*hS decel before stopPolicy_ when leaving JOG
+        // Pure-physics unilateral weight-shift -> single lifted swing step wide->narrow controller
+        int narrowPhase = 0;           // 0=off, 1=unilateral weight shift, 2=Froude-scaled lifted swing step
+        float narrowTimer = 0.0f;
+        float narrowSide = 1.0f;       // +1=L stance/R swing, -1=R stance/L swing
+        float narrowYaw0 = 0.0f;
+        float narrowSwHx0 = 0.0f;      // captured swing hip_x on Phase 1->2 entry for lift-first arc
+        float narrowCooldown = 0.0f;   // cooldown after getup/abort/finish to prevent oscillation
+        float narrowPrevSwLat = 0.0f;
+        bool narrowPrevSwLatValid = false;
+        // Pure-physics Anticipatory Postural Adjustment (APA) for natural Gait Initiation (0.20s * max(1, wS))
+        bool apaPending = false;
+        float apaTimer = 0.0f;
+        float apaDur = 0.20f;
+        float apaSide = 1.0f;
         AgentBehaviorState behavior = AgentBehaviorState::IDLE_LOOK_AROUND;
         float stateTimer = 4.5f;
         float stumbleTimer = 0.0f;
