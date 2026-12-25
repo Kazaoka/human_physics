@@ -1,6 +1,6 @@
 # PHC Motion Sim & PHYSHUMAN — 引き継ぎドキュメント（PHC_HANDOVER.md）
 
-最終更新: **2026-12-25** / **`PHYSHUMAN v2.11.0` (`versionCode=56`) CPU/GPU 最適化（NEON 8-wide・ゼロアロケーション・描画バッチ化・HDR早期リターン）＋ `Stocky` ジャンプ2段跳び解消（Pixel 9a 未接続）**
+最終更新: **2026-12-25** / **`PHYSHUMAN v2.11.1` (`versionCode=57`) `XMAS` 長時間実行時の雪消失修正（正方向 `double` モジュロラップ）（Pixel 9a 未接続）**
 
 ---
 
@@ -13,13 +13,15 @@
 
 ---
 
-## 2. 現行リリース状態（`PHYSHUMAN v2.11.0`）
+## 2. 現行リリース状態（`PHYSHUMAN v2.11.1`）
 
-- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`21,404,681 bytes`, `20.41 MB`, `versionCode=56`, `versionName=2.11.0`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, `-O3 -flto=thin -fno-math-errno -ffp-contract=fast -fvisibility=hidden`, v3 署名 OK, `zipalign -c -P 16 4` OK, `resources.arsc` `ZIP_STORED(0)`, `lib*.so` `ZIP_DEFLATED(8)`, `SIGNED ENTRIES=40`, `MISSING_VS_V2100=NONE`, `ADDED=[]`, `BAK_LEAK=0`, `libhuman_physics_demo.so` SHA-256 `6fd1c639190a19fb`, `1,111,088 B` stripped (`-8,976 B` vs `v2.10.0`), `ANativeActivity_onCreate` export 確認済）
-- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`（`24,383 bytes`）
-- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`（`PHYSHUMAN.apk` `21,404,681 B` / `index.html` `24,383 B` ともにリモートバイト数一致 `match=True` 確認済み）
-- **実機テスト状態**: Pixel 9a 未接続のため `v2.3.0`〜`v2.11.0` の実機目視・FPS/発熱計測は未実施（`v2.2.0` までの発熱低減＆60 FPS は確認済み）。
-- **v2.11.0 主な更新点（CPU/GPU 最適化 ＆ `Stocky` ジャンプ2段跳び解消）**:
+- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`21,404,681 bytes`, `20.41 MB`, `versionCode=57`, `versionName=2.11.1`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, `-O3 -flto=thin -fno-math-errno -ffp-contract=fast -fvisibility=hidden`, v3 署名 OK, `zipalign -c -P 16 4` OK, `resources.arsc` `ZIP_STORED(0)`, `lib*.so` `ZIP_DEFLATED(8)`, `SIGNED ENTRIES=40`, `MISSING_VS_V2110=NONE`, `ADDED=[]`, `BAK_LEAK=0`, `libhuman_physics_demo.so` SHA-256 `35382716ab075e89`, `1,111,160 B` stripped, `ANativeActivity_onCreate` export 確認済）
+- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`（`24,915 bytes`）
+- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`（`PHYSHUMAN.apk` `21,404,681 B` / `index.html` `24,915 B` ともにリモートバイト数一致 `match=True` 確認済み）
+- **実機テスト状態**: Pixel 9a 未接続のため `v2.3.0`〜`v2.11.1` の実機目視・FPS/発熱計測は未実施（`v2.2.0` までの発熱低減＆60 FPS は確認済み）。
+- **v2.11.1 主な更新点**:
+  - `VulkanRenderer.cpp:1565`: 雪の Y 座標計算 `std::fmod(sd.ry - simT * sd.spd + 700.0f, 7.0f)` が 10.6〜21.2 分で負になり床下に消えていた不具合を、`double` 演算＋正方向ラップ（`wy < 0.0` 時に `+7.0`）へ修正（`0..1e9 s` で `sy ∈ [0.15, 7.15)` 確認済）。
+- **v2.11.0 主な更新点（継承・CPU/GPU 最適化 ＆ `Stocky` ジャンプ2段跳び解消）**:
   - **CPU / 推論最適化**:
     - `MlpPolicy.cpp`: NEON 4-wide 観測正規化、8-wide アンロール `Linear4`＋レジスタ完結 `vpaddq_f32` 水平加算（スタックスピル削除）、2段ニュートン法 `SiLUNeon` 逆数近似（`vrecpeq_f32`＋2×`vrecpsq_f32`）。
     - `CMakeLists.txt`: Release へ `-ffp-contract=fast -fvisibility=hidden` を追加（`ANativeActivity_onCreate` 維持、`.so` `-8,976 B`）。

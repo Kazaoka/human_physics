@@ -1562,7 +1562,9 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
                 const SnowSeed& sd = snowSeeds_[i];
                 const float sx = wrapPos(sd.rx + std::sin(simT * 0.7f + sd.phase) * 0.45f, tgt.x, 14.0f);
                 const float sz = wrapPos(sd.rz + std::cos(simT * 0.6f + sd.phase * 1.3f) * 0.45f, tgt.z, 14.0f);
-                const float sy = 0.15f + std::fmod(sd.ry - simT * sd.spd + 700.0f, 7.0f);
+                double wy = std::fmod(static_cast<double>(sd.ry) - snap.simTimeSeconds * static_cast<double>(sd.spd), 7.0);
+                if (wy < 0.0) wy += 7.0;
+                const float sy = 0.15f + static_cast<float>(wy);
                 const float szFlake = sd.sz * xb;
                 const float spin = simT * sd.spinRate + sd.phase;
                 const float cs = std::cos(spin), sn = std::sin(spin);
