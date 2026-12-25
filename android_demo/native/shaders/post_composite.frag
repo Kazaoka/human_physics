@@ -65,7 +65,8 @@ void main() {
     float vig = 1.0 - 0.25 * dot(uv - 0.5, uv - 0.5) * 2.2;
     col *= clamp(vig, 0.72, 1.0);
     if (pc.slowMo > 0.01) {
-        float edge = clamp(length(uv - 0.5) * 1.6, 0.0, 1.0);
+        vec2 sd = uv - 0.5;
+        float edge = clamp(dot(sd, sd) * 2.6, 0.0, 1.0);
         col = mix(col, col * vec3(0.75, 0.96, 1.15), edge * 0.45 * pc.slowMo);
     }
 

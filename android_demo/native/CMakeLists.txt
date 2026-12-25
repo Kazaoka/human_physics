@@ -96,7 +96,7 @@ target_compile_definitions(human_physics_demo PRIVATE
 )
 
 target_compile_options(human_physics_demo PRIVATE
-    $<$<CONFIG:Release>:-O3 -flto=thin -fno-math-errno>
+    $<$<CONFIG:Release>:-O3 -flto=thin -fno-math-errno -ffp-contract=fast -fvisibility=hidden>
 )
 
 # Force export ANativeActivity_onCreate

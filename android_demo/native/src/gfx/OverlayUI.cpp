@@ -98,6 +98,8 @@ bool OverlayUI::Init(VulkanContext& ctx, VkRenderPass swapchainRenderPass) {
     vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpci, nullptr, &pipeline_);
     vkDestroyShaderModule(dev, vMod, nullptr);
     vkDestroyShaderModule(dev, fMod, nullptr);
+    cacheValid_ = false;
+    cachedVertCount_ = 0;
     return true;
 }
 
@@ -107,6 +109,8 @@ void OverlayUI::Shutdown(VulkanContext& ctx) {
     if (pipeline_) { vkDestroyPipeline(dev, pipeline_, nullptr); pipeline_ = VK_NULL_HANDLE; }
     if (layout_) { vkDestroyPipelineLayout(dev, layout_, nullptr); layout_ = VK_NULL_HANDLE; }
     ctx.DestroyBuffer(vb_);
+    cacheValid_ = false;
+    cachedVertCount_ = 0;
 }
 
 void OverlayUI::PushQuad(float x0, float y0, float x1, float y1, float r, float g, float b, float a) {
@@ -127,9 +131,26 @@ void OverlayUI::PushBorder(const UIButtonRect& rc, float t, float r, float g, fl
 }
 
 void OverlayUI::BuildAndDraw(VkCommandBuffer cmd, const InputHandler& input, const OverlayState& st) {
-    verts_.clear();
-
     const bool portrait = input.IsPortrait();
+    const bool dirty = !cacheValid_ ||
+        portrait != cachedPortrait_ ||
+        st.agentCount != cachedState_.agentCount ||
+        st.runOn != cachedState_.runOn ||
+        st.locoMode != cachedState_.locoMode ||
+        st.xrayOn != cachedState_.xrayOn ||
+        st.xmasOn != cachedState_.xmasOn ||
+        st.iceOn != cachedState_.iceOn ||
+        st.tiltOn != cachedState_.tiltOn ||
+        st.slowMoOn != cachedState_.slowMoOn;
+    if (!dirty) {
+        if (cachedVertCount_ == 0) return;
+        const VkDeviceSize off = 0;
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+        vkCmdBindVertexBuffers(cmd, 0, 1, &vb_.buffer, &off);
+        vkCmdDraw(cmd, cachedVertCount_, 1, 0, 0);
+        return;
+    }
+    verts_.clear();
     const float borderT = portrait ? 0.0022f : 0.0038f;
 
     auto drawBtn = [&](const UIButtonRect& rc, bool active, float ar, float ag, float ab) {
@@ -280,13 +301,17 @@ void OverlayUI::BuildAndDraw(VkCommandBuffer cmd, const InputHandler& input, con
     PushQuad(0.5f - rw, 0.499f, 0.5f + rw, 0.501f, 0.85f, 0.95f, 1.0f, 0.42f);
     PushQuad(0.499f, 0.5f - rh, 0.501f, 0.5f + rh, 0.85f, 0.95f, 1.0f, 0.42f);
 
-    if (verts_.empty()) return;
-    std::memcpy(vb_.mapped, verts_.data(), verts_.size() * sizeof(UIVertex));
+    cachedVertCount_ = static_cast<uint32_t>(verts_.size());
+    cachedPortrait_ = portrait;
+    cachedState_ = st;
+    cacheValid_ = true;
+    if (cachedVertCount_ == 0) return;
+    std::memcpy(vb_.mapped, verts_.data(), cachedVertCount_ * sizeof(UIVertex));
 
     const VkDeviceSize off = 0;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
     vkCmdBindVertexBuffers(cmd, 0, 1, &vb_.buffer, &off);
-    vkCmdDraw(cmd, static_cast<uint32_t>(verts_.size()), 1, 0, 0);
+    vkCmdDraw(cmd, cachedVertCount_, 1, 0, 0);
 }
 
 } // namespace hpd

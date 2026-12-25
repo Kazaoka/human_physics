@@ -1,6 +1,6 @@
 # PHC Motion Sim & PHYSHUMAN — 引き継ぎドキュメント（PHC_HANDOVER.md）
 
-最終更新: **2026-12-25** / **`PHYSHUMAN v2.10.0` (`versionCode=55`) 倒れた人を跳び越える純粋物理ジャンプ（`jump_policy.bin`）＋ 6歩以上の `<=30cm` トコトコ歩き根本修正完了（Pixel 9a 未接続）**
+最終更新: **2026-12-25** / **`PHYSHUMAN v2.11.0` (`versionCode=56`) CPU/GPU 最適化（NEON 8-wide・ゼロアロケーション・描画バッチ化・HDR早期リターン）＋ `Stocky` ジャンプ2段跳び解消（Pixel 9a 未接続）**
 
 ---
 
@@ -13,13 +13,26 @@
 
 ---
 
-## 2. 現行リリース状態（`PHYSHUMAN v2.10.0`）
+## 2. 現行リリース状態（`PHYSHUMAN v2.11.0`）
 
-- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`21,408,777 bytes`, `20.42 MB`, `versionCode=55`, `versionName=2.10.0`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, `-O3 -flto=thin -fno-math-errno`, v3 署名 OK, `zipalign -c -P 16 4` OK, `resources.arsc` `ZIP_STORED(0)`, `lib*.so` `ZIP_DEFLATED(8)`, `SIGNED ENTRIES=40`, `MISSING_VS_V290=NONE`, `ADDED=['assets/policies/jump_policy.bin']`, `BAK_LEAK=0`, `libhuman_physics_demo.so` SHA-256 `6e9b988cae796e03`, `1,120,064 B` stripped）
-- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`（`21,753 bytes`）
-- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`（`PHYSHUMAN.apk` `21,408,777 B` / `index.html` `21,753 B` ともにリモートバイト数一致 `match=True` 確認済み）
-- **実機テスト状態**: Pixel 9a 未接続のため `v2.3.0`〜`v2.10.0` の実機目視・起動確認は未実施（`v2.2.0` までの発熱低減＆60 FPS は確認済み）。
-- **v2.10.0 主な更新点（純粋物理ジャンプ `jump_policy.bin` ＆ 6歩以上の `<=30cm` 小股歩き解消）**:
+- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`21,404,681 bytes`, `20.41 MB`, `versionCode=56`, `versionName=2.11.0`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, `-O3 -flto=thin -fno-math-errno -ffp-contract=fast -fvisibility=hidden`, v3 署名 OK, `zipalign -c -P 16 4` OK, `resources.arsc` `ZIP_STORED(0)`, `lib*.so` `ZIP_DEFLATED(8)`, `SIGNED ENTRIES=40`, `MISSING_VS_V2100=NONE`, `ADDED=[]`, `BAK_LEAK=0`, `libhuman_physics_demo.so` SHA-256 `6fd1c639190a19fb`, `1,111,088 B` stripped (`-8,976 B` vs `v2.10.0`), `ANativeActivity_onCreate` export 確認済）
+- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`（`24,383 bytes`）
+- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`（`PHYSHUMAN.apk` `21,404,681 B` / `index.html` `24,383 B` ともにリモートバイト数一致 `match=True` 確認済み）
+- **実機テスト状態**: Pixel 9a 未接続のため `v2.3.0`〜`v2.11.0` の実機目視・FPS/発熱計測は未実施（`v2.2.0` までの発熱低減＆60 FPS は確認済み）。
+- **v2.11.0 主な更新点（CPU/GPU 最適化 ＆ `Stocky` ジャンプ2段跳び解消）**:
+  - **CPU / 推論最適化**:
+    - `MlpPolicy.cpp`: NEON 4-wide 観測正規化、8-wide アンロール `Linear4`＋レジスタ完結 `vpaddq_f32` 水平加算（スタックスピル削除）、2段ニュートン法 `SiLUNeon` 逆数近似（`vrecpeq_f32`＋2×`vrecpsq_f32`）。
+    - `CMakeLists.txt`: Release へ `-ffp-contract=fast -fvisibility=hidden` を追加（`ANativeActivity_onCreate` 維持、`.so` `-8,976 B`）。
+    - `MuJoCoSimulationCore.cpp`: `WriteSnapshot` を完全ゼロアロケーション再利用バッファ化（`memcpy`、`agents`/`balls` 再割当排除）。
+    - `OverlayUI.{h,cpp}`: 状態変化時のみ再構築・VB 転送するダーティキャッシュ（`Init`/`Shutdown` 時の `cacheValid_`/`cachedVertCount_` リセット修正済）。
+  - **GPU / 描画最適化**:
+    - `pbr_xray.frag` (`.spv` `12,132 B`): `sss < -0.5` HDR 発光バイパスを関数先頭へ移動し、オーナメント・スター・雪片 381 個の不要な PCF シャドウ・GGX・SSS 計算を全スキップ。
+    - `post_composite.frag` (`.spv` `4,016 B`): スロー周辺減光の `length()` を `dot(sd, sd) * 2.6`（`sqrt` レス）へ置換。
+    - `VulkanRenderer.{h,cpp}`: サンタ白ファー同ボーン結合（`13→11` draw/人）、背景モミの木 11 本ワールドバッチ（定常 `xb>=0.99f` で `33→3` draw）、オーナメント 110 個の 8 バッチ化（4色×2位相、`110→8` draw）、雪シード `snowSeeds_[kSnowCount]` 事前計算（毎フレーム `780 sin + 780 floor` 削除）。
+  - **ジャンプ自律再学習検証 & 頂点検出ゲート修正**:
+    - `train_jump_v2_gpu.py`（`Stocky` 6.5m → `Standard` 6.5m、各 `16M` ステップ）は、新規ランダム初期化の `critic` / `AmpDiscriminator` が収束済み `jump_v1` を直後から破壊（`Stocky` it=420 で `14/18` 到達も `clr=5/18` に低下、`Std` `4/18`）したため不採用とし、`jump_v1`（`71CF181ABEBC`）を維持。
+    - 18ケース（6体型 × 3モード）の足裏高曲線を実測し、初期しゃがみ込みが全ケース `<=0.15*hS`（`t<=0.16s`）である一方、`WALK Stocky` の実離陸頂点が `0.32s / 0.35*hS`（着地 `0.56s`）で従来ゲート `0.44s` をすり抜けて**2段跳び→1.04s タイムアウト転倒**していた原因を特定。`jumpTimer >= 0.30f && mfz > 0.20f * hS` へ修正（**`WALK` 着地生存 `5/6 → 6/6 (avg_clr=0.64m, c5)`**, **`JOG 6/6 (0.49m, c2)`**, **`SPR 2/6 (0.50m, c3)`**）。
+- **v2.10.0 主な更新点（継承・純粋物理ジャンプ `jump_policy.bin` ＆ 6歩以上の `<=30cm` 小股歩き解消）**:
   - **純粋物理ジャンプ学習 & 倒れた人への跳躍連携** (`jump_policy.bin`, MD5 **`71CF181ABEBC`**, `1,426,752 B`):
     - CMU 実モーション 14 クリップ（`16_01..10`, `13_11`, `49_04..05`, `118_01..02`）を `data/download_and_retarget_jump.py` で独立した `data/jump_clips.bin`（`1,040.3 KB`, `phc_clips.bin` 不変）へリターゲット。
     - `train/train_jump_gpu.py`（149D `AMPW`、ミラー拡張＋空中フレーム 3x オーバーサンプリング＋35% RSI/65% 実歩行〜走行状態＋ワンショット `best_clear` 報酬）を RTX 3060 Ti で `39.3M` ステップ（`44,051 FPS`, 14.9m）学習。

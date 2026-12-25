@@ -109,10 +109,8 @@ private:
     // Procedural license-clean Christmas & archetype-colored Santa outfit meshes
     BufferResource santaVB_{}, santaIB_{};
     MeshRange santaHatCone_{};
-    MeshRange santaHatBrim_{};
-    MeshRange santaHatPom_{};
-    MeshRange santaCollar_{};
-    MeshRange santaPlacketChest_{};
+    MeshRange santaHeadFur_{};  // merged brim + pom-pom (2 -> 1 draw/agent)
+    MeshRange santaChestFur_{}; // merged collar + chest placket (2 -> 1 draw/agent)
     MeshRange santaPlacketSpine_{};
     MeshRange santaBelt_{};
     MeshRange santaBuckle_{};
@@ -122,7 +120,13 @@ private:
     MeshRange treeTrunk_{};
     MeshRange treeFoliage_{};
     MeshRange treeSnow_{};
+    MeshRange allTreesTrunk_{};   // batched 11-tree steady-state mesh (11 -> 1 draw)
+    MeshRange allTreesFoliage_{}; // batched 11-tree steady-state mesh (11 -> 1 draw)
+    MeshRange allTreesSnow_{};    // batched 11-tree steady-state mesh (11 -> 1 draw)
+    MeshRange bulbBatches_[8]{};  // 4 colors x 2 twinkle phases (110 -> 8 draws!)
     MeshRange starTop_{};
+    struct SnowSeed { float rx, ry, rz, spd, sz, spinRate, phase; };
+    std::array<SnowSeed, kSnowCount> snowSeeds_{};
     BufferResource snowVB_{};
     std::vector<MeshVertex> snowVerts_;
     std::vector<LineVertex> lineVerts_;

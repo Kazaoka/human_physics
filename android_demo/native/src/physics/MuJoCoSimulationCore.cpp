@@ -1110,7 +1110,7 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
     if (a.jumping && !a.inGetup) {
         a.jumpTimer += kControlDt;
         const float mfz = static_cast<float>(std::min(rfPos[2], lfPos[2]));
-        if (a.jumpTimer >= 0.44f && mfz > 0.14f * hS) a.jumpHadAir = true;
+        if (a.jumpTimer >= 0.30f && mfz > 0.20f * hS) a.jumpHadAir = true;
         if ((a.jumpHadAir && mfz < 0.06f * hS) || a.jumpTimer >= 1.04f) {
             a.jumping = false;
             a.jumpHadAir = false;
@@ -1939,12 +1939,39 @@ void MuJoCoSimulationCore::WriteSnapshot(SimulationSnapshot& outSnapshot) {
     outSnapshot.earthquakeVisualOffset = quakeOffsetY_;
     outSnapshot.gravityVector = baseGravity_;
 
-    outSnapshot.agents.clear();
+    // Zero-allocation snapshot copy: reuse existing vector & per-agent bone/muscle buffers!
+    size_t nActive = 0;
     for (const auto& a : agents_) {
-        if (a.active) outSnapshot.agents.push_back(a.render);
+        if (!a.active) continue;
+        if (nActive >= outSnapshot.agents.size()) {
+            outSnapshot.agents.push_back(a.render);
+        } else {
+            auto& dst = outSnapshot.agents[nActive];
+            dst.id = a.render.id;
+            dst.state = a.render.state;
+            dst.rootPosition = a.render.rootPosition;
+            dst.centerOfMass = a.render.centerOfMass;
+            dst.leftFootGrounded = a.render.leftFootGrounded;
+            dst.rightFootGrounded = a.render.rightFootGrounded;
+            dst.leftFootPos = a.render.leftFootPos;
+            dst.rightFootPos = a.render.rightFootPos;
+            dst.chestCenter = a.render.chestCenter;
+            dst.heightScale = a.render.heightScale;
+            dst.widthScale = a.render.widthScale;
+            dst.shirtColor = a.render.shirtColor;
+            dst.boneTransforms.resize(a.render.boneTransforms.size());
+            std::memcpy(dst.boneTransforms.data(), a.render.boneTransforms.data(),
+                        a.render.boneTransforms.size() * sizeof(Mat4));
+            dst.muscleActivations.resize(a.render.muscleActivations.size());
+            std::memcpy(dst.muscleActivations.data(), a.render.muscleActivations.data(),
+                        a.render.muscleActivations.size() * sizeof(float));
+        }
+        ++nActive;
     }
+    outSnapshot.agents.resize(nActive);
     outSnapshot.balls.clear();
     if (d_) {
+        outSnapshot.balls.reserve(kMaxBalls);
         for (const auto& b : balls_) {
             if (!b.active) continue;
             const double* qp = &d_->qpos[b.qposAdr];

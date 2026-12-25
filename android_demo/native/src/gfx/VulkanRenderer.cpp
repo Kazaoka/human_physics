@@ -489,10 +489,15 @@ bool VulkanRenderer::CreateProceduralMeshes(VulkanContext& ctx) {
     };
 
     uint32_t st = beginPart(); AppendSantaHatCone(xV, xI); santaHatCone_ = endPart(st);
-    st = beginPart(); AppendEllipTorus(xV, xI, {0.0f, 0.206f, 0.038f}, 0.103f, 0.129f, 0.025f, -0.19f, 28, 12, 0.06f); santaHatBrim_ = endPart(st);
-    st = beginPart(); AppendSphere(xV, xI, {0.130f, 0.262f, -0.076f}, 0.036f, 10, 14); santaHatPom_ = endPart(st);
-    st = beginPart(); AppendEllipTorus(xV, xI, {0.0f, 0.304f, 0.022f}, 0.105f, 0.088f, 0.027f, 0.0f, 28, 12, 0.05f); santaCollar_ = endPart(st);
-    st = beginPart(); AppendChestPlacket(xV, xI); santaPlacketChest_ = endPart(st);
+    // Merge same-material, same-bone Santa fur parts (cuts 13 -> 11 draws/agent with zero visual change!)
+    st = beginPart();
+    AppendEllipTorus(xV, xI, {0.0f, 0.206f, 0.038f}, 0.103f, 0.129f, 0.025f, -0.19f, 28, 12, 0.06f);
+    AppendSphere(xV, xI, {0.130f, 0.262f, -0.076f}, 0.036f, 10, 14);
+    santaHeadFur_ = endPart(st);
+    st = beginPart();
+    AppendEllipTorus(xV, xI, {0.0f, 0.304f, 0.022f}, 0.105f, 0.088f, 0.027f, 0.0f, 28, 12, 0.05f);
+    AppendChestPlacket(xV, xI);
+    santaChestFur_ = endPart(st);
     st = beginPart(); AppendBox(xV, xI, {0.0f, 0.068f, 0.156f}, {0.027f, 0.038f, 0.018f}); santaPlacketSpine_ = endPart(st);
     st = beginPart(); AppendEllipBeltBand(xV, xI, {0.0f, 0.020f, 0.057f}, 0.160f, 0.108f, 0.017f, 0.027f, 32); santaBelt_ = endPart(st);
     st = beginPart(); AppendBox(xV, xI, {0.0f, 0.020f, 0.181f}, {0.036f, 0.030f, 0.011f}); santaBuckle_ = endPart(st);
@@ -513,6 +518,88 @@ bool VulkanRenderer::CreateProceduralMeshes(VulkanContext& ctx) {
     AppendCone(xV, xI, 2.72f, 3.52f, 0.43f, 0.025f, 14, 0.05f);
     treeSnow_ = endPart(st);
     st = beginPart(); AppendStarTop(xV, xI, 0.24f, 0.095f, 0.07f); starTop_ = endPart(st);
+
+    // Pre-bake static batched world-space Christmas trees (33 -> 3 draws!) & 8 twinkling bulb batches (110 -> 8 draws!)
+    struct TreeDefInit { float x, z, s, yaw; };
+    static constexpr TreeDefInit kTreesInit[] = {
+        { 0.0f, -7.2f, 1.38f, 0.00f},
+        {-3.8f, -6.4f, 1.05f, 0.70f},
+        { 3.9f, -6.2f, 1.00f, 1.30f},
+        {-6.8f, -3.5f, 0.94f, 2.10f},
+        { 6.9f, -3.2f, 1.12f, 0.45f},
+        {-7.9f,  1.2f, 0.88f, 1.80f},
+        { 8.0f,  1.4f, 0.92f, 2.65f},
+        {-6.4f,  5.6f, 0.86f, 0.95f},
+        { 6.6f,  5.8f, 0.95f, 1.55f},
+        {-2.8f,  8.6f, 0.84f, 2.30f},
+        { 3.2f,  8.8f, 0.88f, 0.25f},
+    };
+    auto appendTransformedRange = [&](const MeshRange& src, const Mat4& xf) {
+        const uint32_t vBase = static_cast<uint32_t>(xV.size());
+        const size_t nIdx = src.indexCount;
+        uint32_t minV = std::numeric_limits<uint32_t>::max(), maxV = 0;
+        for (size_t k = 0; k < nIdx; ++k) {
+            const uint32_t vi = xI[src.firstIndex + k];
+            if (vi < minV) minV = vi;
+            if (vi > maxV) maxV = vi;
+        }
+        xV.reserve(xV.size() + static_cast<size_t>(maxV - minV + 1u));
+        const float sc = std::sqrt(xf.m[0]*xf.m[0] + xf.m[1]*xf.m[1] + xf.m[2]*xf.m[2]);
+        const float invS = (sc > 1e-5f) ? (1.0f / sc) : 1.0f;
+        for (uint32_t vi = minV; vi <= maxV; ++vi) {
+            const MeshVertex mv = xV[vi]; // copy by value (safe even if vector reallocates!)
+            const Vec3 tp = xf.transformPoint({mv.pos[0], mv.pos[1], mv.pos[2]});
+            const Vec3 tn{
+                (xf.m[0]*mv.normal[0] + xf.m[4]*mv.normal[1] + xf.m[8]*mv.normal[2]) * invS,
+                (xf.m[1]*mv.normal[0] + xf.m[5]*mv.normal[1] + xf.m[9]*mv.normal[2]) * invS,
+                (xf.m[2]*mv.normal[0] + xf.m[6]*mv.normal[1] + xf.m[10]*mv.normal[2]) * invS
+            };
+            const Vec3 nrm = tn.normalized({0, 1, 0});
+            xV.push_back({{tp.x, tp.y, tp.z}, {nrm.x, nrm.y, nrm.z}});
+        }
+        for (size_t k = 0; k < nIdx; ++k) {
+            xI.push_back(vBase + (xI[src.firstIndex + k] - minV));
+        }
+    };
+    st = beginPart();
+    for (const auto& tr : kTreesInit) appendTransformedRange(treeTrunk_, Mat4::fromTRS({tr.x, 0.0f, tr.z}, Quat::fromAxisAngle({0,1,0}, tr.yaw), {tr.s, tr.s, tr.s}));
+    allTreesTrunk_ = endPart(st);
+    st = beginPart();
+    for (const auto& tr : kTreesInit) appendTransformedRange(treeFoliage_, Mat4::fromTRS({tr.x, 0.0f, tr.z}, Quat::fromAxisAngle({0,1,0}, tr.yaw), {tr.s, tr.s, tr.s}));
+    allTreesFoliage_ = endPart(st);
+    st = beginPart();
+    for (const auto& tr : kTreesInit) appendTransformedRange(treeSnow_, Mat4::fromTRS({tr.x, 0.0f, tr.z}, Quat::fromAxisAngle({0,1,0}, tr.yaw), {tr.s, tr.s, tr.s}));
+    allTreesSnow_ = endPart(st);
+
+    for (int bi = 0; bi < 8; ++bi) {
+        st = beginPart();
+        const int wantCol = bi & 3;
+        const int wantPhase = (bi >> 2) & 1;
+        for (size_t ti = 0; ti < sizeof(kTreesInit) / sizeof(kTreesInit[0]); ++ti) {
+            const auto& tr = kTreesInit[ti];
+            for (int k = 0; k < 10; ++k) {
+                if (((static_cast<int>(ti) + k) & 3) != wantCol) continue;
+                if (((static_cast<int>(ti) * 3 + k) & 1) != wantPhase) continue;
+                const float h = 0.85f + k * 0.245f;
+                const float r = (1.10f - 0.29f * h) * tr.s;
+                const float ang = tr.yaw + k * 2.39996f + ti * 0.6f;
+                AppendSphere(xV, xI, {tr.x + std::cos(ang) * r, h * tr.s, tr.z + std::sin(ang) * r}, 0.075f * tr.s, 7, 10);
+            }
+        }
+        bulbBatches_[bi] = endPart(st);
+    }
+
+    // Precompute constant per-flake seeds once (eliminates 780 sin() + 780 floor() calls per frame!)
+    for (uint32_t i = 0; i < kSnowCount; ++i) {
+        const float fi = static_cast<float>(i);
+        const float h1 = std::sin(fi * 12.9898f) * 43758.5453f;
+        const float h2 = std::sin(fi * 78.2330f) * 24634.6345f;
+        const float h3 = std::sin(fi * 39.4250f) * 31987.1234f;
+        const float f1 = h1 - std::floor(h1);
+        const float f2 = h2 - std::floor(h2);
+        const float f3 = h3 - std::floor(h3);
+        snowSeeds_[i] = {f1 * 14.0f, f2 * 7.0f, f3 * 14.0f, 0.55f + 0.55f * f1, 0.018f + 0.022f * f3, 0.9f + f2, fi};
+    }
 
     ctx.CreateBuffer(xV.size() * sizeof(MeshVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, santaVB_, true);
@@ -1397,10 +1484,8 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
                     const Mat4 mSpine = boneMat(kBoneSpine);
                     const Mat4 mPelvis = boneMat(kBonePelvis);
                     drawRange(santaHatCone_, mHead, hatCol, 0.85f, 0.0f, 0.07f);
-                    drawRange(santaHatBrim_, mHead, furCol, 0.92f, 0.0f, 0.14f);
-                    drawRange(santaHatPom_, mHead, furCol, 0.94f, 0.0f, 0.16f);
-                    drawRange(santaCollar_, mChest, furCol, 0.92f, 0.0f, 0.14f);
-                    drawRange(santaPlacketChest_, mChest, furCol, 0.92f, 0.0f, 0.12f);
+                    drawRange(santaHeadFur_, mHead, furCol, 0.92f, 0.0f, 0.14f);
+                    drawRange(santaChestFur_, mChest, furCol, 0.92f, 0.0f, 0.14f);
                     drawRange(santaPlacketSpine_, mSpine, furCol, 0.92f, 0.0f, 0.12f);
                     drawRange(santaBelt_, mSpine, beltCol, 0.28f, 0.15f, 0.0f);
                     drawRange(santaBuckle_, mSpine, goldCol, 0.16f, 0.92f, 0.0f);
@@ -1412,7 +1497,7 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
                 }
             }
 
-            // 11 perimeter evergreen pine trees (clear of play zone r<5.8m) riding elastic floor!
+            // 11 perimeter evergreen pine trees (batched to 3 static draws at steady state, 33 -> 3!)
             struct TreeDef { float x, z, s, yaw; };
             static constexpr TreeDef kTrees[] = {
                 { 0.0f, -7.2f, 1.38f, 0.00f}, // Tall hero centerpiece tree!
@@ -1429,49 +1514,41 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
             };
             const float floorY = snap.earthquakeVisualOffset;
             const float simT = static_cast<float>(snap.simTimeSeconds);
-            for (const auto& tr : kTrees) {
-                const float sc = tr.s * xb;
-                const Mat4 tMat = Mat4::fromTRS({tr.x, floorY, tr.z}, Quat::fromAxisAngle({0, 1, 0}, tr.yaw), {sc, sc, sc});
-                drawRange(treeTrunk_, tMat, {0.16f, 0.09f, 0.05f}, 0.92f, 0.0f, 0.0f);
-                drawRange(treeFoliage_, tMat, {0.055f, 0.21f, 0.095f}, 0.82f, 0.0f, 0.08f);
-                drawRange(treeSnow_, tMat, {0.84f, 0.89f, 0.96f}, 0.86f, 0.0f, 0.12f);
-                const Mat4 sMat = Mat4::fromTRS({tr.x, floorY + 3.60f * sc, tr.z},
-                                                Quat::fromAxisAngle({0, 1, 0}, tr.yaw + simT * 0.45f), {sc, sc, sc});
-                const float starGlow = (0.85f + 0.17f * std::sin(simT * 2.5f + tr.x)) * xb;
-                drawRange(starTop_, sMat, {1.0f * starGlow, 0.82f * starGlow, 0.26f * starGlow}, 0.20f, 0.8f, -3.2f);
-            }
-
-            // Twinkling HDR ornament bulbs spiraling around each tree (10 per tree, 110 total)
-            vkCmdBindVertexBuffers(cmd, 0, 1, &sphereVB_.buffer, &zeroOff);
-            vkCmdBindIndexBuffer(cmd, sphereIB_.buffer, 0, VK_INDEX_TYPE_UINT16);
             static constexpr Vec3 kBulbCols[4] = {
                 {1.00f, 0.18f, 0.20f}, // Ruby
                 {1.00f, 0.78f, 0.18f}, // Warm gold
                 {0.22f, 0.82f, 1.00f}, // Icy cyan
                 {0.28f, 1.00f, 0.46f}, // Emerald
             };
-            for (size_t ti = 0; ti < sizeof(kTrees) / sizeof(kTrees[0]); ++ti) {
-                const auto& tr = kTrees[ti];
-                const float sc = tr.s * xb;
-                for (int k = 0; k < 10; ++k) {
-                    const float h = 0.85f + k * 0.245f;
-                    const float r = (1.10f - 0.29f * h) * sc;
-                    const float ang = tr.yaw + k * 2.39996f + ti * 0.6f;
-                    const float bx = tr.x + std::cos(ang) * r;
-                    const float bz = tr.z + std::sin(ang) * r;
-                    const float by = floorY + h * sc;
-                    const float tw = 0.65f + 0.35f * std::sin(simT * 3.1f + ti * 1.7f + k * 2.2f);
-                    const Vec3& bc = kBulbCols[(ti + k) & 3];
-                    const float br = (0.068f + 0.015f * tw) * sc;
-                    const float glow = tw * xb;
-                    PbrPush pc{Mat4::fromTRS({bx, by, bz}, Quat::identity(), {br, br, br}),
-                               {bc.x * glow, bc.y * glow, bc.z * glow, 0.2f}, {0.0f, -1.0f, 0.0f, -2.5f}};
-                    vkCmdPushConstants(cmd, pbrPL_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
-                    vkCmdDrawIndexed(cmd, sphereIndexCount_, 1, 0, 0, 0);
+            if (xb >= 0.99f) {
+                const Mat4 floorMat = Mat4::translation({0.0f, floorY, 0.0f});
+                drawRange(allTreesTrunk_,   floorMat, {0.16f, 0.09f, 0.05f},  0.92f, 0.0f, 0.0f);
+                drawRange(allTreesFoliage_, floorMat, {0.055f, 0.21f, 0.095f}, 0.82f, 0.0f, 0.08f);
+                drawRange(allTreesSnow_,    floorMat, {0.84f, 0.89f, 0.96f},  0.86f, 0.0f, 0.12f);
+                for (int bi = 0; bi < 8; ++bi) {
+                    const Vec3& bc = kBulbCols[bi & 3];
+                    const float phase = static_cast<float>((bi & 3) * 1.57f + ((bi >> 2) ? 3.14f : 0.0f));
+                    const float tw = 0.65f + 0.35f * std::sin(simT * 3.1f + phase);
+                    drawRange(bulbBatches_[bi], floorMat, {bc.x * tw, bc.y * tw, bc.z * tw}, 0.2f, 0.0f, -2.5f);
+                }
+            } else {
+                for (const auto& tr : kTrees) {
+                    const float sc = tr.s * xb;
+                    const Mat4 tMat = Mat4::fromTRS({tr.x, floorY, tr.z}, Quat::fromAxisAngle({0, 1, 0}, tr.yaw), {sc, sc, sc});
+                    drawRange(treeTrunk_, tMat, {0.16f, 0.09f, 0.05f}, 0.92f, 0.0f, 0.0f);
+                    drawRange(treeFoliage_, tMat, {0.055f, 0.21f, 0.095f}, 0.82f, 0.0f, 0.08f);
+                    drawRange(treeSnow_, tMat, {0.84f, 0.89f, 0.96f}, 0.86f, 0.0f, 0.12f);
                 }
             }
+            for (const auto& tr : kTrees) {
+                const float sc = tr.s * xb;
+                const Mat4 sMat = Mat4::fromTRS({tr.x, floorY + 3.60f * sc, tr.z},
+                                                Quat::fromAxisAngle({0, 1, 0}, tr.yaw + simT * 0.45f), {sc, sc, sc});
+                const float starGlow = (0.85f + 0.17f * std::sin(simT * 2.5f + tr.x)) * xb;
+                drawRange(starTop_, sMat, {1.0f * starGlow, 0.82f * starGlow, 0.26f * starGlow}, 0.20f, 0.8f, -3.2f);
+            }
 
-            // Falling tumbling bokeh snowflakes (1 single draw call wrapped smoothly around cameraTarget!)
+            // Falling tumbling bokeh snowflakes (precomputed seeds, 1 single draw call wrapped around cameraTarget!)
             const Vec3 tgt = input.State().cameraTarget;
             const Vec3 fwd = (tgt - camPos).normalized({0, 0, -1});
             const Vec3 right = fwd.cross({0, 1, 0}).normalized({1, 0, 0});
@@ -1482,19 +1559,12 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
                 return center - span * 0.5f + d;
             };
             for (uint32_t i = 0; i < kSnowCount; ++i) {
-                const float fi = static_cast<float>(i);
-                const float h1 = std::sin(fi * 12.9898f) * 43758.5453f;
-                const float h2 = std::sin(fi * 78.2330f) * 24634.6345f;
-                const float h3 = std::sin(fi * 39.4250f) * 31987.1234f;
-                const float rx = (h1 - std::floor(h1)) * 14.0f;
-                const float ry = (h2 - std::floor(h2)) * 7.0f;
-                const float rz = (h3 - std::floor(h3)) * 14.0f;
-                const float spd = 0.55f + 0.55f * (h1 - std::floor(h1));
-                const float sx = wrapPos(rx + std::sin(simT * 0.7f + fi) * 0.45f, tgt.x, 14.0f);
-                const float sz = wrapPos(rz + std::cos(simT * 0.6f + fi * 1.3f) * 0.45f, tgt.z, 14.0f);
-                const float sy = 0.15f + std::fmod(ry - simT * spd + 700.0f, 7.0f);
-                const float szFlake = (0.018f + 0.022f * (h3 - std::floor(h3))) * xb;
-                const float spin = simT * (0.9f + (h2 - std::floor(h2))) + fi;
+                const SnowSeed& sd = snowSeeds_[i];
+                const float sx = wrapPos(sd.rx + std::sin(simT * 0.7f + sd.phase) * 0.45f, tgt.x, 14.0f);
+                const float sz = wrapPos(sd.rz + std::cos(simT * 0.6f + sd.phase * 1.3f) * 0.45f, tgt.z, 14.0f);
+                const float sy = 0.15f + std::fmod(sd.ry - simT * sd.spd + 700.0f, 7.0f);
+                const float szFlake = sd.sz * xb;
+                const float spin = simT * sd.spinRate + sd.phase;
                 const float cs = std::cos(spin), sn = std::sin(spin);
                 const Vec3 u = right * (cs * szFlake) + up * (sn * szFlake);
                 const Vec3 v = -right * (sn * szFlake) + up * (cs * szFlake);

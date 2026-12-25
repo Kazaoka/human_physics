@@ -39,6 +39,10 @@ private:
     void PushBorder(const UIButtonRect& rc, float t, float r, float g, float b, float a);
 
     std::vector<UIVertex> verts_;
+    uint32_t cachedVertCount_ = 0;
+    bool cacheValid_ = false;
+    bool cachedPortrait_ = false;
+    OverlayState cachedState_{};
     BufferResource vb_{};
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;

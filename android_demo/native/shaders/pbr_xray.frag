@@ -72,6 +72,13 @@ float calcShadow(vec4 sc, float ndl) {
 }
 
 void main() {
+    float sss = pc.params.w;
+    // Early-out unlit HDR emissive bypass (skips shadow PCF fetches, GGX BRDF, SSS, ambient on 381 bulbs/stars/flakes!)
+    if (sss < -0.5) {
+        outColor = vec4(pc.baseColor_rough.rgb * (-sss), 1.0);
+        return;
+    }
+
     vec3 N = normalize(inNormal);
     vec3 V = normalize(ubo.camPos_xray.xyz - inWorldPos);
     vec3 L = normalize(ubo.lightDir_ice.xyz);
@@ -80,7 +87,6 @@ void main() {
     vec3 albedo = pc.baseColor_rough.rgb;
     float roughness = clamp(pc.baseColor_rough.a, 0.05, 1.0);
     float metallic = clamp(pc.params.x, 0.0, 1.0);
-    float sss = pc.params.w;
 
     float xmas = clamp(ubo.xmas_params.x, 0.0, 1.0);
     if (inIsFloor > 0.5) {
@@ -140,10 +146,6 @@ void main() {
     float rim = fv2 * fv;
     vec3 rimCol = mix(vec3(0.16, 0.26, 0.42), vec3(0.28, 0.36, 0.58), xmas);
     vec3 color = albedo * skyAmb + direct + sssCol + rim * rimCol;
-    // Emissive HDR ornament/star/snowflake bypass (sss < -0.5 signals unlit emissive glow!)
-    if (sss < -0.5) {
-        color = albedo * (-sss);
-    }
 
     // X-Ray Muscle Activation Emissive Glow
     float xray = ubo.camPos_xray.w;

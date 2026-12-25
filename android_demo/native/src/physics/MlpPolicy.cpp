@@ -66,10 +66,14 @@ inline float32x4_t FastExpNeon(float32x4_t x) {
 inline float32x4_t SiLUNeon(float32x4_t x) {
     const float32x4_t c = vmaxq_f32(vdupq_n_f32(-30.0f), vminq_f32(vdupq_n_f32(30.0f), x));
     const float32x4_t denom = vaddq_f32(vdupq_n_f32(1.0f), FastExpNeon(vnegq_f32(c)));
-    return vdivq_f32(c, denom);
+    // 2-step Newton-Raphson reciprocal (~full IEEE-754 float accuracy, lower latency than vdivq_f32!)
+    float32x4_t inv = vrecpeq_f32(denom);
+    inv = vmulq_f32(vrecpsq_f32(denom, inv), inv);
+    inv = vmulq_f32(vrecpsq_f32(denom, inv), inv);
+    return vmulq_f32(c, inv);
 }
 
-// 4-row tiled GEMV: loads input vector x ONCE per 4 rows (4x lower L1/L2 traffic & 4x FMA ILP!)
+// 4-row tiled 8-wide unrolled GEMV with pure-register vpaddq reduction (zero stack spill!)
 void Linear4(const float* w, const float* b, const float* x, float* out, uint32_t outDim, uint32_t inDim, bool applySiLU) {
     uint32_t r = 0;
     for (; r + 4 <= outDim; r += 4) {
@@ -82,6 +86,18 @@ void Linear4(const float* w, const float* b, const float* x, float* out, uint32_
         float32x4_t a2 = vdupq_n_f32(0.0f);
         float32x4_t a3 = vdupq_n_f32(0.0f);
         uint32_t i = 0;
+        for (; i + 8 <= inDim; i += 8) {
+            const float32x4_t x0 = vld1q_f32(x + i);
+            const float32x4_t x1 = vld1q_f32(x + i + 4);
+            a0 = vfmaq_f32(a0, vld1q_f32(r0 + i), x0);
+            a1 = vfmaq_f32(a1, vld1q_f32(r1 + i), x0);
+            a2 = vfmaq_f32(a2, vld1q_f32(r2 + i), x0);
+            a3 = vfmaq_f32(a3, vld1q_f32(r3 + i), x0);
+            a0 = vfmaq_f32(a0, vld1q_f32(r0 + i + 4), x1);
+            a1 = vfmaq_f32(a1, vld1q_f32(r1 + i + 4), x1);
+            a2 = vfmaq_f32(a2, vld1q_f32(r2 + i + 4), x1);
+            a3 = vfmaq_f32(a3, vld1q_f32(r3 + i + 4), x1);
+        }
         for (; i + 4 <= inDim; i += 4) {
             const float32x4_t xv = vld1q_f32(x + i);
             a0 = vfmaq_f32(a0, vld1q_f32(r0 + i), xv);
@@ -89,19 +105,22 @@ void Linear4(const float* w, const float* b, const float* x, float* out, uint32_
             a2 = vfmaq_f32(a2, vld1q_f32(r2 + i), xv);
             a3 = vfmaq_f32(a3, vld1q_f32(r3 + i), xv);
         }
-        float s0 = b[r + 0] + vaddvq_f32(a0);
-        float s1 = b[r + 1] + vaddvq_f32(a1);
-        float s2 = b[r + 2] + vaddvq_f32(a2);
-        float s3 = b[r + 3] + vaddvq_f32(a3);
-        for (; i < inDim; ++i) {
-            const float xv = x[i];
-            s0 += r0[i] * xv;
-            s1 += r1[i] * xv;
-            s2 += r2[i] * xv;
-            s3 += r3[i] * xv;
+        // Horizontal reduction strictly in NEON registers (no stack spill!)
+        const float32x4_t p01 = vpaddq_f32(a0, a1);
+        const float32x4_t p23 = vpaddq_f32(a2, a3);
+        float32x4_t v = vaddq_f32(vpaddq_f32(p01, p23), vld1q_f32(b + r));
+        if (i < inDim) {
+            float t0 = 0.0f, t1 = 0.0f, t2 = 0.0f, t3 = 0.0f;
+            for (; i < inDim; ++i) {
+                const float xv = x[i];
+                t0 += r0[i] * xv;
+                t1 += r1[i] * xv;
+                t2 += r2[i] * xv;
+                t3 += r3[i] * xv;
+            }
+            const float tail[4] = {t0, t1, t2, t3};
+            v = vaddq_f32(v, vld1q_f32(tail));
         }
-        const float tmp[4] = {s0, s1, s2, s3};
-        float32x4_t v = vld1q_f32(tmp);
         if (applySiLU) {
             v = SiLUNeon(v);
         } else {
@@ -198,14 +217,25 @@ void MlpPolicy::Forward(const float* obs, float* outAct) const {
         std::fill(outAct, outAct + actDim_, 0.0f);
         return;
     }
-    for (uint32_t i = 0; i < obsDim_; ++i) {
+#if defined(__ARM_NEON)
+    const float32x4_t lo = vdupq_n_f32(-10.0f);
+    const float32x4_t hi = vdupq_n_f32(10.0f);
+    uint32_t i = 0;
+    for (; i + 4 <= obsDim_; i += 4) {
+        const float32x4_t d = vsubq_f32(vld1q_f32(obs + i), vld1q_f32(obsMean_.data() + i));
+        const float32x4_t s = vmulq_f32(d, vld1q_f32(obsInvStd_.data() + i));
+        vst1q_f32(tmpX_.data() + i, vmaxq_f32(lo, vminq_f32(hi, s)));
+    }
+    for (; i < obsDim_; ++i) {
         tmpX_[i] = std::clamp((obs[i] - obsMean_[i]) * obsInvStd_[i], -10.0f, 10.0f);
     }
-#if defined(__ARM_NEON)
     Linear4(w0_.data(), b0_.data(), tmpX_.data(),  tmpH1_.data(), h1_,     obsDim_, true);
     Linear4(w1_.data(), b1_.data(), tmpH1_.data(), tmpH2_.data(), h2_,     h1_,     true);
     Linear4(w2_.data(), b2_.data(), tmpH2_.data(), outAct,        actDim_, h2_,     false);
 #else
+    for (uint32_t i = 0; i < obsDim_; ++i) {
+        tmpX_[i] = std::clamp((obs[i] - obsMean_[i]) * obsInvStd_[i], -10.0f, 10.0f);
+    }
     for (uint32_t r = 0; r < h1_; ++r) {
         const float* row = w0_.data() + static_cast<size_t>(r) * obsDim_;
         tmpH1_[r] = SiLU(b0_[r] + DotRow(row, tmpX_.data(), obsDim_));
