@@ -115,8 +115,10 @@ private:
     MeshRange santaBelt_{};
     MeshRange santaBuckle_{};
     MeshRange santaHem_{};
-    MeshRange santaCuff_{};
-    MeshRange santaBootCuff_{};
+    MeshRange santaCuffR_{};
+    MeshRange santaCuffL_{};
+    MeshRange santaBootCuffR_{};
+    MeshRange santaBootCuffL_{};
     MeshRange treeTrunk_{};
     MeshRange treeFoliage_{};
     MeshRange treeSnow_{};

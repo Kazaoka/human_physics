@@ -161,24 +161,24 @@ void AppendSphere(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx, const 
 }
 
 void AppendSantaHatCone(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx) {
-    // Swept tailored drooping Santa cap curving over the back-right of head (fits b3 head bounds above brows)
-    constexpr int kRings = 14;
-    constexpr int kSegs = 24;
-    const float tiltX = -0.19f;
+    // Swept tailored plush drooping Santa cap (fits v2.14 human_mesh.bin head bounds above brows)
+    constexpr int kRings = 16;
+    constexpr int kSegs = 26;
+    const float tiltX = -0.10f;
     const float cs = std::cos(tiltX), sn = std::sin(tiltX);
     Vec3 centers[kRings + 1];
     float rxs[kRings + 1], rzs[kRings + 1];
-    const Vec3 p0{0.000f, 0.212f,  0.036f};
-    const Vec3 p1{0.015f, 0.545f,  0.020f};
-    const Vec3 p2{0.130f, 0.262f, -0.076f};
+    const Vec3 p0{0.000f, 0.204f,  0.004f};
+    const Vec3 p1{0.036f, 0.402f, -0.048f};
+    const Vec3 p2{0.176f, 0.212f, -0.114f};
     for (int r = 0; r <= kRings; ++r) {
         const float t = static_cast<float>(r) / kRings;
         const float u = 1.0f - t;
-        // Exact quadratic Bezier arching cleanly above skull to pom-pom center at (+0.130, +0.262, -0.076)
         centers[r] = p0 * (u * u) + p1 * (2.0f * u * t) + p2 * (t * t);
-        const float taper = std::pow(1.0f - t, 0.88f);
-        rxs[r] = 0.010f + 0.090f * taper;
-        rzs[r] = 0.010f + 0.114f * taper;
+        const float puff = 1.0f + 0.14f * std::sin(t * kPi) * (1.0f - t);
+        const float taper = std::pow(1.0f - t, 0.92f) * puff;
+        rxs[r] = 0.011f + 0.098f * taper;
+        rzs[r] = 0.011f + 0.140f * taper;
     }
     const uint32_t base = static_cast<uint32_t>(v.size());
     for (int r = 0; r <= kRings; ++r) {
@@ -214,11 +214,11 @@ void AppendSantaHatCone(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx) 
 }
 
 void AppendChestPlacket(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx) {
-    // Follows b2 chest front contour (y=0.00 -> z=0.158, y=0.295 -> z=0.106)
-    const float ys[4] = {0.000f, 0.095f, 0.215f, 0.295f};
-    const float zf[4] = {0.162f, 0.164f, 0.138f, 0.112f};
-    const float zb[4] = {0.125f, 0.126f, 0.096f, 0.072f};
-    const float hw = 0.028f;
+    // Flush white fur center strip hugging measured Chest front surface (y=0.00..0.24: z=+0.129..+0.034)
+    const float ys[4] = {0.000f, 0.080f, 0.160f, 0.232f};
+    const float zf[4] = {0.140f, 0.134f, 0.102f, 0.066f};
+    const float zb[4] = {0.116f, 0.106f, 0.072f, 0.038f};
+    const float hw = 0.024f;
     for (int i = 0; i < 3; ++i) {
         const float y0 = ys[i], y1 = ys[i + 1];
         const Vec3 p00{-hw, y0, zf[i]}, p10{hw, y0, zf[i]}, p11{hw, y1, zf[i+1]}, p01{-hw, y1, zf[i+1]};
@@ -228,6 +228,17 @@ void AppendChestPlacket(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx) 
         AppendTri(v, idx, p10, q10, q11, {1,0,0}); AppendTri(v, idx, p10, q11, p11, {1,0,0});
         AppendTri(v, idx, q00, p00, p01, {-1,0,0}); AppendTri(v, idx, q00, p01, q01, {-1,0,0});
     }
+}
+
+void AppendBuckleFrame(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx,
+                       float cy, float cz, float hw, float hh, float bar, float depth) {
+    // Hollow 4-bar gold belt buckle frame + center prong (lets black leather belt show inside)
+    const float zOff = depth * 0.5f;
+    AppendBox(v, idx, {0.0f, cy + hh - bar * 0.5f, cz}, {hw, bar * 0.5f, zOff});
+    AppendBox(v, idx, {0.0f, cy - hh + bar * 0.5f, cz}, {hw, bar * 0.5f, zOff});
+    AppendBox(v, idx, {-hw + bar * 0.5f, cy, cz}, {bar * 0.5f, hh - bar, zOff});
+    AppendBox(v, idx, { hw - bar * 0.5f, cy, cz}, {bar * 0.5f, hh - bar, zOff});
+    AppendBox(v, idx, {0.0f, cy, cz}, {bar * 0.35f, hh - bar * 0.8f, zOff * 0.8f});
 }
 
 void AppendCone(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx,
@@ -489,23 +500,26 @@ bool VulkanRenderer::CreateProceduralMeshes(VulkanContext& ctx) {
     };
 
     uint32_t st = beginPart(); AppendSantaHatCone(xV, xI); santaHatCone_ = endPart(st);
-    // Merge same-material, same-bone Santa fur parts (cuts 13 -> 11 draws/agent with zero visual change!)
+    // Re-fitted strictly to v2.14 human_mesh.bin bone-local bounds (matches pc_demo/web/renderer.js)
     st = beginPart();
-    AppendEllipTorus(xV, xI, {0.0f, 0.206f, 0.038f}, 0.103f, 0.129f, 0.025f, -0.19f, 28, 12, 0.06f);
-    AppendSphere(xV, xI, {0.130f, 0.262f, -0.076f}, 0.036f, 10, 14);
+    AppendEllipTorus(xV, xI, {0.0f, 0.200f, 0.004f}, 0.106f, 0.148f, 0.024f, -0.10f, 28, 12, 0.055f);
+    AppendSphere(xV, xI, {0.176f, 0.212f, -0.114f}, 0.032f, 10, 14);
     santaHeadFur_ = endPart(st);
     st = beginPart();
-    AppendEllipTorus(xV, xI, {0.0f, 0.304f, 0.022f}, 0.105f, 0.088f, 0.027f, 0.0f, 28, 12, 0.05f);
+    AppendEllipTorus(xV, xI, {0.0f, 0.236f, -0.006f}, 0.108f, 0.076f, 0.020f, 0.14f, 28, 12, 0.045f);
     AppendChestPlacket(xV, xI);
     santaChestFur_ = endPart(st);
-    st = beginPart(); AppendBox(xV, xI, {0.0f, 0.068f, 0.156f}, {0.027f, 0.038f, 0.018f}); santaPlacketSpine_ = endPart(st);
-    st = beginPart(); AppendEllipBeltBand(xV, xI, {0.0f, 0.020f, 0.057f}, 0.160f, 0.108f, 0.017f, 0.027f, 32); santaBelt_ = endPart(st);
-    st = beginPart(); AppendBox(xV, xI, {0.0f, 0.020f, 0.181f}, {0.036f, 0.030f, 0.011f}); santaBuckle_ = endPart(st);
-    st = beginPart(); AppendEllipTorus(xV, xI, {0.0f, 0.026f, 0.006f}, 0.178f, 0.138f, 0.026f, 0.0f, 30, 12, 0.06f); santaHem_ = endPart(st);
-    st = beginPart(); AppendEllipTorus(xV, xI, {0.0f, -0.226f, 0.004f}, 0.044f, 0.048f, 0.017f, 0.0f, 20, 10, 0.06f); santaCuff_ = endPart(st);
-    st = beginPart(); AppendEllipTorus(xV, xI, {0.0f, -0.394f, -0.020f}, 0.058f, 0.064f, 0.022f, 0.0f, 22, 10, 0.06f); santaBootCuff_ = endPart(st);
+    // Continuous overlap from belt top (Spine y=0.042) to Chest bottom (Spine y=0.170, +8mm overlap!)
+    st = beginPart(); AppendBox(xV, xI, {0.0f, 0.110f, 0.130f}, {0.024f, 0.068f, 0.012f}); santaPlacketSpine_ = endPart(st);
+    st = beginPart(); AppendEllipBeltBand(xV, xI, {0.0f, 0.048f, 0.015f}, 0.167f, 0.119f, 0.014f, 0.025f, 32); santaBelt_ = endPart(st);
+    st = beginPart(); AppendBuckleFrame(xV, xI, 0.048f, 0.150f, 0.034f, 0.028f, 0.006f, 0.010f); santaBuckle_ = endPart(st);
+    st = beginPart(); AppendEllipTorus(xV, xI, {0.0f, 0.008f, 0.004f}, 0.170f, 0.127f, 0.021f, 0.0f, 30, 12, 0.055f); santaHem_ = endPart(st);
+    st = beginPart(); AppendEllipTorus(xV, xI, {-0.014f, -0.218f, 0.010f}, 0.034f, 0.038f, 0.013f, 0.0f, 20, 10, 0.05f); santaCuffR_ = endPart(st);
+    st = beginPart(); AppendEllipTorus(xV, xI, { 0.014f, -0.218f, 0.010f}, 0.034f, 0.038f, 0.013f, 0.0f, 20, 10, 0.05f); santaCuffL_ = endPart(st);
+    st = beginPart(); AppendEllipTorus(xV, xI, {-0.007f, -0.368f, -0.022f}, 0.047f, 0.056f, 0.015f, 0.0f, 22, 10, 0.05f); santaBootCuffR_ = endPart(st);
+    st = beginPart(); AppendEllipTorus(xV, xI, { 0.007f, -0.368f, -0.022f}, 0.047f, 0.056f, 0.015f, 0.0f, 22, 10, 0.05f); santaBootCuffL_ = endPart(st);
 
-    // Scenic pine tree: sturdy trunk + 3 scalloped evergreen cone tiers + frosted snow rim caps
+    // Scenic pine tree: sturdy trunk + 3 scalloped evergreen cone tiers + frosted snow caps near upper tips
     st = beginPart(); AppendCone(xV, xI, 0.0f, 0.85f, 0.16f, 0.11f, 12); treeTrunk_ = endPart(st);
     st = beginPart();
     AppendCone(xV, xI, 0.65f, 1.95f, 1.18f, 0.36f, 18, 0.08f);
@@ -513,9 +527,9 @@ bool VulkanRenderer::CreateProceduralMeshes(VulkanContext& ctx) {
     AppendCone(xV, xI, 2.25f, 3.48f, 0.60f, 0.03f, 16, 0.08f);
     treeFoliage_ = endPart(st);
     st = beginPart();
-    AppendCone(xV, xI, 1.15f, 1.98f, 0.85f, 0.35f, 16, 0.06f);
-    AppendCone(xV, xI, 1.96f, 2.78f, 0.64f, 0.24f, 16, 0.06f);
-    AppendCone(xV, xI, 2.72f, 3.52f, 0.43f, 0.025f, 14, 0.05f);
+    AppendCone(xV, xI, 1.52f, 1.97f, 0.640f, 0.372f, 18, 0.06f);
+    AppendCone(xV, xI, 2.30f, 2.77f, 0.495f, 0.262f, 18, 0.06f);
+    AppendCone(xV, xI, 2.96f, 3.51f, 0.285f, 0.030f, 16, 0.05f);
     treeSnow_ = endPart(st);
     st = beginPart(); AppendStarTop(xV, xI, 0.24f, 0.095f, 0.07f); starTop_ = endPart(st);
 
@@ -1540,10 +1554,10 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
                     drawRange(santaBelt_, mSpine, beltCol, 0.28f, 0.15f, 0.0f);
                     drawRange(santaBuckle_, mSpine, goldCol, 0.16f, 0.92f, 0.0f);
                     drawRange(santaHem_, mPelvis, furCol, 0.92f, 0.0f, 0.14f);
-                    drawRange(santaCuff_, boneMat(kBoneRForearm), furCol, 0.92f, 0.0f, 0.14f);
-                    drawRange(santaCuff_, boneMat(kBoneLForearm), furCol, 0.92f, 0.0f, 0.14f);
-                    drawRange(santaBootCuff_, boneMat(kBoneRShin), furCol, 0.92f, 0.0f, 0.14f);
-                    drawRange(santaBootCuff_, boneMat(kBoneLShin), furCol, 0.92f, 0.0f, 0.14f);
+                    drawRange(santaCuffR_, boneMat(kBoneRForearm), furCol, 0.92f, 0.0f, 0.14f);
+                    drawRange(santaCuffL_, boneMat(kBoneLForearm), furCol, 0.92f, 0.0f, 0.14f);
+                    drawRange(santaBootCuffR_, boneMat(kBoneRShin), furCol, 0.92f, 0.0f, 0.14f);
+                    drawRange(santaBootCuffL_, boneMat(kBoneLShin), furCol, 0.92f, 0.0f, 0.14f);
                 }
             }
 

@@ -330,13 +330,13 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
         feather = 0.010 * math.sin(az * 11.0 + 0.4) + 0.006 * math.cos(az * 19.0 - 0.7)
 
         if ap < 0.36:
-            # Soft inverted-V hairline tucked smoothly inside layered curtain bangs (zero dark gap!)
+            # Soft natural center-part hairline meeting just above eyebrows (hides FC3 crop seam & pink notch!)
             u = ap / 0.36
-            return 0.16 - 0.14 * (u ** 1.15) + 0.25 * feather
+            return -0.09 - 0.09 * (u ** 1.05) + 0.14 * feather
         elif aa < 1.00:
             # Sweep smoothly down toward temples beneath layered side-swept curtain cards
             u = (aa - 0.38) / 0.62
-            return 0.06 - 0.20 * math.sin(u * math.pi * 0.85) - 0.14 * u + 0.40 * feather
+            return -0.04 - 0.16 * math.sin(u * math.pi * 0.85) - 0.12 * u + 0.40 * feather
         elif aa < 1.40:
             # Tapered pre-ear sideburn covering temple seam down to mid-ear
             u = (aa - 1.00) / 0.40
@@ -379,17 +379,17 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
                           + 0.0005 * math.cos(flow_az * 24.0 - frac * 2.1)) * math.sin(frac * math.pi)
 
             side_tuck = -0.002 * (math.sin(az) ** 2) * smoothstep(0.35, 0.95, frac)
-            base_vol = 0.011 * (1.0 - 0.55 * (frac ** 2.0)) + 0.003 * math.sin(frac * math.pi)
+            base_vol = 0.015 * (1.0 - 0.45 * (frac ** 2.0)) + 0.004 * math.sin(frac * math.pi)
             lift = base_vol + top_air + 0.008 * part_banks - 0.004 * part_groove + occiput_round + side_tuck + lock_ridge
 
             p = skull_surface(az, el, lift=lift)
 
             if aa < 1.10 and frac > 0.48:
                 t_b = (frac - 0.48) / 0.52
-                p[1] -= 0.004 * (1.0 - 0.45 * aa) * math.sin(t_b * math.pi)
+                p[1] -= 0.007 * (1.0 - 0.40 * aa) * math.sin(t_b * math.pi)
                 if aa > 0.28:
                     p[0] += (1.0 if d_part >= 0 else -1.0) * 0.003 * (t_b ** 2)
-                    p[1] += 0.004 * (t_b ** 2)
+                    p[1] += 0.003 * (t_b ** 2)
 
             if aa > 1.80 and frac > 0.72:
                 t_n = (frac - 0.72) / 0.28
@@ -480,12 +480,12 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
             for k in range(10):
                 t = float(k) / 9.0
                 az = part_az + side * az_off + sw_az * (t ** 0.84)
-                el = 0.86 + 0.06 * math.sin(min(1.0, t * 2.0) * math.pi) * (1.0 - t) - (len_el * len_mul) * (t ** 1.08)
+                el = 0.78 + 0.06 * math.sin(min(1.0, t * 2.0) * math.pi) * (1.0 - t) - (len_el * len_mul) * (t ** 1.08)
                 p = skull_surface(az, el, lift=tier_lift * (1.0 - 0.25 * t) + 0.008 * math.sin(t * math.pi))
-                p[1] -= 0.005 * math.sin(t * math.pi)
+                p[1] -= 0.006 * math.sin(t * math.pi)
                 if t > 0.65:
                     tf = (t - 0.65) / 0.35
-                    p[0] += side * 0.005 * tf * tf; p[1] += 0.005 * tf * tf
+                    p[0] += side * 0.005 * tf * tf
                 pts.append(p); ws.append(w0 * w_mul * (1.0 - 0.18 * (t ** 1.6)))
             add_flat_wisp(pts, ws, arch_th=0.0016)
 
@@ -596,16 +596,22 @@ def compute_fc3_alignment_and_crop(fc_obj, albedo_u8: np.ndarray):
     r_ear = landmark(198, 225, 22)
     l_ear = landmark(902, 725, 22)
 
-    def pupil(tx, ty, rad=26):
+    def pupil(tx, ty, rad=24):
         u0 = tx / 1024.0; v0 = 1.0 - ty / 1024.0
         d2 = (uv_v[:, 0] - u0) ** 2 + (uv_v[:, 1] - v0) ** 2
-        m = (d2 < (rad / 1024.0) ** 2) & (lum < 0.22)
+        # Isolate true dark neutral iris circle (rejects skin & warm lashes/brows!)
+        rb = rgb[:, 0] - rgb[:, 2]
+        m = (d2 < (rad / 1024.0) ** 2) & (lum < 0.34) & (rb < 0.13)
+        if m.sum() < 15:
+            m = (d2 < (rad / 1024.0) ** 2) & (lum < 0.28)
         if m.sum() < 10:
-            m = d2 < (14 / 1024.0) ** 2
+            m = d2 < (12 / 1024.0) ** 2
         return co[m].mean(axis=0), uv_v[m].mean(axis=0)
 
-    r_eye, r_eye_uv = pupil(545, 300, 30)
-    l_eye, l_eye_uv = pupil(708, 412, 30)
+    # Exact measured iris centroids in diffuse_albedo_1k.png: R=(567,311), L=(721,415)
+    r_eye, r_eye_uv = pupil(567, 311, 22)
+    l_eye, l_eye_uv = pupil(721, 415, 22)
+    print(f"FC3 iris uv(1024px): R=({r_eye_uv[0]*1024:.1f},{(1-r_eye_uv[1])*1024:.1f}) L=({l_eye_uv[0]*1024:.1f},{(1-l_eye_uv[1])*1024:.1f})")
     mouth = landmark(525, 478, 16)
     fore_m = landmark(668, 302, 14)
 
@@ -672,8 +678,9 @@ def compute_fc3_alignment_and_crop(fc_obj, albedo_u8: np.ndarray):
     is_back_wisp = (local_cm[:, 1] > 9.8) & (local_cm[:, 2] < 3.0) & (lum < 0.11)
     is_temple_hair = (np.abs(local_cm[:, 0]) > 6.2) & (local_cm[:, 1] > 3.5) & (local_cm[:, 2] > 0.5) & (lum < 0.08) & (~is_skin_or_ear)
     is_neck_back_dark = (local_cm[:, 2] < -4.0) & (local_cm[:, 1] > 7.2) & (lum < 0.09)
+    # Keep ~8mm more real FC3 forehead skin above eyebrows (still strictly below hairnet!) and FULL jawline/ears
     keep_v = (
-        ((signed_fore > 9.0) | ((np.abs(local_cm[:, 0]) > 6.8) & (local_cm[:, 2] < 1.6) & is_skin_or_ear & (lum > 0.10)))
+        ((signed_fore > 2.5) | ((np.abs(local_cm[:, 0]) > 6.8) & (local_cm[:, 2] < 1.6) & is_skin_or_ear & (lum > 0.10)))
         & (local_cm[:, 2] > neck_cut_z)
         & (~is_shirt_uv)
         & (~is_back_wisp)
@@ -681,7 +688,7 @@ def compute_fc3_alignment_and_crop(fc_obj, albedo_u8: np.ndarray):
         & (~is_neck_back_dark)
         & (lum > 0.030)
     )
-    keep_v &= ~((signed_fore < 22.0) & (lum < 0.12) & (~in_brow_eye) & (local_cm[:, 2] > 1.2))
+    keep_v &= ~((signed_fore < 14.0) & (lum < 0.22) & (~in_brow_eye) & (local_cm[:, 2] > 1.4))
     keep_v &= ~((local_cm[:, 1] > 10.6) & (local_cm[:, 2] < 2.5))
 
     keep_polys = [pi for pi, p in enumerate(me.polygons) if all(keep_v[vi] for vi in p.vertices)]
@@ -805,25 +812,65 @@ def build_pbr_atlases_fc3(fc_info: dict, uv_min: np.ndarray, uv_max: np.ndarray,
             nose_w = np.exp(-(((xx - nose_uv[0]) ** 2 + (yy - nose_uv[1]) ** 2) / ((ed_len * 0.20) ** 2)))
             rough -= 0.08 * nose_w
             rough = np.where(is_lip, 0.48, rough)
-            # Crisp glass cornea strictly on DARK IRIS/PUPIL ONLY (eliminates milky-cataract sclera glare!)
-            iris_r = 10.5 * (w / 512.0)
-            sclera_r = 19.5 * (w / 512.0)
-            for eu, ev in ((r_eu, r_ev), (l_eu, l_ev)):
-                ed = np.hypot(xx - eu, yy - ev)
-                in_sclera = (ed < sclera_r) & (raw_lum > 0.58) & (raw_rf < raw_bf * 1.24)
-                in_iris = (ed < iris_r) & (raw_lum < 0.30)
-                rough = np.where(in_sclera, 0.22, rough)
-                rough = np.where(in_iris, 0.08, rough)
-                # Gently deepen washed-out iris midtones so eyes stay vivid & expressive under bright studio light!
-                iris_deep = np.clip((ed / max(iris_r, 1.0)), 0.0, 1.0)
-                eye_tint = np.where(in_iris, 0.62 + 0.38 * iris_deep, 1.0)
-                arr[..., 0] = np.clip(arr[..., 0].astype(np.float32) * eye_tint + 0.5, 0, 255).astype(np.uint8)
-                arr[..., 1] = np.clip(arr[..., 1].astype(np.float32) * eye_tint + 0.5, 0, 255).astype(np.uint8)
-                arr[..., 2] = np.clip(arr[..., 2].astype(np.float32) * eye_tint + 0.5, 0, 255).astype(np.uint8)
+            # Crisp relaxed straight-ahead eyes:
+            # 1) Subtle outward relaxation (~0.9px/512px) strictly within sclera slit to undo close-rig lens convergence
+            # 2) Neutralize milky flash ring inside pupil -> natural dark-espresso Japanese iris + tiny warm catchlight!
+            iris_r = 9.2 * (w / 512.0)
+            sclera_r = 16.5 * (w / 512.0)
+            shift_px = 0.9 * (w / 512.0)
+            arr_f = arr[..., :3].astype(np.float32)
+            for eye_idx, (eu, ev) in enumerate(((r_eu, r_ev), (l_eu, l_ev))):
+                # R_eye shifts -e_right (away from nose), L_eye shifts +e_right (away from nose)
+                sgn = -1.0 if eye_idx == 0 else +1.0
+                dx_e = xx - eu
+                dy_e = yy - ev
+                ed = np.hypot(dx_e, dy_e)
+                # Smooth localized warp strictly inside eye socket (eyelids stay 100% pinned!)
+                w_warp = np.exp(-((ed / (iris_r * 1.10)) ** 2))
+                src_x = np.clip(xx - sgn * shift_px * e_right[0] * w_warp, 0.0, float(w - 1))
+                src_y = np.clip(yy - sgn * shift_px * e_right[1] * w_warp, 0.0, float(h - 1))
+                bx0 = max(0, int(eu - sclera_r * 1.2)); bx1 = min(w, int(eu + sclera_r * 1.2) + 1)
+                by0 = max(0, int(ev - sclera_r * 1.2)); by1 = min(h, int(ev + sclera_r * 1.2) + 1)
+                sx = src_x[by0:by1, bx0:bx1]; sy = src_y[by0:by1, bx0:bx1]
+                x0i = np.floor(sx).astype(np.int32); y0i = np.floor(sy).astype(np.int32)
+                x1i = np.minimum(x0i + 1, w - 1); y1i = np.minimum(y0i + 1, h - 1)
+                fx = (sx - x0i)[..., None]; fy = (sy - y0i)[..., None]
+                warped = ((arr_f[y0i, x0i] * (1.0 - fx) + arr_f[y0i, x1i] * fx) * (1.0 - fy) +
+                          (arr_f[y1i, x0i] * (1.0 - fx) + arr_f[y1i, x1i] * fx) * fy)
+                b_lum = (0.299 * arr_f[by0:by1, bx0:bx1, 0] + 0.587 * arr_f[by0:by1, bx0:bx1, 1] + 0.114 * arr_f[by0:by1, bx0:bx1, 2]) / 255.0
+                b_rb = arr_f[by0:by1, bx0:bx1, 0] - arr_f[by0:by1, bx0:bx1, 2]
+                b_ed = ed[by0:by1, bx0:bx1]
+                eye_open = ((b_lum > 0.50) & (b_rb < 32.0)) | ((b_lum < 0.42) & (b_rb < 34.0) & (b_ed < iris_r * 1.12))
+                wm = np.where(eye_open & (b_ed < sclera_r * 1.05), w_warp[by0:by1, bx0:bx1], 0.0)[..., None]
+                arr_f[by0:by1, bx0:bx1] = arr_f[by0:by1, bx0:bx1] * (1.0 - wm) + warped * wm
+                eu2 = eu + sgn * shift_px * e_right[0]
+                ev2 = ev + sgn * shift_px * e_right[1]
+                ed2 = np.hypot(xx - eu2, yy - ev2)
+                cur_lum = (0.299 * arr_f[..., 0] + 0.587 * arr_f[..., 1] + 0.114 * arr_f[..., 2]) / 255.0
+                cur_rb = arr_f[..., 0] - arr_f[..., 2]
+                in_sclera = (ed2 < sclera_r) & (cur_lum > 0.56) & (arr_f[..., 0] < arr_f[..., 2] * 1.24)
+                # Include cloudy bluish-grey flash center (low R-B, lum up to 0.52) strictly inside iris circle!
+                in_iris = (ed2 < iris_r * 0.96) & (cur_lum < 0.48) & (cur_rb < 36.0)
+                in_pupil = (ed2 < iris_r * 0.48) & (cur_lum < 0.52) & (cur_rb < 26.0)
+                rough = np.where(in_sclera, 0.24, rough)
+                rough = np.where(in_iris, 0.14, rough)
+                # Natural deep-espresso Japanese iris + crisp dark pupil (zero milky cornea glare!)
+                iris_rgb = np.array([42.0, 29.0, 22.0], dtype=np.float32)
+                pupil_rgb = np.array([10.0, 9.0, 9.0], dtype=np.float32)
+                w_ir = np.where(in_iris, np.clip(1.0 - (ed2 / (iris_r * 1.00)) ** 2, 0.0, 1.0) * 0.80, 0.0)[..., None]
+                w_pu = np.where(in_pupil, np.clip(1.0 - (ed2 / (iris_r * 0.56)) ** 2, 0.0, 1.0) * 0.95, 0.0)[..., None]
+                arr_f = arr_f * (1.0 - w_ir) + iris_rgb * w_ir
+                arr_f = arr_f * (1.0 - w_pu) + pupil_rgb * w_pu
+                # Tiny crisp warm studio catchlight dot (top-right of each pupil)
+                cl_u = eu2 + 2.0 * (w / 512.0) * (e_right[0] - 0.8 * e_down[0])
+                cl_v = ev2 + 2.0 * (w / 512.0) * (e_right[1] - 0.8 * e_down[1])
+                cl_w = np.exp(-(((xx - cl_u) ** 2 + (yy - cl_v) ** 2) / ((0.95 * w / 512.0) ** 2))) * np.where(in_iris, 0.72, 0.0)
+                arr_f = arr_f * (1.0 - cl_w[..., None]) + 245.0 * cl_w[..., None]
                 n_tile = normal_atlas[y0:y1, x0:x1]
                 n_tile[in_iris | in_sclera, 0] = 128
                 n_tile[in_iris | in_sclera, 1] = 128
                 n_tile[in_iris | in_sclera, 2] = 255
+            arr[..., :3] = np.clip(arr_f + 0.5, 0, 255).astype(np.uint8)
             orm_tile = np.empty((h, w, 4), dtype=np.uint8)
             orm_tile[..., 0] = np.clip(ao_f * 255.0 + 0.5, 0, 255).astype(np.uint8)
             orm_tile[..., 1] = np.clip(np.clip(rough, 0.05, 0.90) * 255.0 + 0.5, 0, 255).astype(np.uint8)
@@ -990,10 +1037,10 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--deploy", action="store_true", help="Write final HPM1/HPT1 binaries to app/src/main/assets/models/")
     ap.add_argument("--res", type=int, default=1024, help="Atlas resolution (1024 or 2048)")
-    # Realistic 7.5-head Japanese adult proportion (was 1.14 -> oversized 6.3-head!)
-    ap.add_argument("--scale-mul", type=float, default=1.08)
-    ap.add_argument("--y-shift", type=float, default=-0.008)
-    ap.add_argument("--z-shift", type=float, default=0.000)
+    # Exact anatomical fit matched to MPFB skull/chin/nose (fixes +2.3cm too high & +1.3cm too forward!)
+    ap.add_argument("--scale-mul", type=float, default=1.06)
+    ap.add_argument("--y-shift", type=float, default=+0.002)
+    ap.add_argument("--z-shift", type=float, default=-0.010)
     import sys
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     args = ap.parse_args(argv)
@@ -1093,6 +1140,20 @@ def main() -> None:
     hair_prev_png = OUT_PREV / "sho_hair_tile.png"
     save_preview_png(atlas[ar//2:ar, ar//4:ar//2], hair_prev_png)
 
+    # Anchor FC3 preview material to exact matched/de-converged fc_prev_png (using cropped UV coords on temp UV!)
+    fc_prev_uv = fc_obj.data.uv_layers.new(name="PrevUV")
+    fc_orig_uv = fc_obj.data.uv_layers["UVMap"].data
+    fc_puv_buf = []
+    for p in fc_obj.data.polygons:
+        for li in p.loop_indices:
+            bu, bv = fc_orig_uv[li].uv
+            tu = float(np.clip((bu - uv_min[0]) / max(1e-5, uv_max[0] - uv_min[0]), 0.0, 1.0))
+            tv = float(np.clip((bv - uv_min[1]) / max(1e-5, uv_max[1] - uv_min[1]), 0.0, 1.0))
+            fc_puv_buf.extend((tu, tv))
+    fc_prev_uv.data.foreach_set("uv", np.array(fc_puv_buf, dtype=np.float32))
+    fc_prev_uv.active_render = True
+    fc_obj.data.uv_layers.active = fc_obj.data.uv_layers["UVMap"]
+
     fc_mat = bpy.data.materials.new("FC3_Mat")
     fc_mat.use_nodes = True
     nt = fc_mat.node_tree
@@ -1102,13 +1163,10 @@ def main() -> None:
         out_n = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None) or nt.nodes.new("ShaderNodeOutputMaterial")
         nt.links.new(bsdf.outputs["BSDF"], out_n.inputs["Surface"])
     tex = nt.nodes.new("ShaderNodeTexImage")
-    tex.image = bpy.data.images.load(str(FC3_DIR / "diffuse_albedo.png"), check_existing=False)
-    hsv = nt.nodes.new("ShaderNodeHueSaturation")
-    hsv.inputs["Value"].default_value = 1.12
-    nt.links.new(tex.outputs["Color"], hsv.inputs["Color"])
-    nt.links.new(hsv.outputs["Color"], bsdf.inputs["Base Color"])
+    tex.image = bpy.data.images.load(str(fc_prev_png), check_existing=False)
+    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
     if "Roughness" in bsdf.inputs: bsdf.inputs["Roughness"].default_value = 0.62
-    if "Specular IOR Level" in bsdf.inputs: bsdf.inputs["Specular IOR Level"].default_value = 0.32
+    if "Specular IOR Level" in bsdf.inputs: bsdf.inputs["Specular IOR Level"].default_value = 0.30
     fc_obj.data.materials.clear()
     fc_obj.data.materials.append(fc_mat)
 
@@ -1134,17 +1192,18 @@ def main() -> None:
     w_ear = w_ear_z * w_ear_y * w_ear_x
     h_co[:, 0] = h_co[:, 0] * (1.0 - w_ear) + np.sign(h_co[:, 0]) * (0.048 * w_ear)
 
-    # Gently tuck MPFB's chin/jaw/cheeks slightly inward BEHIND FC3 shell (NEVER smash Z up into FC3's mouth!)
-    w_chin = (smoothstep(mpfb_eye_mid[2] - 0.145, mpfb_eye_mid[2] - 0.105, h_co[:, 2])
-              * (1.0 - smoothstep(mpfb_eye_mid[2] - 0.045, mpfb_eye_mid[2] - 0.015, h_co[:, 2]))
-              * smoothstep(0.015, -0.025, h_co[:, 1]))
-    h_co[:, 0] *= (1.0 - 0.22 * w_chin)
-    h_co[:, 1] += 0.022 * w_chin
-    w_face = (smoothstep(mpfb_eye_mid[2] - 0.035, mpfb_eye_mid[2] - 0.005, h_co[:, 2])
-              * (1.0 - smoothstep(mpfb_eye_mid[2] + 0.050, mpfb_eye_mid[2] + 0.075, h_co[:, 2]))
-              * smoothstep(-0.002, -0.032, h_co[:, 1]))
-    h_co[:, 0] *= (1.0 - 0.14 * w_face)
-    h_co[:, 1] += 0.014 * w_face
+    # Strongly tuck MPFB's entire chin/jaw/mouth/nose/forehead behind FC3 (ZERO double chin & ZERO holes!)
+    w_chin = (smoothstep(mpfb_eye_mid[2] - 0.175, mpfb_eye_mid[2] - 0.130, h_co[:, 2])
+              * (1.0 - smoothstep(mpfb_eye_mid[2] - 0.035, mpfb_eye_mid[2] - 0.005, h_co[:, 2]))
+              * smoothstep(0.012, -0.025, h_co[:, 1]))
+    h_co[:, 0] *= (1.0 - 0.30 * w_chin)
+    h_co[:, 1] += 0.044 * w_chin
+    h_co[:, 2] += 0.028 * w_chin
+    w_face = (smoothstep(mpfb_eye_mid[2] - 0.045, mpfb_eye_mid[2] - 0.010, h_co[:, 2])
+              * (1.0 - smoothstep(mpfb_eye_mid[2] + 0.052, mpfb_eye_mid[2] + 0.080, h_co[:, 2]))
+              * smoothstep(-0.005, -0.035, h_co[:, 1]))
+    h_co[:, 0] *= (1.0 - 0.18 * w_face)
+    h_co[:, 1] += 0.026 * w_face
 
     # Shrink-wrap strictly FC3's lower neck skirt (< -11.0cm) & rear-ear rim smoothly onto MPFB neck (keeps full chin/jaw crisp!)
     edge_count = {}
@@ -1184,17 +1243,21 @@ def main() -> None:
                 rad[:, 2] = 0.0
                 rl = np.sqrt(np.sum(rad * rad, axis=1, keepdims=True) + 1e-10)
                 tgt_out = tgt + (rad / rl) * 0.0008
-                ww = (w_zone[ii] * 0.85)[:, None]
-                fc_co[ii] = fc_co[ii] * (1.0 - ww) + tgt_out * ww
+                delta = tgt_out - fc_co[ii]
+                dlen = np.sqrt(np.sum(delta * delta, axis=1, keepdims=True) + 1e-10)
+                # Clamp max shrink-wrap pull to 1.4cm to prevent dangling ear-to-neck triangle spikes!
+                delta = delta * np.minimum(1.0, 0.014 / dlen)
+                ww = (w_zone[ii] * 0.80)[:, None]
+                fc_co[ii] = fc_co[ii] + delta * ww
             fc_obj.data.vertices.foreach_set("co", fc_co.ravel())
             fc_obj.data.update()
             print(f"FC3 neck-skirt shrink-wrap applied to {len(snap_idx)} verts (bnd={len(b_snap_src)})")
 
-    # Only trim MPFB protruding front face (nose/eyes/lips) — keep 100% solid watertight skull & neck!
+    # Keep MPFB forehead & skull 100% watertight (ZERO skull-interior gap above FC3!) — only trim deep central eye/nose pocket!
     keep_h_faces = []
     for p in me_h.polygons:
         c = h_co[list(p.vertices)].mean(axis=0)
-        in_fc_front = (c[2] > mpfb_eye_mid[2] - 0.088 and c[2] < mpfb_eye_mid[2] + 0.042 and c[1] < -0.062 and abs(c[0]) < 0.082)
+        in_fc_front = (c[2] > mpfb_eye_mid[2] - 0.072 and c[2] < mpfb_eye_mid[2] + 0.008 and c[1] < -0.070 and abs(c[0]) < 0.058)
         if in_fc_front:
             continue
         keep_h_faces.append(p.index)
@@ -1278,8 +1341,9 @@ def main() -> None:
     chin_z = float(np.percentile(fc_co[np.abs(fc_co[:, 0]) < 0.03, 2], 18))
     print(f"Sculpted silhouette: collarZ={col_z:+.3f} sh_inZ={sh_in_z:+.3f} sh_outZ={sh_out_z:+.3f} slope={slope_deg:.1f}deg chinZ={chin_z:+.3f}")
 
-    # 6. Build bespoke 3D Sho Hirano Center-Part Mash-Wolf hairstyle (exact skull clearance!)
-    sho_hair = build_sho_hirano_hair(fc_target_eye, fc_co, h_co, hair_prev_png)
+    # 6. Build bespoke 3D Sho Hirano Center-Part Mash-Wolf hairstyle (anchored to skull, NOT lowered chin shift!)
+    hair_anchor = mpfb_eye_mid + np.array([0.0, -0.002, -0.006], dtype=np.float32)
+    sho_hair = build_sho_hirano_hair(hair_anchor, fc_co, h_co, hair_prev_png)
 
     # Save blend & render 6 diagnostic angles!
     blend_out = OUT_TOOLS / "mpfb_human_fc3.blend"

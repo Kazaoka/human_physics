@@ -916,11 +916,12 @@ function makeMeshBuilder() {
     };
 
     const appendSantaHatCone = () => {
-        const kRings = 14, kSegs = 24;
-        const tiltX = -0.19, cs = Math.cos(tiltX), sn = Math.sin(tiltX);
-        const p0 = [0.000, 0.212,  0.036];
-        const p1 = [0.015, 0.545,  0.020];
-        const p2 = [0.130, 0.262, -0.076];
+        // Tailored cozy drooping Santa hat (fits real head bounds: crown y=0.270, brow y=0.198, z_mid=+0.028!)
+        const kRings = 16, kSegs = 26;
+        const tiltX = -0.10, cs = Math.cos(tiltX), sn = Math.sin(tiltX);
+        const p0 = [0.000, 0.204,  0.004];
+        const p1 = [0.036, 0.402, -0.048];
+        const p2 = [0.176, 0.212, -0.114];
         const centers = [], rxs = [], rzs = [];
         for (let r = 0; r <= kRings; ++r) {
             const t = r / kRings, u = 1 - t;
@@ -929,9 +930,11 @@ function makeMeshBuilder() {
                 p0[1] * u * u + p1[1] * 2 * u * t + p2[1] * t * t,
                 p0[2] * u * u + p1[2] * 2 * u * t + p2[2] * t * t,
             ]);
-            const taper = Math.pow(1 - t, 0.88);
-            rxs.push(0.010 + 0.090 * taper);
-            rzs.push(0.010 + 0.114 * taper);
+            // Slight plush crown puff near base (smooth soft felt fold, zero stiff traffic cone!)
+            const puff = 1.0 + 0.14 * Math.sin(t * PI) * (1.0 - t);
+            const taper = Math.pow(1 - t, 0.92) * puff;
+            rxs.push(0.011 + 0.098 * taper);
+            rzs.push(0.011 + 0.140 * taper);
         }
         const base = pos.length / 6;
         for (let r = 0; r <= kRings; ++r) {
@@ -965,10 +968,11 @@ function makeMeshBuilder() {
     };
 
     const appendChestPlacket = () => {
-        const ys = [0.000, 0.095, 0.215, 0.295];
-        const zf = [0.162, 0.164, 0.138, 0.112];
-        const zb = [0.125, 0.126, 0.096, 0.072];
-        const hw = 0.028;
+        // Flush white fur center strip hugging measured Chest front surface (y=0.00..0.24: z=+0.129..+0.034)
+        const ys = [0.000, 0.080, 0.160, 0.232];
+        const zf = [0.140, 0.134, 0.102, 0.066];
+        const zb = [0.116, 0.106, 0.072, 0.038];
+        const hw = 0.024;
         for (let i = 0; i < 3; ++i) {
             const y0 = ys[i], y1 = ys[i + 1];
             const p00 = [-hw, y0, zf[i]], p10 = [hw, y0, zf[i]], p11 = [hw, y1, zf[i+1]], p01 = [-hw, y1, zf[i+1]];
@@ -978,6 +982,16 @@ function makeMeshBuilder() {
             appendTri(p10, q10, q11, [1,0,0]); appendTri(p10, q11, p11, [1,0,0]);
             appendTri(q00, p00, p01, [-1,0,0]); appendTri(q00, p01, q01, [-1,0,0]);
         }
+    };
+
+    const appendBuckleFrame = (cy, cz, hw, hh, bar, depth) => {
+        // Hollow 4-bar gold belt buckle frame (lets black leather belt show cleanly inside!)
+        const zOff = depth * 0.5;
+        appendBox([0, cy + hh - bar * 0.5, cz], [hw, bar * 0.5, zOff]);
+        appendBox([0, cy - hh + bar * 0.5, cz], [hw, bar * 0.5, zOff]);
+        appendBox([-hw + bar * 0.5, cy, cz], [bar * 0.5, hh - bar, zOff]);
+        appendBox([ hw - bar * 0.5, cy, cz], [bar * 0.5, hh - bar, zOff]);
+        appendBox([0, cy, cz], [bar * 0.35, hh - bar * 0.8, zOff * 0.8]); // center prong bar
     };
 
     const appendCone = (yBot, yTop, rBot, rTop, segs = 16, scallop = 0) => {
@@ -1054,7 +1068,7 @@ function makeMeshBuilder() {
     return {
         pos, idx, beginPart, endPart,
         appendBox, appendEllipTorus, appendEllipBeltBand, appendSphere,
-        appendSantaHatCone, appendChestPlacket, appendCone, appendStarTop,
+        appendSantaHatCone, appendChestPlacket, appendBuckleFrame, appendCone, appendStarTop,
         appendTransformedRange,
     };
 }
@@ -1295,23 +1309,26 @@ export class PhyshumanRenderer {
         }
         this.sphereMesh = this._makePosNormVAO(new Float32Array(sv), new Uint16Array(si), gl.UNSIGNED_SHORT);
 
-        // Christmas / Santa procedural meshes
+        // Christmas / Santa procedural meshes (re-fitted strictly to v2.14 human_mesh.bin bone-local bounds!)
         const mb = makeMeshBuilder();
         let st = mb.beginPart(); mb.appendSantaHatCone(); this.santaHatCone = mb.endPart(st);
         st = mb.beginPart();
-        mb.appendEllipTorus([0, 0.206, 0.038], 0.103, 0.129, 0.025, -0.19, 28, 12, 0.06);
-        mb.appendSphere([0.130, 0.262, -0.076], 0.036, 10, 14);
+        mb.appendEllipTorus([0, 0.200, 0.004], 0.106, 0.148, 0.024, -0.10, 28, 12, 0.055);
+        mb.appendSphere([0.176, 0.212, -0.114], 0.032, 10, 14);
         this.santaHeadFur = mb.endPart(st);
         st = mb.beginPart();
-        mb.appendEllipTorus([0, 0.304, 0.022], 0.105, 0.088, 0.027, 0, 28, 12, 0.05);
+        mb.appendEllipTorus([0, 0.236, -0.006], 0.108, 0.076, 0.020, 0.14, 28, 12, 0.045);
         mb.appendChestPlacket();
         this.santaChestFur = mb.endPart(st);
-        st = mb.beginPart(); mb.appendBox([0, 0.068, 0.156], [0.027, 0.038, 0.018]); this.santaPlacketSpine = mb.endPart(st);
-        st = mb.beginPart(); mb.appendEllipBeltBand([0, 0.020, 0.057], 0.160, 0.108, 0.017, 0.027, 32); this.santaBelt = mb.endPart(st);
-        st = mb.beginPart(); mb.appendBox([0, 0.020, 0.181], [0.036, 0.030, 0.011]); this.santaBuckle = mb.endPart(st);
-        st = mb.beginPart(); mb.appendEllipTorus([0, 0.026, 0.006], 0.178, 0.138, 0.026, 0, 30, 12, 0.06); this.santaHem = mb.endPart(st);
-        st = mb.beginPart(); mb.appendEllipTorus([0, -0.226, 0.004], 0.044, 0.048, 0.017, 0, 20, 10, 0.06); this.santaCuff = mb.endPart(st);
-        st = mb.beginPart(); mb.appendEllipTorus([0, -0.394, -0.020], 0.058, 0.064, 0.022, 0, 22, 10, 0.06); this.santaBootCuff = mb.endPart(st);
+        // Continuous overlap from belt top (Spine y=0.042) to Chest bottom (Spine y=0.170, +8mm overlap!)
+        st = mb.beginPart(); mb.appendBox([0, 0.110, 0.130], [0.024, 0.068, 0.012]); this.santaPlacketSpine = mb.endPart(st);
+        st = mb.beginPart(); mb.appendEllipBeltBand([0, 0.048, 0.015], 0.167, 0.119, 0.014, 0.025, 32); this.santaBelt = mb.endPart(st);
+        st = mb.beginPart(); mb.appendBuckleFrame(0.048, 0.150, 0.034, 0.028, 0.006, 0.010); this.santaBuckle = mb.endPart(st);
+        st = mb.beginPart(); mb.appendEllipTorus([0, 0.008, 0.004], 0.170, 0.127, 0.021, 0, 30, 12, 0.055); this.santaHem = mb.endPart(st);
+        st = mb.beginPart(); mb.appendEllipTorus([-0.014, -0.218, 0.010], 0.034, 0.038, 0.013, 0, 20, 10, 0.05); this.santaCuffR = mb.endPart(st);
+        st = mb.beginPart(); mb.appendEllipTorus([ 0.014, -0.218, 0.010], 0.034, 0.038, 0.013, 0, 20, 10, 0.05); this.santaCuffL = mb.endPart(st);
+        st = mb.beginPart(); mb.appendEllipTorus([-0.007, -0.368, -0.022], 0.047, 0.056, 0.015, 0, 22, 10, 0.05); this.santaBootCuffR = mb.endPart(st);
+        st = mb.beginPart(); mb.appendEllipTorus([ 0.007, -0.368, -0.022], 0.047, 0.056, 0.015, 0, 22, 10, 0.05); this.santaBootCuffL = mb.endPart(st);
 
         st = mb.beginPart(); mb.appendCone(0.0, 0.85, 0.16, 0.11, 12); this.treeTrunk = mb.endPart(st);
         st = mb.beginPart();
@@ -1319,10 +1336,11 @@ export class PhyshumanRenderer {
         mb.appendCone(1.48, 2.75, 0.90, 0.25, 18, 0.08);
         mb.appendCone(2.25, 3.48, 0.60, 0.03, 16, 0.08);
         this.treeFoliage = mb.endPart(st);
+        // Subtle natural frosted snow caps near upper tips only (replaces thick white stripes!)
         st = mb.beginPart();
-        mb.appendCone(1.25, 1.97, 0.835, 0.382, 18, 0.07);
-        mb.appendCone(2.02, 2.77, 0.658, 0.272, 18, 0.07);
-        mb.appendCone(2.76, 3.51, 0.398, 0.032, 16, 0.06);
+        mb.appendCone(1.52, 1.97, 0.640, 0.372, 18, 0.06);
+        mb.appendCone(2.30, 2.77, 0.495, 0.262, 18, 0.06);
+        mb.appendCone(2.96, 3.51, 0.285, 0.030, 16, 0.05);
         this.treeSnow = mb.endPart(st);
         st = mb.beginPart(); mb.appendStarTop(0.24, 0.095, 0.07); this.starTop = mb.endPart(st);
 
@@ -1996,10 +2014,10 @@ export class PhyshumanRenderer {
                     drawPart(this.santaBelt, mSpine, beltCol, 0.28, 0.15, 0.0);
                     drawPart(this.santaBuckle, mSpine, goldCol, 0.16, 0.92, 0.0);
                     drawPart(this.santaHem, mPelvis, furCol, 0.92, 0.0, 0.14);
-                    drawPart(this.santaCuff, boneMat(a, kBoneRForearm), furCol, 0.92, 0.0, 0.14);
-                    drawPart(this.santaCuff, boneMat(a, kBoneLForearm), furCol, 0.92, 0.0, 0.14);
-                    drawPart(this.santaBootCuff, boneMat(a, kBoneRShin), furCol, 0.92, 0.0, 0.14);
-                    drawPart(this.santaBootCuff, boneMat(a, kBoneLShin), furCol, 0.92, 0.0, 0.14);
+                    drawPart(this.santaCuffR, boneMat(a, kBoneRForearm), furCol, 0.92, 0.0, 0.14);
+                    drawPart(this.santaCuffL, boneMat(a, kBoneLForearm), furCol, 0.92, 0.0, 0.14);
+                    drawPart(this.santaBootCuffR, boneMat(a, kBoneRShin), furCol, 0.92, 0.0, 0.14);
+                    drawPart(this.santaBootCuffL, boneMat(a, kBoneLShin), furCol, 0.92, 0.0, 0.14);
                 }
             }
 
