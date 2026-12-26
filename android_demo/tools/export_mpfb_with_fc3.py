@@ -279,49 +279,52 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
       - 75% sleek jet-black strands + 25% accent golden-yellow mesh highlight strands!
     """
     ex, ey, ez = float(eye_mid[0]), float(eye_mid[1]), float(eye_mid[2])
-    skull_m = (h_co[:, 2] > ez - 0.06) & (h_co[:, 2] < ez + 0.14)
+    skull_m = (h_co[:, 2] > ez + 0.005) & (h_co[:, 2] < ez + 0.14)
     sk_pts = h_co[skull_m]
-    skull_y_back = float(np.percentile(sk_pts[:, 1], 99.2))
+    skull_y_front = float(np.percentile(sk_pts[:, 1], 0.3))
+    skull_y_back = float(np.percentile(sk_pts[:, 1], 99.7))
     skull_z_top = float(np.percentile(sk_pts[:, 2], 99.5))
     skull_x_half = float(np.percentile(np.abs(sk_pts[:, 0]), 98.0))
-    neck_m = (h_co[:, 2] > ez - 0.13) & (h_co[:, 2] < ez - 0.06) & (np.abs(h_co[:, 0]) < 0.06)
-    neck_y_back = float(np.percentile(h_co[neck_m, 1], 98.0)) if neck_m.any() else (ey + 0.145)
-    print(f"MPFB skull bounds: x_half={skull_x_half:.3f} y_back={skull_y_back:+.3f} z_top={skull_z_top:+.3f} neck_y_back={neck_y_back:+.3f}")
+    neck_m = (h_co[:, 2] > ez - 0.13) & (h_co[:, 2] < ez - 0.05) & (np.abs(h_co[:, 0]) < 0.06)
+    neck_y_back = float(np.percentile(h_co[neck_m, 1], 98.0)) if neck_m.any() else (skull_y_back - 0.030)
+    print(f"MPFB skull bounds: x_half={skull_x_half:.3f} y_front={skull_y_front:+.3f} y_back={skull_y_back:+.3f} z_top={skull_z_top:+.3f} neck_y_back={neck_y_back:+.3f}")
 
-    # Natural balanced human cranium + subtle salon crown lift
+    # Anchor hair STRICTLY to true MPFB skull front & back (fixes ~23-34mm backward wig shift vs sideburns!)
+    # Shift center forward (-7mm from old -0.0375 -> -0.0442) with snug front/back radii hugging real cranium!
     cx = ex
-    cy = 0.5 * (ey + skull_y_back) + 0.006
-    cz = ez + 0.022
-    rx = max(0.075, skull_x_half + 0.008)
-    ry_front = max(0.097, (cy - ey) + 0.010)
-    ry_back = max(0.096, (skull_y_back - cy) + 0.010)
-    rz = max(0.090, (skull_z_top - cz) + 0.011)
+    cy = 0.5 * (skull_y_front + skull_y_back)
+    cz = ez + 0.020
+    rx = max(0.074, skull_x_half + 0.007)
+    ry_front = (cy - skull_y_front) + 0.004   # shell + lift sits ~+7..10mm cleanly outside forehead!
+    ry_back  = (skull_y_back - cy) - 0.001    # smooth snug occiput clearance (ZERO +23mm bulge, ZERO kink!)
+    rz = max(0.088, (skull_z_top - cz) + 0.007)
     part_az = 0.14  # natural 6:4 off-center part
 
     bm = bmesh.new()
     uv_layer = bm.loops.layers.uv.new("UVMap")
 
     def skull_surface(az: float, el: float, lift: float = 0.0) -> np.ndarray:
-        """Natural human cranium with smooth rounded occiput tapering cleanly into the nape."""
+        """Natural human cranium hugging the true MPFB skull & occiput smoothly into the nape."""
         ce, se = math.cos(el), math.sin(el)
         sa, ca = math.sin(az), math.cos(az)
         ry_dir = ry_front if ca >= 0.0 else ry_back
         crown_mod = 0.97 if se > 0.62 else 1.0
-        r_x = rx * (1.0 + 0.02 * max(0.0, ce)) + lift
+        r_x = rx * (1.0 + 0.01 * max(0.0, ce)) + lift
         r_y = ry_dir + lift
         r_z = rz * crown_mod + lift
         if el < -0.10:
-            t_lo = min(1.0, (-0.10 - el) / 0.95)
-            r_x *= (1.0 - 0.26 * (t_lo ** 1.10))
+            t_lo = min(1.0, (-0.10 - el) / 0.90)
+            r_x *= (1.0 - 0.28 * (t_lo ** 1.10))
             if ca < 0.0:
-                r_y *= (1.0 - 0.30 * (t_lo ** 1.15))
+                r_y *= (1.0 - 0.34 * (t_lo ** 1.15))
         p = np.array([cx + r_x * ce * sa, cy - r_y * ce * ca, cz + r_z * se], dtype=np.float32)
-        if ca < -0.15:
-            min_y_back = (neck_y_back + 0.004) if p[2] < (ez - 0.055) else (skull_y_back + 0.005 * (1.0 - max(0.0, (p[2] - cz) / rz)))
-            back_w = min(1.0, (-ca - 0.15) / 0.45)
-            tgt_y = cy + (min_y_back - cy) * math.sqrt(max(0.08, 1.0 - (p[0] / (rx + 0.018)) ** 2))
-            if p[1] < tgt_y and el < 0.35:
-                p[1] = p[1] * (1.0 - back_w) + tgt_y * back_w
+        if ca < -0.15 and el < 0.35:
+            # Smooth C1 minimum clearance (no hard kink/star crease on back of head!)
+            t_nk = smoothstep(ez - 0.020, ez - 0.075, p[2])
+            min_y_back = (skull_y_back + 0.002) * (1.0 - t_nk) + (neck_y_back + 0.006) * t_nk
+            back_w = smoothstep(-0.15, -0.60, ca) * smoothstep(0.35, -0.05, el)
+            tgt_y = cy + (min_y_back - cy) * math.sqrt(max(0.08, 1.0 - min(0.92, (p[0] / (rx + 0.016)) ** 2)))
+            p[1] = max(p[1], p[1] * (1.0 - back_w) + tgt_y * back_w)
         return p
 
     # ------------------------------------------------------------------
@@ -337,15 +340,14 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
         aa = abs(az)
         feather = 0.006 * math.sin(az * 11.0 + 0.4) + 0.004 * math.cos(az * 19.0 - 0.7)
 
-        # Slight symmetrical V-part edge clean-up + smooth sideburn transition
+        # Tuck inner base shell cleanly ABOVE the parted V-gap (ZERO black zigzag band across forehead!)
         if ap < 0.44:
-            # Clean Sho Hirano 6:4 center-part hairline (smooth V-apex, zero asymmetric step bump!)
             u = ap / 0.44
-            return 0.49 - 0.30 * (u ** 1.08) + 0.05 * feather
+            return 0.60 - 0.36 * (u ** 1.08) + 0.02 * feather
         elif aa < 1.08:
-            # Natural temple hairline sloping gently toward upper ear
+            # Natural temple hairline sweeping forward smoothly to join 3D sideburn root
             u = (aa - 0.44) / 0.64
-            return 0.24 - 0.40 * u + 0.16 * feather
+            return 0.24 - 0.38 * u + 0.08 * feather
         elif aa < 1.54:
             # Clean ear-revealing arch (shows FC3 ears just like Photos 1 & 2!)
             u = (aa - 1.08) / 0.46
@@ -360,8 +362,8 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
             u = (aa - 2.04) / (math.pi - 2.04)
             return -0.88 - 0.16 * smoothstep(0.0, 1.0, u) + 0.18 * feather
 
-    # Base shell stays STRICTLY SLEEK & INNER (lift 0.004..0.009m) so Tier-1 & Tier-2 hair cards NEVER Z-fight!
-    p_crown = skull_surface(math.pi, 1.50, lift=0.006)
+    # Base shell stays STRICTLY SLEEK & INNER (lift 0.001..0.004m) so Tier-1 & Tier-2 cards NEVER Z-fight!
+    p_crown = skull_surface(math.pi, 1.50, lift=0.0025)
     crown_v = bm.verts.new(tuple(p_crown.tolist()))
     rings_outer = []
 
@@ -380,10 +382,10 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
             part_groove = 0.0  # keep inner shell strictly outside upper forehead (ZERO part-apex pinhole!)
             part_banks = (math.exp(-((abs(d_part) - 0.26) / 0.26) ** 2) * max(0.0, math.cos(d_part))
                           * part_w * math.sin(min(1.0, frac * 1.20) * math.pi))
-            top_air = 0.003 * max(0.0, math.sin(el)) * (1.0 - 0.50 * frac)
-            occiput_round = 0.004 * max(0.0, -math.cos(az)) * math.sin(min(1.0, frac * 1.15) * math.pi)
-            base_vol = 0.005 * (1.0 - 0.55 * (frac ** 1.8)) + 0.002 * math.sin(frac * math.pi)
-            lift = base_vol + top_air + 0.005 * part_banks - 0.003 * part_groove + occiput_round
+            top_air = 0.0012 * max(0.0, math.sin(el)) * (1.0 - 0.50 * frac)
+            occiput_round = 0.0
+            base_vol = 0.0033 * (1.0 - 0.48 * (frac ** 1.8)) + 0.0015 * math.sin(frac * math.pi)
+            lift = base_vol + top_air + 0.0025 * part_banks + occiput_round
 
             p = skull_surface(az, el, lift=lift)
 
@@ -470,17 +472,17 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
                 except ValueError:
                     pass
 
-    # 28 flowing 2-tier Sho Hirano 6:4 curtain bang cards (drape closely & gracefully along forehead/temples like Photos 1 & 2!)
-    for tier_idx, (tier_lift, w_mul, len_mul) in enumerate(((0.009, 1.08, 0.98), (0.013, 0.90, 1.08))):
+    # 28 flowing 2-tier Sho Hirano 6:4 curtain bang cards (strict radial tier separation -> ZERO Z-fighting!)
+    for tier_idx, (tier_lift, w_mul, len_mul) in enumerate(((0.0080, 1.08, 1.00), (0.0120, 0.90, 1.10))):
         bang_defs = (
             # (side, az_off, len_el, sw_az, w0, hl_on_top_tier)
-            (+1, 0.05, 1.18, +0.66, 0.028, True),  (-1, 0.05, 1.20, -0.68, 0.028, False),
-            (+1, 0.15, 1.24, +0.72, 0.032, False), (-1, 0.15, 1.26, -0.72, 0.032, True),
-            (+1, 0.27, 1.30, +0.70, 0.034, False), (-1, 0.27, 1.30, -0.70, 0.034, False),
-            (+1, 0.41, 1.32, +0.62, 0.036, True),  (-1, 0.41, 1.32, -0.62, 0.036, False),
-            (+1, 0.57, 1.30, +0.52, 0.036, False), (-1, 0.57, 1.30, -0.52, 0.036, True),
-            (+1, 0.74, 1.26, +0.40, 0.036, False), (-1, 0.74, 1.26, -0.40, 0.036, False),
-            (+1, 0.92, 1.22, +0.30, 0.034, False), (-1, 0.92, 1.22, -0.30, 0.034, False),
+            (+1, 0.05, 1.22, +0.62, 0.028, True),  (-1, 0.05, 1.24, -0.64, 0.028, False),
+            (+1, 0.15, 1.28, +0.68, 0.032, False), (-1, 0.15, 1.30, -0.68, 0.032, True),
+            (+1, 0.27, 1.32, +0.66, 0.034, False), (-1, 0.27, 1.32, -0.66, 0.034, False),
+            (+1, 0.41, 1.34, +0.58, 0.036, True),  (-1, 0.41, 1.34, -0.58, 0.036, False),
+            (+1, 0.57, 1.32, +0.48, 0.036, False), (-1, 0.57, 1.32, -0.48, 0.036, True),
+            (+1, 0.74, 1.28, +0.36, 0.036, False), (-1, 0.74, 1.28, -0.36, 0.036, False),
+            (+1, 0.92, 1.24, +0.26, 0.034, False), (-1, 0.92, 1.24, -0.26, 0.034, False),
         )
         for side, az_off, len_el, sw_az, w0, hl in bang_defs:
             is_hl = bool(hl and tier_idx == 1)
@@ -488,24 +490,23 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
             for k in range(11):
                 t = float(k) / 10.0
                 az = part_az + side * az_off + sw_az * (t ** 0.78)
-                # Natural airy root lift at part -> sleek diagonal drape across outer brow & temple (starts high near crown!)
-                root_arch = 0.08 * math.sin(min(1.0, t * 2.1) * math.pi) * (1.0 - t)
+                root_arch = 0.07 * math.sin(min(1.0, t * 2.1) * math.pi) * (1.0 - t)
                 el = 1.16 + root_arch - ((len_el + 0.18) * len_mul) * (t ** 1.04)
-                lift = tier_lift * (1.0 - 0.22 * t) + 0.005 * math.sin(t * math.pi) + (0.0022 if is_hl else 0.0)
+                lift = tier_lift * (1.0 - 0.18 * t) + 0.004 * math.sin(t * math.pi) + (0.0028 if is_hl else 0.0)
                 p = skull_surface(az, el, lift=lift)
-                p[1] -= 0.002 * math.sin(t * math.pi)
-                p[0] += side * 0.0025 * math.sin(t * math.pi)
-                pts.append(p); ws.append(w0 * w_mul * (1.0 - 0.32 * (t ** 1.5)))
-            add_flat_wisp(pts, ws, arch_th=0.0013, is_highlight=is_hl)
+                p[1] -= 0.0025 * math.sin(t * math.pi)
+                p[0] += side * 0.002 * math.sin(t * math.pi)
+                pts.append(p); ws.append(w0 * w_mul * (1.0 - 0.30 * (t ** 1.5)))
+            add_flat_wisp(pts, ws, arch_th=0.0012, is_highlight=is_hl)
 
-    # 20 sleek side & behind-ear strands (smooth continuous flow from ear side into +8cm wolf nape — ZERO horizontal notch!)
+    # 20 sleek side & behind-ear strands (strict tier lift + smoothly draped neck contour!)
     for side in (-1, +1):
         side_defs = (
-            (1.04, 1.42, 1.72, +0.24, 0.011, False, 0.000), (1.24, 1.40, 1.80, +0.20, 0.014, True,  0.000),
-            (1.48, 1.38, 1.86, +0.16, 0.011, False, 0.022), (1.72, 1.36, 1.94, +0.12, 0.011, False, 0.044),
-            (1.94, 1.34, 2.02, +0.09, 0.014, True,  0.064), (2.16, 1.32, 2.08, +0.06, 0.011, False, 0.076),
-            (2.40, 1.30, 2.12, +0.04, 0.011, False, 0.082), (2.64, 1.28, 2.14, +0.02, 0.011, False, 0.086),
-            (2.88, 1.26, 2.16, +0.01, 0.011, False, 0.088), (3.06, 1.24, 2.16, +0.00, 0.011, False, 0.090),
+            (0.92, 1.42, 1.72, +0.24, 0.0090, False, 0.000), (1.14, 1.40, 1.80, +0.20, 0.0125, True,  0.000),
+            (1.38, 1.38, 1.86, +0.16, 0.0090, False, 0.022), (1.64, 1.36, 1.94, +0.12, 0.0090, False, 0.044),
+            (1.88, 1.34, 2.02, +0.09, 0.0125, True,  0.064), (2.12, 1.32, 2.08, +0.06, 0.0090, False, 0.076),
+            (2.38, 1.30, 2.12, +0.04, 0.0090, False, 0.082), (2.64, 1.28, 2.14, +0.02, 0.0090, False, 0.086),
+            (2.88, 1.26, 2.16, +0.01, 0.0090, False, 0.088), (3.06, 1.24, 2.16, +0.00, 0.0090, False, 0.090),
         )
         for az0, el0, sp_el, dr, lift_b, hl, extra_drop in side_defs:
             pts, ws = [], []
@@ -514,34 +515,33 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
                 t = float(k) / float(n_k - 1)
                 az = side * (az0 + dr * t)
                 if extra_drop > 0.01 and t > 0.56:
-                    # Smooth gravity-draped wolf-nape extension; apply back-neck Y clearance ONLY on rear azimuths!
                     u_d = (t - 0.56) / 0.44
                     el_base = el0 - sp_el * 0.56 - (sp_el * 0.30) * u_d
-                    p = skull_surface(az, el_base, lift=lift_b * (1.0 - 0.25 * t) + 0.003 * math.sin(t * math.pi))
+                    p = skull_surface(az, el_base, lift=lift_b * (1.0 - 0.22 * t) + 0.002 * math.sin(t * math.pi) + (0.0028 if hl else 0.0))
                     p[2] -= extra_drop * (u_d ** 1.05)
-                    back_w = smoothstep(1.95, 2.55, abs(az))
-                    rad_back = math.sqrt(max(0.15, 1.0 - min(0.85, (p[0] / (rx + 0.025)) ** 2)))
-                    tgt_y = neck_y_back * rad_back + 0.008 + 0.014 * (u_d ** 1.55)
-                    if p[1] < tgt_y:
-                        p[1] = p[1] * (1.0 - back_w) + tgt_y * back_w
-                    p[0] *= (1.0 + 0.04 * (u_d ** 1.4))
+                    # Drape smoothly inward to hug the real S-curve of the neck (eliminates hanging vertical back curtain!)
+                    back_w = smoothstep(1.90, 2.50, abs(az))
+                    rad_back = math.sqrt(max(0.15, 1.0 - min(0.85, (p[0] / (rx + 0.020)) ** 2)))
+                    nape_y_tgt = neck_y_back * rad_back + 0.012 + (0.003 if hl else 0.0) + 0.007 * (u_d ** 1.8)
+                    drape_w = smoothstep(0.05, 0.85, u_d) * back_w
+                    p[1] = p[1] * (1.0 - drape_w) + nape_y_tgt * drape_w
+                    p[0] *= (1.0 + 0.025 * (u_d ** 1.4))
                 else:
                     el = el0 - sp_el * t
-                    p = skull_surface(az, el, lift=lift_b * (1.0 - 0.34 * t) + 0.0025 * math.sin(t * math.pi))
+                    p = skull_surface(az, el, lift=lift_b * (1.0 - 0.25 * t) + 0.002 * math.sin(t * math.pi) + (0.0028 if hl else 0.0))
                 pts.append(p); ws.append(0.036 * (1.0 - 0.30 * (t ** 1.5)))
-            add_flat_wisp(pts, ws, arch_th=0.0012, is_highlight=hl)
+            add_flat_wisp(pts, ws, arch_th=0.0011, is_highlight=hl)
 
-    # 30 sleek occiput-to-nape +8cm lengthened neo-wolf wisps (draping naturally down to collar level z~0.575m!)
+    # 30 sleek occiput-to-nape +8cm lengthened neo-wolf wisps (smooth S-curve hugging neck -> ZERO hanging gap!)
     for tier_idx, (el_start, el_span, lift_top, w_base, drop_m) in enumerate((
-        (0.46, 1.50, 0.010, 0.042, 0.082),
-        (0.86, 1.82, 0.014, 0.036, 0.088),
+        (0.46, 1.50, 0.0080, 0.042, 0.082),
+        (0.86, 1.82, 0.0118, 0.036, 0.088),
     )):
         cnt = 16 if tier_idx == 0 else 14
         for i in range(cnt):
             fx = (float(i) / float(cnt - 1) - 0.5) * 2.04
             az = math.pi + fx * 0.96 + (0.04 if tier_idx == 1 else 0.0)
             is_hl = (tier_idx == 1) and (i in (2, 5, 8, 11))
-            # Center back longest (+8.5cm), tapering gracefully toward behind-ear sides (+5.5cm)
             side_taper = 1.0 - 0.30 * (abs(fx) ** 1.4)
             loc_drop = drop_m * side_taper
             pts, ws = [], []
@@ -549,21 +549,21 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
                 t = float(k) / 11.0
                 if t <= 0.56:
                     el = el_start - el_span * t
-                    lift = lift_top * (1.0 - 0.30 * t) + 0.0025 * math.sin(t * math.pi) + (0.0022 if is_hl else 0.0)
+                    lift = lift_top * (1.0 - 0.22 * t) + 0.0020 * math.sin(t * math.pi) + (0.0028 if is_hl else 0.0)
                     p = skull_surface(az, el, lift=lift)
                 else:
                     u_d = (t - 0.56) / 0.44
                     el = el_start - el_span * (0.56 + 0.24 * u_d)
-                    lift = lift_top * (1.0 - 0.35 * t) + 0.0025 * math.sin(t * math.pi) + (0.0022 if is_hl else 0.0)
+                    lift = lift_top * (1.0 - 0.25 * t) + 0.0020 * math.sin(t * math.pi) + (0.0028 if is_hl else 0.0)
                     p = skull_surface(az, el, lift=lift)
                     p[2] -= loc_drop * (u_d ** 1.02)
-                    # Keep cleanly outside neck cylinder & kick gently outward over T-shirt collar!
-                    rad_back = math.sqrt(max(0.15, 1.0 - min(0.85, (p[0] / (rx + 0.025)) ** 2)))
-                    min_nape_y = neck_y_back * rad_back + 0.008 + (0.004 if tier_idx == 1 else 0.0) + 0.015 * (u_d ** 1.55)
-                    p[1] = max(p[1], min_nape_y)
-                    p[0] *= (1.0 + 0.04 * (u_d ** 1.4))
+                    rad_back = math.sqrt(max(0.15, 1.0 - min(0.85, (p[0] / (rx + 0.020)) ** 2)))
+                    nape_y_tgt = neck_y_back * rad_back + 0.012 + (0.0035 if tier_idx == 1 else 0.0) + (0.0025 if is_hl else 0.0) + 0.008 * (u_d ** 1.8)
+                    drape_w = smoothstep(0.05, 0.85, u_d)
+                    p[1] = p[1] * (1.0 - drape_w) + nape_y_tgt * drape_w
+                    p[0] *= (1.0 + 0.025 * (u_d ** 1.4))
                 pts.append(p); ws.append(w_base * (1.0 - 0.36 * (t ** 1.5)))
-            add_flat_wisp(pts, ws, arch_th=0.0012, is_highlight=is_hl)
+            add_flat_wisp(pts, ws, arch_th=0.0011, is_highlight=is_hl)
 
     # Position-matched layered 3D Sideburn (もみあげ) meshes overlapping the exact measured FC3 texture sideburns!
     # Measured FC3 pre-ear dark sideburn span: z in [0.655..0.742], y in [-0.096..-0.060] (strictly in front of ear pinna!)
@@ -662,6 +662,13 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
     hair_obj.data.materials.append(h_mat)
 
     print(f"Built sleek Sho Hirano Center-Part Mash-Wolf hair: verts={len(hair_me.vertices)} polys={len(hair_me.polygons)}")
+    ha_chk = np.empty(len(hair_me.vertices) * 3, dtype=np.float32)
+    hair_me.vertices.foreach_get("co", ha_chk); ha_chk = ha_chk.reshape(-1, 3)
+    for z_chk in (0.68, 0.72, 0.75, 0.77, 0.79, 0.81):
+        mh_c = np.abs(h_co[:, 2] - z_chk) < 0.010
+        ma_c = np.abs(ha_chk[:, 2] - z_chk) < 0.010
+        if mh_c.any() and ma_c.any():
+            print(f"  hair_chk z={z_chk:.2f}: MPFB y=[{h_co[mh_c,1].min():+.4f},{h_co[mh_c,1].max():+.4f}] HAIR y=[{ha_chk[ma_c,1].min():+.4f},{ha_chk[ma_c,1].max():+.4f}]")
     return hair_obj
 
 
