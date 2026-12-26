@@ -1,6 +1,6 @@
 # PHC Motion Sim & PHYSHUMAN — 引き継ぎドキュメント（PHC_HANDOVER.md）
 
-最終更新: **2026-12-26** / **`PHYSHUMAN v2.14.1` (`versionCode=61`) FC3実写顔の位置・目元（寄り目・曇り）補正・クリスマス衣装＆ツリー刷新・2K PBR & 5種ジャンプ統合（Pixel 9a 未接続）**
+最終更新: **2026-12-26** / **`PHYSHUMAN v2.14.2` (`versionCode=62`) 首・後頭部歪み根本修正＆6:4センターパート黒地＋黄色メッシュヘア刷新（Blender全8方向検証済・Pixel 9a 未接続）**
 
 ---
 
@@ -13,17 +13,20 @@
 
 ---
 
-## 2. 現行リリース状態（`PHYSHUMAN v2.14.1`）
+## 2. 現行リリース状態（`PHYSHUMAN v2.14.2`）
 
-- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`31,628,376 bytes`, `30.16 MB`, `versionCode=61`, `versionName=2.14.1`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, `-O3 -flto=thin -fno-math-errno -ffp-contract=fast -fvisibility=hidden`, v3 署名 OK, `zipalign -c -P 16 4` OK, `resources.arsc` `ZIP_STORED(0)`, `lib*.so` `ZIP_DEFLATED(8)`, `SIGNED_ENTRIES=41`, `MISSING_VS_V2140=NONE`, `ADDED=[]`, `BAK_LEAK=0`, `libhuman_physics_demo.so` SHA-256 `68b9f48748c95bd8`, `1,126,592 B` stripped, `ANativeActivity_onCreate` export 確認済, APK 内 `jump_policy.bin` MD5 **`3A1CF8CB4C78A9833C3756C8D0698324`** / `human_mesh.bin` MD5 **`052DA9A96358DF9A2517F044D8DC9449`** / `human_atlas.bin` MD5 **`59D990CAF611E353CBA1F347340B2277`**）
-- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`（`v2.14.1`, `約 30.2 MB` 表記）
-- **v2.14.1 主な更新点（PC WebGL2・Android Vulkan 共通反映）**:
+- **公開 APK**: `d:\human_physics\android_demo\dist\web\app\physhuman\PHYSHUMAN.apk`（`31,243,352 bytes`, `29.80 MB`, `versionCode=62`, `versionName=2.14.2`, `minSdk=29`, `targetSdk=35`, Release ARM64-v8a, v3 署名 OK, `zipalign -c -P 16 4` OK, `SIGNED_ENTRIES=41`, `MISSING_VS_V2140=NONE`, `BAK_LEAK=0`, APK 内 `human_mesh.bin` MD5 **`B20CD8000B299989A281C50DC23FA7FA`** / `human_atlas.bin` MD5 **`E48591D0CA071FDF4BBD868748670FA1`** / `jump_policy.bin` MD5 **`3A1CF8CB4C78A9833C3756C8D0698324`**）
+- **公開 HTML**: `d:\human_physics\android_demo\dist\web\app\physhuman\index.html`（`v2.14.2`, `約 29.8 MB` 表記）
+- **v2.14.2 主な更新点（PC WebGL2・Android Vulkan 共通反映）**:
+  - **首・後頭部の歪み根本修正** (`export_mpfb_with_fc3.py`): `smoothstep(0.012, -0.025, h_co[:,1])` の `edge0 > edge1` 逆順バグにより前面ではなく後頭部・首裏（`y > +0.012`）が `+2.6〜+4.4cm` 後方へ押し出されていた問題を修正（`MPFB skull bounds: y_back +0.086→+0.042, neck_y_back +0.054→+0.018`）。全8方向（`front/34/left/right/back/back34/top34/full`）で自然な人の頭部・首シルエットへ復元し、額上端シュリンクラップと顎下 `-1.8mm` 収納も整備。
+  - **6:4 センターパート流し前髪・黒地＋黄色メッシュヘア刷新** (`human_mesh.bin` **`1,959,184 B`, `18,820` 頂点 / `31,439` 三角形**): 3列アトラス構成（黒ベースシェル・黒カード75%・非対称黄色メッシュカード25%）＋ `+2.2mm` 階層オフセット分離で Z-fighting と縞模様を完全排除し、参考写真に沿った自然な額V字分け目・耳見せ・襟足テーパーを Blender 8アングル＋WebGL2 で目視確認済。
+- **v2.14.1 主な更新点（継承・PC WebGL2・Android Vulkan 共通反映）**:
   - **FC3 実写顔の位置・目元（寄り目・曇り）補正** (`export_mpfb_with_fc3.py --res 2048 --deploy` → `human_mesh.bin` **`1,973,200 B`, `18,973` 頂点 / `31,536` 三角形** + 2K PBR 3アトラス各 `16,777,228 B`):
     - 原因特定: `pupil()` 初期シード `(545,300)` / `(708,412)` が実虹彩中心 `(570.0,312.2)` / `(722.7,414.9)` から **`-22px` / `-12px` 内側へズレていた**ため `R_raw_to_head`・`eye_sep (7.074→6.807cm)` が歪み、フラッシュ曇り除去とアイリス補正が右目（画面左）を外していた。また `z_shift=0.0` で顎が `+2.3..4.0cm` 高く、`y_shift=-0.008` で `+1.3cm` 前方に出ており、MPFB 額削除と顎タック不足により額の穴・二重顎が生じていた。
     - 修正: 実測中心シード＋ニュートラル暗色虹彩マスク・`z_shift=-0.010m / y_shift=+0.002m / scale_mul=1.06`・穏やかな外側緩和ワープ（`0.9px/512px`）＋暗エスプレッソ虹彩＆深瞳孔＋極小キャッチライト・MPFB 額完全水密維持＋顎/頬強タック（`y+0.044, z+0.028`）・シュリンクラップ最大変位クランプ（`1.4cm`）・前髪先端の額突き抜け除去を実装。Blender 5.2 6アングル＆瞳拡大図＆ライブ WebGL2 で目視確認済。
   - **クリスマス衣装（サンタ）＆ツリー雪化粧刷新** (`pc_demo/web/renderer.js`・`android_demo/native/src/gfx/VulkanRenderer.{h,cpp}` 完全同期): `human_mesh.bin` の実測ボーンローカル寸法（`Head z_mid=+0.004`, `Chest-Spine=+0.17m`, `Spine front z=+0.129`, `Pelvis y=0`）に合わせ、垂れサンタ帽（`p2=[0.176,0.212,-0.114]`）・密着ブリム＆ポンポン・`Spine/Chest` 途切れゼロの連続白前立て・食い込みゼロの黒革ベルト・中空4辺ゴールドバックル＋ピン・密着裾・左右対称手首/足首カフ（`santaCuffR/L`, `santaBootCuffR/L`）へ再設計。ツリーの厚い白帯を先端寄りの繊細な雪キャップ（`1.52..1.97 / 2.30..2.77 / 2.96..3.51`）へ改善。
   - **Android 統合**: 上記2K PBR アトラス・修正済み FC3 顔・サンタ衣装・`jump_policy.bin`（`jump_diverse_v4`）を `PHYSHUMAN_v2141.apk` (`30.16 MB`, `versionCode=61`) へ完全統合・監査済み。
-- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`（`PHYSHUMAN.apk` `31,628,376 B` / `index.html` `37,070 B` ともにリモートバイト数一致 `match=True` 確認済み）
+- **XREA 配備先**: `s601.xrea.com` `/public_html/app/physhuman/`（`PHYSHUMAN.apk` `31,243,352 B` / `index.html` `38,218 B` ともにリモートバイト数一致 `match=True` 確認済み）
 - **実機テスト状態**: Pixel 9a 未接続のため `v2.3.0`〜`v2.14.1` の実機目視・FPS/発熱計測は未実施（`v2.2.0` までの発熱低減＆60 FPS は確認済み）。
 - **v2.14.0 主な更新点（継承・4項目すべて実測検証＆ゼロ退行確認済み）**:
   - **開脚→狭脚の専用ニューラル単一歩（`narrow_policy.bin` = `narrow_v5_std`, MD5 `B797CF50481D`, 149D `AMPW`）**: `v2.13.0` の解析 2相コントローラは純粋横開脚 (`footFwd<=0.18, hSpd<0.20, 0.14s`) に限定され、実アプリ斜め開脚 `3/20`・ボール被弾後 `0/9` でしか発火しなかった。純粋物理2D単一歩教師（691クリーン軌跡＋左右鏡面拡張＝152,020フレーム）で BC 初期化 (`narrow_bc.bin`) → 反サバイバル周回タイムアウト付き完全 FP32 GPU PPO (`narrow_v4_std` → `narrow_v5_std`, `train_narrow_v3_gpu.py` / `train_narrow_v5_gpu.py`) を学習し、`MuJoCoSimulationCore.{h,cpp}` へ両足接地＋`0.30s` 両脚 50/50 安定ホールド出口（`calm=0.30, |XCoM|<=0.065, hSpd<0.14`）＆ `latScale = 1 + 0.35*(wS-1)` で統合。**実測: 20斜め・横開脚 `fired 3/20→19/20, 1step 15/20 (Standard 5/5, Stocky 4/4, falls=0/20, mean_slip=7.4cm, mean_pk=9.1cm, IMP bounce 0/20)` / Suite 2 `7/8 (falls=0/8)` / ボール被弾後32試行 `fired 0/9→6/9 (falls=0/32)` / Suite 1 起立72試行 `fired=33/72, refalls=3/72, idle_breaks=2`（ゼロ退行）**。
