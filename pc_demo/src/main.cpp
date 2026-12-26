@@ -233,7 +233,7 @@ int main(int argc, char* argv[]) {
     WriteLog(logFile, "webDir=" + webDir.string());
     WriteLog(logFile, "assetsDir=" + assetsDir.string());
 
-    // Initialize pure MuJoCo 4.1.0 + neural policy core (100% identical to Android v2.14.0!)
+    // Initialize pure MuJoCo 4.1.0 + neural policy core (100% identical to Android v2.14.5!)
     std::mutex coreMutex;
     std::unique_ptr<hpd::MuJoCoSimulationCore> simCore = std::make_unique<hpd::MuJoCoSimulationCore>(assetsDir.string());
     std::atomic<float> simTimeScale{1.0f};

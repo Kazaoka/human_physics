@@ -742,3 +742,12 @@
   2. Verified all 11 Blender renders + live WebGL2 `after_v2145` (`errors=0`, normal + improved Santa hat fit).
   3. Packed/aligned/signed/audited `PHYSHUMAN_v2145.apk` (`29,695,064 B` / `28.32 MB`, `versionCode=65`, `SIGNED_ENTRIES=41`, `MISSING_VS_V2140=NONE`, `BAK_LEAK=0`, `zipalign -c -P 16 4` OK, `v3` signature OK, `human_mesh.bin` MD5 `4792BCB6B2B27C8B4FE441937A9E0CB4`), uploaded to XREA `/public_html/app/physhuman/`.
 - **Modified files**: `android_demo/tools/{export_mpfb_with_fc3.py,mpfb_human_fc3.blend}`, `android_demo/app/src/main/assets/models/human_mesh.bin`, `android_demo/dist/{PHYSHUMAN.apk,PHYSHUMAN_v2145.apk}`, `android_demo/dist/web/app/physhuman/{PHYSHUMAN.apk,index.html}`, `docs/{PHC_HANDOVER,DEVELOPMENT_HISTORY}.md`.
+
+### 2026-12-27 06:59 – 07:04 JST — `PHYSHUMAN PC v2.14.5` Sync, Browser Cache Fix & Release Rebuild
+- **User Intent**: Update the PC app (`pc_demo`) to match `v2.14.5`.
+- **Findings**: `pc_demo` reads `android_demo/app/src/main/assets/` live, so it already pointed at the new files on disk, **but** `WsServer.cpp` served `/assets/` with `Cache-Control: public, max-age=3600` (so browsers could keep displaying stale `human_*.bin` for up to 1 hour), and `CMakeLists.txt` / `index.html` / `app.js` / `renderer.js` still showed `v2.14.0` / `v2.14`.
+- **Fixes Applied & Verified**:
+  - Updated `PHYSHUMAN_VERSION` to `"2.14.5"` in `pc_demo/CMakeLists.txt`, updated HUD/title/license text in `pc_demo/web/{index.html,app.js,renderer.js}` and comment in `pc_demo/src/main.cpp`.
+  - Changed `/assets/` response header in `pc_demo/src/WsServer.cpp` to `Cache-Control: no-store` and added `?v=2.14.5` + `cache: 'no-store'` in `pc_demo/web/index.html` and `pc_demo/web/renderer.js`.
+  - Rebuilt `pc_demo/build/Release/physhuman_pc.exe` (0 errors), verified `node --check` on `app.js`/`renderer.js`, verified `/api/status` returns `"version":"2.14.5"`, verified `HEAD /assets/models/human_mesh.bin` returns `Cache-Control: no-store` and `Content-Length: 2069440`, and verified live WebGL2 `after_pc2145` (`errors=0`, HUD displays `v2.14.5`).
+- **Modified files**: `pc_demo/CMakeLists.txt`, `pc_demo/src/{WsServer.cpp,main.cpp}`, `pc_demo/web/{index.html,app.js,renderer.js}`, `docs/{PHC_HANDOVER,DEVELOPMENT_HISTORY}.md`.

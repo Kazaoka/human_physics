@@ -1,4 +1,4 @@
-// PHYSHUMAN PC v2.14.0 browser controller.
+// PHYSHUMAN PC v2.14.5 browser controller.
 // Pure ES modules, zero external JS/CSS dependencies.
 // Handles "PHS1" binary WebSocket snapshots, camera tracking, PC pointer/keyboard controls,
 // Tilt drag-pad, heartbeat, and guaranteed browser-close shutdown beacon (/api/bye).

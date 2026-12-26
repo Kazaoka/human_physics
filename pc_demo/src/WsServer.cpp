@@ -346,7 +346,7 @@ struct WsServer::Impl {
                 QueueHttpText(c, 404, "Not Found", "text/plain; charset=utf-8", "Asset not found");
                 return;
             }
-            cacheable = true;
+            cacheable = false; // Local loopback: always serve latest human_*.bin without stale 1h cache!
         } else {
             const std::string rel = (path.front() == '/') ? path.substr(1) : path;
             if (!IsSafeSubpath(webRootCanon, webRootCanon / rel, filePath)) {

@@ -1,4 +1,4 @@
-// Pure zero-dependency WebGL2 (GLSL ES 3.00) renderer porting PHYSHUMAN v2.14.0 VulkanRenderer.cpp.
+// Pure zero-dependency WebGL2 (GLSL ES 3.00) renderer porting PHYSHUMAN v2.14.5 VulkanRenderer.cpp.
 // Supports GPU LBS skinning, MPFB2+FaceCapture#3+Hirano-hair PBR/Normal/ORM/SSS, 6-archetype AIST scaling,
 // 2048x2048 4-tap PCF shadows, X-Ray muscle torque glow + COM/support lines, ICE, XMAS Santa outfit/trees/
 // bulbs/stars/260 snowflakes, thrown balls, particles, 1/4-res Bloom + DoF + ACES Filmic. ZERO camera shake.
@@ -1558,16 +1558,17 @@ export class PhyshumanRenderer {
 
     async loadAssets(onProgress) {
         const fetchBuf = async (url) => {
-            const r = await fetch(url);
+            const r = await fetch(url, { cache: 'no-store' });
             if (!r.ok) throw new Error(`Failed to fetch ${url}: ${r.status}`);
             return r.arrayBuffer();
         };
         if (onProgress) onProgress('Loading human mesh & PBR atlases...');
+        const vq = '?v=2.14.5';
         const [meshBuf, atlasBuf, normalBuf, ormBuf] = await Promise.all([
-            fetchBuf('/assets/models/human_mesh.bin'),
-            fetchBuf('/assets/models/human_atlas.bin'),
-            fetchBuf('/assets/models/human_normal.bin'),
-            fetchBuf('/assets/models/human_orm.bin'),
+            fetchBuf('/assets/models/human_mesh.bin' + vq),
+            fetchBuf('/assets/models/human_atlas.bin' + vq),
+            fetchBuf('/assets/models/human_normal.bin' + vq),
+            fetchBuf('/assets/models/human_orm.bin' + vq),
         ]);
         this._uploadSkinnedMesh(meshBuf);
         this.atlasTex = this._uploadHpt1Texture(atlasBuf, true);
