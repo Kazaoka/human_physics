@@ -1,15 +1,20 @@
 #include "physics/MuJoCoSimulationCore.h"
 
+#ifdef __ANDROID__
 #include <android/log.h>
+#define HPD_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "HPD", __VA_ARGS__)
+#define HPD_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "HPD", __VA_ARGS__)
+#else
+#include <cstdio>
+#define HPD_LOGI(...) do { std::fprintf(stdout, "[INFO] " __VA_ARGS__); std::fputc('\n', stdout); } while (0)
+#define HPD_LOGE(...) do { std::fprintf(stderr, "[ERR]  " __VA_ARGS__); std::fputc('\n', stderr); } while (0)
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <sstream>
 #include <string>
-
-#define HPD_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "HPD", __VA_ARGS__)
-#define HPD_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "HPD", __VA_ARGS__)
 
 namespace hpd {
 
@@ -288,6 +293,7 @@ std::string BuildAgentXmlActuators(int idx) {
 
 } // namespace
 
+#ifdef __ANDROID__
 MuJoCoSimulationCore::MuJoCoSimulationCore(AAssetManager* assets) {
     if (assets) {
         ampPolicy_.LoadFromAsset(assets, "policies/amp_policy.bin", "AMPW");
@@ -303,6 +309,30 @@ MuJoCoSimulationCore::MuJoCoSimulationCore(AAssetManager* assets) {
         getupCrispPolicy_.LoadFromAsset(assets, "policies/getup_policy_crisp.bin", "GETW");
         getupSubduedPolicy_.LoadFromAsset(assets, "policies/getup_policy_subdued.bin", "GETW");
     }
+    InitSceneAndStartupAgents();
+}
+#endif
+
+MuJoCoSimulationCore::MuJoCoSimulationCore(const std::string& assetDir) {
+    const std::string base = (!assetDir.empty() && (assetDir.back() == '/' || assetDir.back() == '\\'))
+                                 ? assetDir
+                                 : (assetDir + "/");
+    ampPolicy_.LoadFromFile(base + "policies/amp_policy.bin", "AMPW");
+    runPolicy_.LoadFromFile(base + "policies/run_policy.bin", "AMPW");
+    sprintPolicy_.LoadFromFile(base + "policies/sprint_policy.bin", "AMPW");
+    stopPolicy_.LoadFromFile(base + "policies/stop_policy.bin", "AMPW");
+    narrowPolicy_.LoadFromFile(base + "policies/narrow_policy.bin", "AMPW");
+    idlePolicy_.LoadFromFile(base + "policies/idle_policy.bin", "AMPW");
+    recoveryPolicy_.LoadFromFile(base + "policies/recovery_policy.bin", "AMPW");
+    impactPolicy_.LoadFromFile(base + "policies/impact_policy.bin", "AMPW");
+    jumpPolicy_.LoadFromFile(base + "policies/jump_policy.bin", "AMPW");
+    getupPolicy_.LoadFromFile(base + "policies/getup_policy.bin", "GETW");
+    getupCrispPolicy_.LoadFromFile(base + "policies/getup_policy_crisp.bin", "GETW");
+    getupSubduedPolicy_.LoadFromFile(base + "policies/getup_policy_subdued.bin", "GETW");
+    InitSceneAndStartupAgents();
+}
+
+void MuJoCoSimulationCore::InitSceneAndStartupAgents() {
     if (!BuildMultiAgentScene()) {
         HPD_LOGE("MuJoCoSimulationCore: BuildMultiAgentScene FAILED");
         return;

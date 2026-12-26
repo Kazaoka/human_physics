@@ -90,3 +90,6 @@ android_demo/tools/*.blend1
 android_demo/tools/v*.png
 android_demo/tools/face_crop*.png
 android_demo/tools/facecapture3_preview/
+
+# PC demo build outputs
+pc_demo/build/

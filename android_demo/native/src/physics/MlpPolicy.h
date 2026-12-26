@@ -1,6 +1,8 @@
 #pragma once
 
+#ifdef __ANDROID__
 #include <android/asset_manager.h>
+#endif
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -10,7 +12,11 @@ namespace hpd {
 // Pure C++20 zero-dependency MLP inference runner for AMPW & GETW policy binaries.
 class MlpPolicy {
 public:
+#ifdef __ANDROID__
     bool LoadFromAsset(AAssetManager* assets, const char* assetPath, const char* expectedMagic);
+#endif
+    bool LoadFromBuffer(const uint8_t* data, size_t totalBytes, const char* label, const char* expectedMagic);
+    bool LoadFromFile(const std::string& filePath, const char* expectedMagic);
     bool IsLoaded() const { return loaded_; }
 
     uint32_t ObsDim() const { return obsDim_; }

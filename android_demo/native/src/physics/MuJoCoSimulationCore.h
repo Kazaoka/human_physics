@@ -1,8 +1,11 @@
 #pragma once
 
+#ifdef __ANDROID__
 #include <android/asset_manager.h>
+#endif
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "bridge/SimulationBridge.h"
@@ -22,7 +25,10 @@ public:
     static constexpr int kActDim = 33;
     static constexpr int kKpSites = 10;
 
+#ifdef __ANDROID__
     explicit MuJoCoSimulationCore(AAssetManager* assets);
+#endif
+    explicit MuJoCoSimulationCore(const std::string& assetDir);
     ~MuJoCoSimulationCore() override;
 
     void Step(float fixedDt) override;
@@ -159,6 +165,7 @@ private:
     void WakeTree(int treeId, bool neverSleep);
     void SleepTree(int treeId);
     void SyncSleepArrays();
+    void InitSceneAndStartupAgents();
     bool BuildMultiAgentScene();
     void ResetAgentPose(AgentSlot& a, float x, float y, float z, float yaw);
     void ParkAgent(AgentSlot& a, int slotIdx);

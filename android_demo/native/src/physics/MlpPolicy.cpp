@@ -1,12 +1,18 @@
 #include "physics/MlpPolicy.h"
 
+#ifdef __ANDROID__
 #include <android/log.h>
+#define HPD_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "HPD", __VA_ARGS__)
+#define HPD_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "HPD", __VA_ARGS__)
+#else
+#include <cstdio>
+#define HPD_LOGI(...) do { std::fprintf(stdout, "[INFO] " __VA_ARGS__); std::fputc('\n', stdout); } while (0)
+#define HPD_LOGE(...) do { std::fprintf(stderr, "[ERR]  " __VA_ARGS__); std::fputc('\n', stderr); } while (0)
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-
-#define HPD_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "HPD", __VA_ARGS__)
-#define HPD_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "HPD", __VA_ARGS__)
+#include <fstream>
 
 namespace hpd {
 
@@ -148,31 +154,20 @@ inline float SiLU(float x) {
 
 } // namespace
 
-bool MlpPolicy::LoadFromAsset(AAssetManager* assets, const char* assetPath, const char* expectedMagic) {
+bool MlpPolicy::LoadFromBuffer(const uint8_t* data, size_t totalBytes, const char* label, const char* expectedMagic) {
     loaded_ = false;
-    if (!assets) return false;
-    AAsset* asset = AAssetManager_open(assets, assetPath, AASSET_MODE_BUFFER);
-    if (!asset) {
-        HPD_LOGE("MlpPolicy: failed to open asset %s", assetPath);
+    if (!data || totalBytes < 20) {
+        HPD_LOGE("MlpPolicy: buffer too small: %s", label ? label : "(null)");
         return false;
     }
-    const size_t totalBytes = static_cast<size_t>(AAsset_getLength(asset));
-    if (totalBytes < 20) {
-        AAsset_close(asset);
-        HPD_LOGE("MlpPolicy: asset too small: %s", assetPath);
-        return false;
-    }
-    std::vector<uint8_t> buf(totalBytes);
-    AAsset_read(asset, buf.data(), totalBytes);
-    AAsset_close(asset);
 
-    if (std::memcmp(buf.data(), expectedMagic, 4) != 0) {
-        HPD_LOGE("MlpPolicy: magic mismatch in %s (expected %s)", assetPath, expectedMagic);
+    if (std::memcmp(data, expectedMagic, 4) != 0) {
+        HPD_LOGE("MlpPolicy: magic mismatch in %s (expected %s)", label ? label : "(null)", expectedMagic);
         return false;
     }
 
     uint32_t dims[4]{};
-    std::memcpy(dims, buf.data() + 4, sizeof(dims));
+    std::memcpy(dims, data + 4, sizeof(dims));
     obsDim_ = dims[0];
     h1_ = dims[1];
     h2_ = dims[2];
@@ -184,11 +179,11 @@ bool MlpPolicy::LoadFromAsset(AAssetManager* assets, const char* assetPath, cons
         static_cast<size_t>(h2_) * h1_ + h2_ +
         static_cast<size_t>(actDim_) * h2_ + actDim_;
     if (totalBytes < 20 + neededFloats * sizeof(float)) {
-        HPD_LOGE("MlpPolicy: truncated weights in %s", assetPath);
+        HPD_LOGE("MlpPolicy: truncated weights in %s", label ? label : "(null)");
         return false;
     }
 
-    const auto* f = reinterpret_cast<const float*>(buf.data() + 20);
+    const auto* f = reinterpret_cast<const float*>(data + 20);
     auto take = [&](std::vector<float>& dst, size_t n) {
         dst.assign(f, f + n);
         f += n;
@@ -208,9 +203,52 @@ bool MlpPolicy::LoadFromAsset(AAssetManager* assets, const char* assetPath, cons
     tmpH2_.resize(h2_);
     loaded_ = true;
     HPD_LOGI("MlpPolicy loaded %s (%s): (%u -> %u -> %u -> %u)",
-             assetPath, expectedMagic, obsDim_, h1_, h2_, actDim_);
+             label ? label : "(null)", expectedMagic, obsDim_, h1_, h2_, actDim_);
     return true;
 }
+
+bool MlpPolicy::LoadFromFile(const std::string& filePath, const char* expectedMagic) {
+    loaded_ = false;
+    std::ifstream ifs(filePath, std::ios::binary | std::ios::ate);
+    if (!ifs) {
+        HPD_LOGE("MlpPolicy: failed to open file %s", filePath.c_str());
+        return false;
+    }
+    const std::streamsize sz = ifs.tellg();
+    if (sz < 20) {
+        HPD_LOGE("MlpPolicy: file too small: %s", filePath.c_str());
+        return false;
+    }
+    ifs.seekg(0, std::ios::beg);
+    std::vector<uint8_t> buf(static_cast<size_t>(sz));
+    if (!ifs.read(reinterpret_cast<char*>(buf.data()), sz)) {
+        HPD_LOGE("MlpPolicy: failed to read file %s", filePath.c_str());
+        return false;
+    }
+    return LoadFromBuffer(buf.data(), buf.size(), filePath.c_str(), expectedMagic);
+}
+
+#ifdef __ANDROID__
+bool MlpPolicy::LoadFromAsset(AAssetManager* assets, const char* assetPath, const char* expectedMagic) {
+    loaded_ = false;
+    if (!assets) return false;
+    AAsset* asset = AAssetManager_open(assets, assetPath, AASSET_MODE_BUFFER);
+    if (!asset) {
+        HPD_LOGE("MlpPolicy: failed to open asset %s", assetPath);
+        return false;
+    }
+    const size_t totalBytes = static_cast<size_t>(AAsset_getLength(asset));
+    if (totalBytes < 20) {
+        AAsset_close(asset);
+        HPD_LOGE("MlpPolicy: asset too small: %s", assetPath);
+        return false;
+    }
+    std::vector<uint8_t> buf(totalBytes);
+    AAsset_read(asset, buf.data(), totalBytes);
+    AAsset_close(asset);
+    return LoadFromBuffer(buf.data(), buf.size(), assetPath, expectedMagic);
+}
+#endif
 
 void MlpPolicy::Forward(const float* obs, float* outAct) const {
     if (!loaded_) {

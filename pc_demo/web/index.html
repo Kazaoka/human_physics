@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PHYSHUMAN PC v2.14.0</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230b0f17' stroke='%2339d2ff' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='10' r='3.2' fill='%23ff9c3b'/%3E%3Cpath d='M16 14v7m-5-4l5-2 5 2m-4 4l-3 5m4-5l3 5' stroke='%23eef3ff' stroke-width='2.2' stroke-linecap='round' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <canvas id="glCanvas" aria-label="PHYSHUMAN 3D物理シミュレーションビュー"></canvas>
+
+  <!-- Minimal top-left live status badge -->
+  <header class="hud-badge" aria-label="ステータス">
+    <span class="brand">PHYSHUMAN</span>
+    <span class="ver">v2.14</span>
+    <span class="dot" id="connDot" aria-hidden="true"></span>
+    <span class="meta" id="hudMeta">接続中...</span>
+  </header>
+
+  <!-- Compact top-right state hint (fades unobtrusively on narrow screens) -->
+  <div class="hint-chip" id="hintChip" aria-hidden="true">
+    左クリック: 選択/目標 · 左ドラッグ: 投球 · 右ドラッグ: 視点 · ホイール: ズーム
+  </div>
+
+  <!-- Loading overlay -->
+  <div class="overlay" id="loadingOverlay" role="status" aria-live="polite">
+    <div class="overlay-card">
+      <div class="spinner" aria-hidden="true"></div>
+      <p class="overlay-title">PHYSHUMAN を初期化中</p>
+      <p class="overlay-sub" id="loadingText">WebGL2・物理サーバーへ接続しています...</p>
+    </div>
+  </div>
+
+  <!-- Disconnect / error overlay -->
+  <div class="overlay hidden" id="errorOverlay" role="alert">
+    <div class="overlay-card">
+      <p class="overlay-title" id="errorTitle">サーバー接続が終了しました</p>
+      <p class="overlay-sub" id="errorText">ブラウザを閉じるとバックグラウンドプロセスは自動終了します。</p>
+    </div>
+  </div>
+
+  <!-- Primary floating toolbar (Modern Web Guidance: focusgroup + roving-tabindex fallback) -->
+  <nav class="toolbar-wrap" aria-label="操作バー">
+    <div class="toolbar" id="mainToolbar" role="toolbar" aria-label="シミュレーション操作" focusgroup="toolbar wrap">
+      <!-- Agent count -->
+      <div class="group" role="group" aria-label="人数">
+        <button type="button" class="btn icon-btn" id="btnRemove" title="人数を減らす (-)" aria-label="人数を減らす">−</button>
+        <span class="count" id="agentCount" aria-live="off">3</span>
+        <button type="button" class="btn icon-btn" id="btnSpawn" title="人数を増やす (+)" aria-label="人数を増やす">+</button>
+      </div>
+
+      <div class="sep" role="separator" aria-orientation="vertical"></div>
+
+      <!-- Locomotion mode + Gather -->
+      <div class="group" role="group" aria-label="移動モード">
+        <button type="button" class="btn" id="btnGather" title="中央へ集合 (G)">GATH</button>
+        <button type="button" class="btn seg" data-loco="0" id="btnWalk" aria-pressed="true" title="歩き (1)">WALK</button>
+        <button type="button" class="btn seg" data-loco="1" id="btnJog" aria-pressed="false" title="ジョギング (2)">JOG</button>
+        <button type="button" class="btn seg" data-loco="2" id="btnSpr" aria-pressed="false" title="全力走 (3)">SPR</button>
+      </div>
+
+      <div class="sep" role="separator" aria-orientation="vertical"></div>
+
+      <!-- Visual & environment toggles -->
+      <div class="group" role="group" aria-label="表示と環境">
+        <button type="button" class="btn" id="btnXray" aria-pressed="false" title="筋肉トルク・重心表示 (X)">XRAY</button>
+        <button type="button" class="btn" id="btnXmas" aria-pressed="false" title="クリスマスモード (C)">XMAS</button>
+        <button type="button" class="btn" id="btnIce" aria-pressed="false" title="氷の床 (I)">ICE</button>
+        <button type="button" class="btn" id="btnTilt" popovertarget="tiltPopover" aria-expanded="false" aria-controls="tiltPopover" title="重力傾斜コントロール">TILT</button>
+      </div>
+
+      <div class="sep" role="separator" aria-orientation="vertical"></div>
+
+      <!-- Physics interventions -->
+      <div class="group" role="group" aria-label="物理介入">
+        <button type="button" class="btn accent" id="btnBall" title="ボールを投げる (Space)">BALL</button>
+        <button type="button" class="btn" id="btnImp" title="床を叩いて衝撃を与える (F)">IMP</button>
+        <button type="button" class="btn" id="btnSlow" aria-pressed="false" title="押している間 0.25x スロー (Shift)">SLOW</button>
+      </div>
+
+      <div class="sep" role="separator" aria-orientation="vertical"></div>
+
+      <!-- Overflow menu: Help / Reset / Licenses -->
+      <div class="group" role="group" aria-label="その他">
+        <button type="button" class="btn icon-btn" id="btnMore" popovertarget="morePopover" aria-expanded="false" aria-controls="morePopover" aria-label="ヘルプとリセット" title="ヘルプ・リセット・ライセンス">⋯</button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Native Popover: Gravity Tilt Pad -->
+  <div id="tiltPopover" class="popover-panel" popover="auto" role="dialog" aria-label="重力傾斜コントロール">
+    <div class="pop-head">
+      <span>重力傾斜 (最大 ±12°)</span>
+      <button type="button" class="btn mini" id="btnTiltReset">水平戻す</button>
+    </div>
+    <div class="tilt-pad" id="tiltPad" tabindex="0" role="application" aria-label="ドラッグして床の傾きを調整">
+      <div class="tilt-ring"></div>
+      <div class="tilt-cross-h"></div>
+      <div class="tilt-cross-v"></div>
+      <div class="tilt-knob" id="tiltKnob"></div>
+    </div>
+    <p class="pop-readout" id="tiltReadout">Pitch 0.0° · Roll 0.0°</p>
+  </div>
+
+  <!-- Native Popover: Help / Reset / Licenses -->
+  <div id="morePopover" class="popover-panel more-panel" popover="auto" role="dialog" aria-label="操作ガイドと設定">
+    <div class="pop-head">
+      <span>操作ガイド · PHYSHUMAN PC</span>
+      <button type="button" class="btn danger mini" id="btnReset">リセット (R)</button>
+    </div>
+    <dl class="key-list">
+      <dt>左クリック</dt><dd>人物選択（追従）/ 地面に目標配置</dd>
+      <dt>左ドラッグ</dt><dd>方向・速度つきボール投擲</dd>
+      <dt>右 / 中ドラッグ</dt><dd>カメラ回転（オービット）</dd>
+      <dt>ホイール</dt><dd>カメラズーム</dd>
+      <dt>Space</dt><dd>ロックオン人物へボール投擲</dd>
+      <dt>Shift (長押し)</dt><dd>0.25x スローモーション</dd>
+      <dt>1 / 2 / 3</dt><dd>WALK / JOG / SPR 切替</dd>
+      <dt>G / X / C / I / F</dt><dd>集合 / XRAY / XMAS / ICE / 床衝撃</dd>
+      <dt>+ / - / R</dt><dd>人数増減 / リセット</dd>
+    </dl>
+    <hr class="pop-sep">
+    <p class="license-note">
+      <strong>Physical Core:</strong> MuJoCo 4.1.0 (Apache-2.0, © Google DeepMind) ·
+      Android <code>v2.14.0</code> と同一の C++20 推論＋物理コアを使用。<br>
+      <strong>Assets:</strong> MPFB2 / MakeHuman (CC0 1.0) + FaceCapture #3 統合メッシュ。外部CDN不使用。
+    </p>
+  </div>
+
+  <div class="sr-only" role="status" aria-live="polite" id="srStatus"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
