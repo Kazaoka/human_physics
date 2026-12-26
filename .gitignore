@@ -75,6 +75,7 @@ phc_motion_sim/data/bvh/getup/
 !phc_motion_sim/train/checkpoints/MASTER_16H_FINAL_BUNDLE/
 !phc_motion_sim/train/checkpoints/MASTER_16H_FINAL_REPORT.md
 phc_motion_sim/checkpoints/
+phc_motion_sim/train/runs/
 
 # Android demo build outputs, third-party MuJoCo checkout, backups, and scratch screenshots
 android_demo/apk_stage/

@@ -81,9 +81,12 @@ private:
         float wideStanceHold = 0.0f;  // hands off frozen wide-stance STUMBLE -> single-step narrow / recoveryPolicy_!
         float sprintDecelTimer = 0.0f; // 0.50s gradual 2.0*hS decel before stopPolicy_ when leaving SPRINT
         float jogDecelTimer = 0.0f;    // 0.14s gradual 1.25*hS decel before stopPolicy_ when leaving JOG
-        // Pure-physics unilateral weight-shift -> single lifted swing step wide->narrow controller
-        int narrowPhase = 0;           // 0=off, 1=unilateral weight shift, 2=Froude-scaled lifted swing step
+        float stopStyle = 0.0f;        // v2.14.0 stop_v6 style: 0.0=Crisp-Plant, 0.5=Deep-Knee Lunge, 1.0=Check-Turn
+        float stopYawGoal = 0.0f;      // target facing yaw for stop_v6 (allows quarter-turn check-stop!)
+        // Pure-physics unilateral weight-shift -> single lifted swing step wide->narrow (narrowPolicy_ RL + PD fallback)
+        int narrowPhase = 0;           // 0=off, 1=active (RL or PD P1), 2=PD P2 fallback
         float narrowTimer = 0.0f;
+        float narrowCalmTimer = 0.0f;  // requires 0.30s bilateral 50/50 calm dwell before IDLE_PD handoff
         float narrowSide = 1.0f;       // +1=L stance/R swing, -1=R stance/L swing
         float narrowYaw0 = 0.0f;
         float narrowSwHx0 = 0.0f;      // captured swing hip_x on Phase 1->2 entry for lift-first arc
@@ -160,6 +163,7 @@ private:
     void ResetAgentPose(AgentSlot& a, float x, float y, float z, float yaw);
     void ParkAgent(AgentSlot& a, int slotIdx);
     void ParkBall(BallSlot& b, int slotIdx);
+    void BeginCalmStop(AgentSlot& a, float curBodyYaw, float curSpd, float stateTimerSec, float settleSec);
     void RunAgentPolicy(AgentSlot& a);
     void EmitEvent(const Vec3& pos, const Vec3& normal, float impulse, int type);
     float NextRand01();
@@ -171,6 +175,7 @@ private:
     MlpPolicy runPolicy_;
     MlpPolicy sprintPolicy_;
     MlpPolicy stopPolicy_;
+    MlpPolicy narrowPolicy_;        // 149D AMPW pure-physics single-step wide->narrow weight-shift-and-close
     MlpPolicy idlePolicy_;
     MlpPolicy recoveryPolicy_;
     MlpPolicy impactPolicy_;

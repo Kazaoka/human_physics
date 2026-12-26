@@ -52,6 +52,7 @@ struct AgentRenderData {
     Vec3 chestCenter{};
     float heightScale = 1.0f;
     float widthScale = 1.0f;
+    int archetypeIndex = 0; // 0=Standard, 1=TallLean, 2=Petite, 3=Athletic, 4=Stocky, 5=TallBroad
     Vec3 shirtColor{0.30f, 0.48f, 0.72f};
 };
 

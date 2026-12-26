@@ -1357,15 +1357,65 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
     ubo.xmas_params = {settings.xmasBlend, static_cast<float>(snap.simTimeSeconds), 0.0f, 0.0f};
     std::memcpy(sceneUBO_.mapped, &ubo, sizeof(ubo));
 
+    // Per-bone AIST anthropometric scaling per body archetype (0..5):
+    //   - Isotropic head scale (0.94..1.04) eliminates melon-head Stocky & egg-head TallLean!
+    //   - Regional chest/waist/pelvis/limb X/Z ratios give genuine V-taper (Athletic), lean model (TallLean),
+    //     compact balanced (Petite), and sturdy natural build (Stocky/TallBroad) while locking axial Y = hS
+    //     on torso/limbs so every joint & shoe sole stays 100% connected with ZERO detachment!
+    auto computeBoneScale = [](const AgentRenderData& a, size_t bi) -> Vec3 {
+        struct ArchShape {
+            float headIso;
+            float chestX, chestZ;
+            float waistX, waistZ;
+            float pelvisX, pelvisZ;
+            float armXZ, legXZ, extXZ;
+        };
+        static constexpr ArchShape kShapes[6] = {
+            // 0 Standard (172cm, ~7.5 heads)
+            {1.00f, 1.00f, 1.00f, 0.98f, 0.98f, 1.00f, 1.00f, 0.99f, 1.00f, 1.00f},
+            // 1 Tall & Lean (189cm, ~8.0 heads, sleek athletic fashion-model silhouette)
+            {1.01f, 0.92f, 0.89f, 0.84f, 0.85f, 0.88f, 0.87f, 0.86f, 0.87f, 0.93f},
+            // 2 Petite (152cm, ~7.0 heads, soft narrow shoulders, balanced hip ratio)
+            {0.94f, 0.85f, 0.86f, 0.82f, 0.83f, 0.91f, 0.90f, 0.84f, 0.88f, 0.88f},
+            // 3 Athletic (179cm, ~7.7 heads, crisp V-taper chest/shoulders -> trim waist!)
+            {1.01f, 1.10f, 1.08f, 0.96f, 0.96f, 1.02f, 1.01f, 1.08f, 1.06f, 1.03f},
+            // 4 Stocky (158cm, ~7.1 heads, isotropic natural head — ZERO 1.28x melon-head distortion!)
+            {0.98f, 1.16f, 1.16f, 1.14f, 1.16f, 1.15f, 1.15f, 1.14f, 1.15f, 1.02f},
+            // 5 Tall & Broad (189cm, ~7.9 heads, powerful V-taper heavy athletic frame)
+            {1.04f, 1.16f, 1.15f, 1.07f, 1.08f, 1.11f, 1.10f, 1.14f, 1.13f, 1.08f},
+        };
+        const int idx = (a.archetypeIndex >= 0 && a.archetypeIndex < 6) ? a.archetypeIndex : 0;
+        const ArchShape& s = kShapes[idx];
+        const float hS = a.heightScale;
+        switch (bi) {
+        case kBoneHead:      return {s.headIso, s.headIso, s.headIso};
+        case kBoneChest:     return {s.chestX,  hS, s.chestZ};
+        case kBoneSpine:     return {s.waistX,  hS, s.waistZ};
+        case kBonePelvis:    return {s.pelvisX, hS, s.pelvisZ};
+        case kBoneRUpperArm:
+        case kBoneLUpperArm:
+        case kBoneRForearm:
+        case kBoneLForearm:  return {s.armXZ,   hS, s.armXZ};
+        case kBoneRHand:
+        case kBoneLHand:     return {s.extXZ,   hS, s.extXZ};
+        case kBoneRThigh:
+        case kBoneLThigh:
+        case kBoneRShin:
+        case kBoneLShin:     return {s.legXZ,   hS, s.legXZ};
+        case kBoneRFoot:
+        case kBoneLFoot:     return {s.extXZ,   hS, s.extXZ};
+        default:             return {a.widthScale, hS, a.widthScale};
+        }
+    };
+
     auto* mArr = static_cast<float*>(muscleSSBO_.mapped);
     auto* sArr = static_cast<Mat4*>(skinSSBO_.mapped);
     for (size_t ai = 0; ai < snap.agents.size() && (ai + 1) * kBoneCount <= kMaxMuscles; ++ai) {
         const auto& a = snap.agents[ai];
-        const Mat4 bodyScale = Mat4::scale({a.widthScale, a.heightScale, a.widthScale});
         for (size_t bi = 0; bi < kBoneCount; ++bi) {
             mArr[ai * kBoneCount + bi] = (bi < a.muscleActivations.size()) ? a.muscleActivations[bi] : 0.1f;
             if (bi < a.boneTransforms.size()) {
-                sArr[ai * kBoneCount + bi] = a.boneTransforms[bi] * bodyScale * invBind_[bi];
+                sArr[ai * kBoneCount + bi] = a.boneTransforms[bi] * Mat4::scale(computeBoneScale(a, bi)) * invBind_[bi];
             } else {
                 sArr[ai * kBoneCount + bi] = Mat4::identity();
             }
@@ -1470,7 +1520,7 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
                     const auto& a = snap.agents[ai];
                     if (a.boneTransforms.size() < kBoneCount) continue;
                     const auto boneMat = [&](int bi) -> Mat4 {
-                        return a.boneTransforms[bi] * Mat4::scale({a.widthScale, a.heightScale, a.widthScale});
+                        return a.boneTransforms[bi] * Mat4::scale(computeBoneScale(a, static_cast<size_t>(bi)));
                     };
                     const bool isLocked = (a.id == settings.lockedAgentId);
                     const float hBoost = isLocked ? 1.24f : 1.06f;
