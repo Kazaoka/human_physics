@@ -56,7 +56,8 @@ HEAD_LIFT_Z = 0.015  # +1.5 cm clean neck elongation in Blender meters
 
 
 def smoothstep(edge0: float, edge1: float, x: np.ndarray | float):
-    t = np.clip((x - edge0) / max(1e-6, edge1 - edge0), 0.0, 1.0)
+    denom = np.maximum(1e-6, edge1 - edge0)
+    t = np.clip((x - edge0) / denom, 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
@@ -194,49 +195,59 @@ def height_to_normal_u8(height: np.ndarray, strength: float) -> np.ndarray:
     return out
 
 
-def generate_sho_hirano_hair_textures(w: int = 256, h: int = 512):
-    """Procedural anisotropic Japanese dark-espresso hair PBR maps (zero plastic glare!).
-    UV convention on our procedural 3D hair locks:
-      u in [0..1]: across lock width (0.5 = center ridge, 0/1 = soft shaded lock edges)
-      v in [0..1]: along lock length (0 = tip [bottom row], 1 = root [top row] in Blender UV -> top-left row 0 = root!)
+def generate_sho_hirano_hair_textures(w: int = 512, h: int = 1024):
+    """High-res Japanese dark-espresso hair PBR maps with split atlas layout:
+      - Left half  u in [0.0, 0.5]: opaque continuous silky base shell (zero scalp bleed)
+      - Right half u in [0.5, 1.0]: feathered alpha-tapered wispy strand cards (soft tips!)
+    UV convention: row 0 = root (Blender v=1), row h-1 = tip (Blender v=0).
     """
     rng = np.random.default_rng(21407)
     u = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
-    v = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]  # row 0 = root (v=0), row h-1 = tip (v=1)
+    v = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
 
-    # Multi-frequency vertical hair strand filaments with subtle wave wobble
+    # Fine multi-frequency silky vertical hair fibers (zero chunky tubes)
     strand = np.zeros((h, w), dtype=np.float32)
-    for freq, amp, wav in ((22.0, 0.36, 0.015), (48.0, 0.28, 0.010), (96.0, 0.22, 0.006), (170.0, 0.14, 0.004)):
+    for freq, amp, wav in ((28.0, 0.34, 0.010), (62.0, 0.28, 0.007), (128.0, 0.22, 0.004), (240.0, 0.16, 0.003)):
         ph = float(rng.uniform(0.0, 2.0 * math.pi))
-        u_w = u + wav * np.sin(v * 6.28318 * (1.2 + freq * 0.01) + ph)
+        u_w = u + wav * np.sin(v * 6.28318 * (1.1 + freq * 0.008) + ph)
         strand += amp * np.sin(u_w * 2.0 * math.pi * freq + ph)
-    # Add fine per-column fiber jitter
-    col_n = rng.normal(0.0, 0.22, (1, w)).astype(np.float32)
+    col_n = rng.normal(0.0, 0.26, (1, w)).astype(np.float32)
     col_n = box_blur_2d(np.repeat(col_n, 4, axis=0), 1)[0:1, :]
-    strand = np.clip(0.50 + 0.24 * strand + 0.22 * col_n, 0.0, 1.0)
+    strand = np.clip(0.50 + 0.26 * strand + 0.26 * col_n, 0.0, 1.0)
 
-    # Subtle anisotropic silk sheen band along mid-shaft + darker roots for depth!
-    root_dark = 0.62 + 0.38 * smoothstep(0.0, 0.24, v)
-    tip_soft = 1.0 - 0.12 * smoothstep(0.82, 1.0, v)
-    edge_ao = 0.72 + 0.28 * np.sin(u * math.pi)
-    sheen_band = 0.08 * np.exp(-((v - 0.42) / 0.20) ** 2) * (0.4 + 0.6 * strand)
+    # Rich dark espresso with delicate warm-chestnut mid-shaft shimmer & deep roots
+    root_dark = 0.58 + 0.42 * smoothstep(0.0, 0.26, v)
+    tip_tone = 1.0 + 0.10 * smoothstep(0.70, 1.0, v)
+    sheen_band = 0.10 * np.exp(-((v - 0.40) / 0.18) ** 2) * (0.4 + 0.6 * strand)
+    base_rgb = np.array([54.0, 41.0, 34.0], dtype=np.float32)
+    lum_mod = root_dark * tip_tone * (0.76 + 0.54 * strand) + sheen_band * 1.4
 
-    # Natural Japanese rich dark-espresso brown/black (fine strand detail clearly visible, silky matte-satin!)
-    base_rgb = np.array([48.0, 38.0, 32.0], dtype=np.float32)
-    lum_mod = root_dark * tip_soft * edge_ao * (0.78 + 0.50 * strand) + sheen_band * 2.0
     albedo = np.empty((h, w, 4), dtype=np.uint8)
     for c in range(3):
-        albedo[..., c] = np.clip(base_rgb[c] * lum_mod + sheen_band * 24.0, 18.0, 112.0).astype(np.uint8)
-    albedo[..., 3] = 255
+        warm = 1.05 if c == 0 else (0.98 if c == 1 else 0.90)
+        albedo[..., c] = np.clip(base_rgb[c] * lum_mod * warm + sheen_band * 18.0, 16.0, 128.0).astype(np.uint8)
 
-    # Fine vertical hair-filament normal map (silky anisotropic sheen, NOT chunky tubes)
-    convex = 0.14 * np.sin(u * math.pi)
-    height_f = 0.72 * strand + convex
-    normal = height_to_normal_u8(height_f, strength=2.6)
+    # Alpha: LEFT half (shell) fully opaque; RIGHT half (wisp cards) fuller silky feathered locks (no needle comb teeth!)
+    u_card = np.clip((u - 0.5) * 2.0, 0.0, 1.0)
+    card_edge = np.maximum(0.0, np.sin(u_card * math.pi)) ** 0.36
+    # Individual tapering strand lengths concentrated softly in the bottom 25% of each lock card
+    card_len = 0.80 + 0.19 * (
+        0.5 + 0.32 * np.sin(u_card * math.pi * 7.0 + 0.5)
+        + 0.18 * np.cos(u_card * math.pi * 17.0 - 0.4)
+    ) + 0.06 * (strand - 0.5)
+    tip_alpha = 1.0 - smoothstep(card_len - 0.24, card_len + 0.02, v)
+    strand_gap = np.clip(0.88 + 0.45 * strand - 0.42 * smoothstep(0.68, 0.99, v), 0.0, 1.0)
+    wisp_alpha = np.clip(card_edge * tip_alpha * strand_gap * 1.30, 0.0, 1.0)
+    alpha_f = np.where(u < 0.5, 1.0, wisp_alpha)
+    albedo[..., 3] = np.clip(alpha_f * 255.0 + 0.5, 0, 255).astype(np.uint8)
 
-    # Satin-matte hair-balm ORM: Roughness 0.62..0.76 (ZERO plastic glare!), Metallic 0
-    ao_f = np.clip(0.58 + 0.38 * (root_dark * edge_ao * (0.55 + 0.45 * strand)), 0.50, 0.98)
-    rough_f = np.clip(0.74 - 0.11 * strand - 0.05 * np.exp(-((v - 0.42) / 0.22) ** 2), 0.60, 0.78)
+    # Fine vertical hair-filament normal map (Kajiya-Kay shader handles primary silky gloss!)
+    height_f = 0.82 * strand
+    normal = height_to_normal_u8(height_f, strength=1.8)
+
+    # Natural hair-balm roughness 0.48..0.64 (Kajiya-Kay gives silky ribbon highlight, ZERO plastic dome!)
+    ao_f = np.clip(0.52 + 0.44 * (root_dark * (0.50 + 0.50 * strand)), 0.46, 0.98)
+    rough_f = np.clip(0.62 - 0.12 * strand - 0.05 * np.exp(-((v - 0.40) / 0.20) ** 2), 0.46, 0.66)
     orm = np.empty((h, w, 4), dtype=np.uint8)
     orm[..., 0] = np.clip(ao_f * 255.0 + 0.5, 0, 255).astype(np.uint8)
     orm[..., 1] = np.clip(rough_f * 255.0 + 0.5, 0, 255).astype(np.uint8)
@@ -315,30 +326,31 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
         d_part = math.atan2(math.sin(az - part_az), math.cos(az - part_az))
         ap = abs(d_part)
         aa = abs(az)
-        feather = 0.036 * math.sin(az * 15.0 + 0.4) + 0.020 * math.cos(az * 27.0 - 0.7)
+        # Subtle organic contour; lush overlapping curtain-bang cards hide the shell edge completely!
+        feather = 0.010 * math.sin(az * 11.0 + 0.4) + 0.006 * math.cos(az * 19.0 - 0.7)
 
-        if ap < 0.30:
-            # Breezy inverted-V forehead window showing clean FC3 forehead above brows (100% hides crop seam!)
-            u = ap / 0.30
-            return 0.16 - 0.20 * (u ** 1.28) + 0.30 * feather
-        elif aa < 0.96:
-            # Sleek Sho Hirano curtain bangs draping gracefully across outer brow & upper cheekbone
-            u = (aa - 0.28) / 0.68
-            return -0.04 - 0.19 * math.sin(u * math.pi * 0.85) - 0.15 * u + 0.55 * feather
-        elif aa < 1.38:
-            # Sleek tapered pre-ear sideburn covering temple seam 100% down to mid-ear!
-            u = (aa - 0.96) / 0.42
-            sideburn = -0.17 * math.sin(u * math.pi)
-            return -0.28 + sideburn + 0.45 * feather
+        if ap < 0.36:
+            # Soft inverted-V hairline tucked smoothly inside layered curtain bangs (zero dark gap!)
+            u = ap / 0.36
+            return 0.16 - 0.14 * (u ** 1.15) + 0.25 * feather
+        elif aa < 1.00:
+            # Sweep smoothly down toward temples beneath layered side-swept curtain cards
+            u = (aa - 0.38) / 0.62
+            return 0.06 - 0.20 * math.sin(u * math.pi * 0.85) - 0.14 * u + 0.40 * feather
+        elif aa < 1.40:
+            # Tapered pre-ear sideburn covering temple seam down to mid-ear
+            u = (aa - 1.00) / 0.40
+            sideburn = -0.15 * math.sin(u * math.pi)
+            return -0.26 + sideburn + 0.35 * feather
         elif aa < 1.82:
-            # Soft ear-skimming arch sweeping cleanly down behind the ear into the wolf nape!
-            u = (aa - 1.38) / 0.44
-            ear_arch = 0.13 * math.sin(u * math.pi)
-            return -0.28 - 0.40 * u + ear_arch + 0.45 * feather
+            # Ear-skimming arch sweeping behind the ear into the wolf nape
+            u = (aa - 1.40) / 0.42
+            ear_arch = 0.11 * math.sin(u * math.pi)
+            return -0.26 - 0.36 * u + ear_arch + 0.35 * feather
         else:
-            # Full continuous mash-wolf occiput flowing smoothly into feathered neo-wolf nape!
+            # Rounded occiput shell tucked slightly higher so 2-tier feathered nape wisps taper cleanly (no horizontal band!)
             u = (aa - 1.82) / (math.pi - 1.82)
-            return -0.68 - 0.32 * smoothstep(0.0, 1.0, u) + 1.05 * feather
+            return -0.62 - 0.20 * smoothstep(0.0, 1.0, u) + 0.45 * feather
 
     p_crown = skull_surface(math.pi, 1.50, lift=0.011)
     crown_v = bm.verts.new(tuple(p_crown.tolist()))
@@ -355,24 +367,23 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
             el = 1.48 * (1.0 - f_curve) + el_bot * f_curve
             aa = abs(az)
 
-            # Smooth rounded crown (fade part_banks out near top pole -> ZERO crown horns!)
-            part_w = smoothstep(0.18, 0.44, frac)
-            part_groove = math.exp(-((d_part) / 0.085) ** 2) * max(0.0, math.cos(d_part)) * part_w * (1.0 - 0.40 * frac)
-            part_banks = (math.exp(-((abs(d_part) - 0.26) / 0.24) ** 2) * max(0.0, math.cos(d_part))
+            part_w = smoothstep(0.20, 0.46, frac)
+            part_groove = math.exp(-((d_part) / 0.085) ** 2) * max(0.0, math.cos(d_part)) * part_w * (1.0 - 0.35 * frac)
+            part_banks = (math.exp(-((abs(d_part) - 0.26) / 0.25) ** 2) * max(0.0, math.cos(d_part))
                           * part_w * math.sin(min(1.0, frac * 1.25) * math.pi))
-            top_air = 0.006 * max(0.0, math.sin(el)) * (1.0 - 0.5 * frac)
-            occiput_round = 0.014 * max(0.0, -math.cos(az)) * math.sin(min(1.0, frac * 1.15) * math.pi)
-            flow_az = az + (0.30 if d_part >= 0 else -0.30) * max(0.0, math.cos(az)) * frac
-            lock_ridge = (0.0036 * math.sin(flow_az * 16.0 + frac * 1.8)
-                          + 0.0020 * math.cos(flow_az * 29.0 - frac * 2.6)) * math.sin(frac * math.pi)
+            top_air = 0.005 * max(0.0, math.sin(el)) * (1.0 - 0.5 * frac)
+            occiput_round = 0.012 * max(0.0, -math.cos(az)) * math.sin(min(1.0, frac * 1.15) * math.pi)
+            flow_az = az + (0.28 if d_part >= 0 else -0.28) * max(0.0, math.cos(az)) * frac
+            # Ultra-subtle organic macro flow (eliminates chunky clay melon ridges!)
+            lock_ridge = (0.0009 * math.sin(flow_az * 14.0 + frac * 1.5)
+                          + 0.0005 * math.cos(flow_az * 24.0 - frac * 2.1)) * math.sin(frac * math.pi)
 
             side_tuck = -0.002 * (math.sin(az) ** 2) * smoothstep(0.35, 0.95, frac)
-            base_vol = 0.012 * (1.0 - 0.55 * (frac ** 2.0)) + 0.004 * math.sin(frac * math.pi)
-            lift = base_vol + top_air + 0.009 * part_banks - 0.005 * part_groove + occiput_round + side_tuck + lock_ridge
+            base_vol = 0.011 * (1.0 - 0.55 * (frac ** 2.0)) + 0.003 * math.sin(frac * math.pi)
+            lift = base_vol + top_air + 0.008 * part_banks - 0.004 * part_groove + occiput_round + side_tuck + lock_ridge
 
             p = skull_surface(az, el, lift=lift)
 
-            # Front curtain bangs drape closely over forehead & sweep smoothly back past temples
             if aa < 1.10 and frac > 0.48:
                 t_b = (frac - 0.48) / 0.52
                 p[1] -= 0.004 * (1.0 - 0.45 * aa) * math.sin(t_b * math.pi)
@@ -380,10 +391,9 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
                     p[0] += (1.0 if d_part >= 0 else -1.0) * 0.003 * (t_b ** 2)
                     p[1] += 0.004 * (t_b ** 2)
 
-            # Feathered neo-wolf nape: soft outward flick ONLY on final 25% of tips (never pulls inside neck!)
             if aa > 1.80 and frac > 0.72:
                 t_n = (frac - 0.72) / 0.28
-                p[1] += 0.007 * (t_n ** 2.0)
+                p[1] += 0.005 * (t_n ** 2.0)
 
             ring.append(bm.verts.new(tuple(p.tolist())))
         rings_outer.append(ring)
@@ -391,15 +401,18 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
     inner_rim = []
     for j in range(n_az):
         p_out = np.array(rings_outer[-1][j].co, dtype=np.float32)
-        p_in = p_out + np.array([(cx - p_out[0]) * 0.10, (cy - p_out[1]) * 0.10, 0.004], dtype=np.float32)
+        # Tuck strictly inward horizontally at z - 0.002 (eliminates back-of-head comb teeth!)
+        p_in = p_out + np.array([(cx - p_out[0]) * 0.14, (cy - p_out[1]) * 0.14, -0.002], dtype=np.float32)
         inner_rim.append(bm.verts.new(tuple(p_in.tolist())))
 
+    # Base shell maps to OPAQUE LEFT HALF of hair tile: u in [0.02, 0.48]
     for j in range(n_az):
         jn = (j + 1) % n_az
         f = bm.faces.new((crown_v, rings_outer[0][jn], rings_outer[0][j]))
         f.smooth = True
-        u0 = (float(j) * 6.0 / n_az) % 1.0; u1 = u0 + 6.0 / n_az
-        for loop, uv in zip(f.loops, ((0.5, 0.99), (min(1.0, u1), 0.94), (u0, 0.94))):
+        u0 = 0.02 + ((float(j) * 4.0 / n_az) % 1.0) * 0.42
+        u1 = min(0.48, u0 + (4.0 / n_az) * 0.42)
+        for loop, uv in zip(f.loops, ((0.25, 0.99), (u1, 0.94), (u0, 0.94))):
             loop[uv_layer].uv = uv
 
     for ri in range(n_el - 1):
@@ -408,7 +421,8 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
             jn = (j + 1) % n_az
             f = bm.faces.new((rings_outer[ri][j], rings_outer[ri][jn], rings_outer[ri + 1][jn], rings_outer[ri + 1][j]))
             f.smooth = True
-            u0 = float(j % 8) / 8.0; u1 = u0 + 0.125
+            u0 = 0.02 + float(j % 8) / 8.0 * 0.44
+            u1 = u0 + 0.055
             for loop, uv in zip(f.loops, ((u0, v0), (u1, v0), (u1, v1), (u0, v1))):
                 loop[uv_layer].uv = uv
 
@@ -417,12 +431,12 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
         f = bm.faces.new((rings_outer[-1][j], rings_outer[-1][jn], inner_rim[jn], inner_rim[j]))
         f.smooth = True
         for loop in f.loops:
-            loop[uv_layer].uv = (0.5, 0.04)
+            loop[uv_layer].uv = (0.25, 0.06)
 
     # ------------------------------------------------------------------
-    # MESH B: 30 Thin, Sleek Overlapping Surface Wisps (自然な毛束感 across front/crown/sides/back!)
+    # MESH B: 52 Delicate Alpha-Feathered Wispy Hair Cards (u in [0.51, 0.99])
     # ------------------------------------------------------------------
-    def add_flat_wisp(pts: list[np.ndarray], widths: list[float], arch_th: float = 0.0022):
+    def add_flat_wisp(pts: list[np.ndarray], widths: list[float], arch_th: float = 0.0014):
         n = len(pts)
         w_rings = []
         for i in range(n):
@@ -436,14 +450,14 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
             side = side / max(1e-6, float(np.linalg.norm(side)))
             out_n = np.cross(side, tang)
             hw = widths[i] * 0.5
-            th = arch_th * (1.0 - 0.72 * float(i) / float(n - 1))
+            th = arch_th * (1.0 - 0.80 * float(i) / float(n - 1))
             vl = bm.verts.new(tuple((p - side * hw).tolist()))
             vm = bm.verts.new(tuple((p + out_n * th).tolist()))
             vr = bm.verts.new(tuple((p + side * hw).tolist()))
             w_rings.append((vl, vm, vr))
         for i in range(n - 1):
             v0 = 1.0 - float(i) / float(n - 1); v1 = 1.0 - float(i + 1) / float(n - 1)
-            for a, b, ua, ub in ((0, 1, 0.05, 0.50), (1, 2, 0.50, 0.95)):
+            for a, b, ua, ub in ((0, 1, 0.52, 0.75), (1, 2, 0.75, 0.98)):
                 try:
                     f = bm.faces.new((w_rings[i][a], w_rings[i][b], w_rings[i + 1][b], w_rings[i + 1][a]))
                     f.smooth = True
@@ -452,58 +466,64 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
                 except ValueError:
                     pass
 
-    # 10 sleek sweeping Sho Hirano center-part curtain bang locks framing forehead V & temples!
-    for side, az_off, len_el, sw_az, lift_r, w0 in (
-        (+1, 0.08, 0.78, +0.52, 0.014, 0.018), (-1, 0.08, 0.80, -0.54, 0.014, 0.018),
-        (+1, 0.18, 0.86, +0.54, 0.015, 0.020), (-1, 0.18, 0.86, -0.54, 0.015, 0.020),
-        (+1, 0.30, 0.90, +0.50, 0.014, 0.020), (-1, 0.30, 0.90, -0.50, 0.014, 0.020),
-        (+1, 0.44, 0.88, +0.44, 0.014, 0.020), (-1, 0.44, 0.88, -0.44, 0.014, 0.020),
-        (+1, 0.60, 0.86, +0.36, 0.013, 0.019), (-1, 0.60, 0.86, -0.36, 0.013, 0.019),
-    ):
-        pts, ws = [], []
-        for k in range(9):
-            t = float(k) / 8.0
-            az = part_az + side * az_off + sw_az * (t ** 0.86)
-            el = 0.74 + 0.06 * math.sin(min(1.0, t * 2.0) * math.pi) * (1.0 - t) - len_el * (t ** 1.12)
-            p = skull_surface(az, el, lift=lift_r * (1.0 - 0.35 * t) + 0.007 * math.sin(t * math.pi))
-            p[1] -= 0.003 * math.sin(t * math.pi)
-            if t > 0.70:
-                tf = (t - 0.70) / 0.30
-                p[0] += side * 0.003 * tf * tf; p[1] += 0.005 * tf * tf
-            pts.append(p); ws.append(w0 * (1.0 - 0.88 * (t ** 1.7)))
-        add_flat_wisp(pts, ws, arch_th=0.0024)
+    # 24 lush 2-tier overlapping Sho Hirano center-part curtain bang cards (covers hairline seamlessly!)
+    for tier_lift, w_mul, len_mul in ((0.011, 1.08, 0.98), (0.018, 0.96, 1.05)):
+        for side, az_off, len_el, sw_az, w0 in (
+            (+1, 0.02, 0.92, +0.44, 0.036), (-1, 0.02, 0.94, -0.46, 0.036),
+            (+1, 0.11, 0.98, +0.50, 0.038), (-1, 0.11, 0.98, -0.50, 0.038),
+            (+1, 0.22, 1.04, +0.48, 0.040), (-1, 0.22, 1.04, -0.48, 0.040),
+            (+1, 0.36, 1.08, +0.44, 0.040), (-1, 0.36, 1.08, -0.44, 0.040),
+            (+1, 0.52, 1.08, +0.36, 0.038), (-1, 0.52, 1.08, -0.36, 0.038),
+            (+1, 0.72, 1.06, +0.26, 0.038), (-1, 0.72, 1.06, -0.26, 0.038),
+        ):
+            pts, ws = [], []
+            for k in range(10):
+                t = float(k) / 9.0
+                az = part_az + side * az_off + sw_az * (t ** 0.84)
+                el = 0.86 + 0.06 * math.sin(min(1.0, t * 2.0) * math.pi) * (1.0 - t) - (len_el * len_mul) * (t ** 1.08)
+                p = skull_surface(az, el, lift=tier_lift * (1.0 - 0.25 * t) + 0.008 * math.sin(t * math.pi))
+                p[1] -= 0.005 * math.sin(t * math.pi)
+                if t > 0.65:
+                    tf = (t - 0.65) / 0.35
+                    p[0] += side * 0.005 * tf * tf; p[1] += 0.005 * tf * tf
+                pts.append(p); ws.append(w0 * w_mul * (1.0 - 0.18 * (t ** 1.6)))
+            add_flat_wisp(pts, ws, arch_th=0.0016)
 
-    # 12 layered crown, temple & side movement locks
+    # 20 layered crown, temple & side feathered movement cards
     for side in (-1, +1):
         for az0, el0, sp_el, dr, lift_b in (
-            (0.85, 1.24, 1.20, +0.26, 0.016), (1.12, 1.18, 1.24, +0.22, 0.015),
-            (1.42, 1.16, 1.22, +0.18, 0.015), (1.72, 1.14, 1.28, +0.14, 0.016),
-            (2.08, 1.12, 1.38, +0.08, 0.018), (2.52, 1.10, 1.48, +0.04, 0.018),
+            (0.75, 1.28, 1.24, +0.26, 0.017), (0.98, 1.24, 1.26, +0.22, 0.017),
+            (1.20, 1.20, 1.28, +0.18, 0.017), (1.42, 1.18, 1.28, +0.16, 0.017),
+            (1.66, 1.16, 1.34, +0.14, 0.017), (1.92, 1.14, 1.40, +0.10, 0.018),
+            (2.18, 1.12, 1.46, +0.07, 0.019), (2.44, 1.10, 1.52, +0.05, 0.019),
+            (2.70, 1.10, 1.58, +0.03, 0.019), (2.94, 1.08, 1.62, +0.02, 0.019),
         ):
             pts, ws = [], []
             for k in range(9):
                 t = float(k) / 8.0
                 az = side * (az0 + dr * t)
                 el = el0 - sp_el * t
-                p = skull_surface(az, el, lift=lift_b * (1.0 - 0.25 * t) + 0.006 * math.sin(t * math.pi))
-                pts.append(p); ws.append(0.022 * (1.0 - 0.86 * (t ** 1.8)))
-            add_flat_wisp(pts, ws, arch_th=0.0022)
+                p = skull_surface(az, el, lift=lift_b * (1.0 - 0.22 * t) + 0.006 * math.sin(t * math.pi))
+                pts.append(p); ws.append(0.038 * (1.0 - 0.20 * (t ** 1.5)))
+            add_flat_wisp(pts, ws, arch_th=0.0015)
 
-    # 8 seamless occiput-to-nape layered wolf wisps flowing outside the back shell!
-    for i in range(8):
-        fx = (float(i) / 7.0 - 0.5) * 1.90
-        az = math.pi + fx * 0.92
-        pts, ws = [], []
-        for k in range(9):
-            t = float(k) / 8.0
-            el = 0.58 - 1.56 * t
-            lift = 0.018 * (1.0 - 0.35 * t) + 0.009 * math.sin(t * math.pi)
-            p = skull_surface(az, el, lift=lift)
-            if t > 0.72:
-                tn = (t - 0.72) / 0.28
-                p[1] += 0.009 * (tn ** 2.0)
-            pts.append(p); ws.append(0.023 * (1.0 - 0.88 * (t ** 1.7)))
-        add_flat_wisp(pts, ws, arch_th=0.0022)
+    # 28 2-tier seamless occiput-to-nape soft feathered neo-wolf cards (eliminates horizontal shell band!)
+    for tier_idx, (el_start, el_span, lift_top, w_base) in enumerate(((0.56, 1.56, 0.014, 0.044), (0.88, 1.84, 0.020, 0.040))):
+        cnt = 14
+        for i in range(cnt):
+            fx = (float(i) / float(cnt - 1) - 0.5) * 2.08
+            az = math.pi + fx * 0.98 + (0.06 if tier_idx == 1 else 0.0)
+            pts, ws = [], []
+            for k in range(9):
+                t = float(k) / 8.0
+                el = el_start - el_span * t
+                lift = lift_top * (1.0 - 0.30 * t) + 0.007 * math.sin(t * math.pi)
+                p = skull_surface(az, el, lift=lift)
+                if t > 0.72:
+                    tn = (t - 0.72) / 0.28
+                    p[1] += 0.007 * (tn ** 2.0)
+                pts.append(p); ws.append(w_base * (1.0 - 0.16 * (t ** 1.5)))
+            add_flat_wisp(pts, ws, arch_th=0.0015)
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     hair_me = bpy.data.meshes.new("ShoHirano_Hair")
@@ -526,8 +546,15 @@ def build_sho_hirano_hair(eye_mid: np.ndarray, fc_co: np.ndarray, h_co: np.ndarr
     htex = nt.nodes.new("ShaderNodeTexImage")
     htex.image = bpy.data.images.load(str(hair_prev_png), check_existing=False)
     nt.links.new(htex.outputs["Color"], bsdf.inputs["Base Color"])
+    if "Alpha" in bsdf.inputs:
+        nt.links.new(htex.outputs["Alpha"], bsdf.inputs["Alpha"])
     if "Roughness" in bsdf.inputs:
-        bsdf.inputs["Roughness"].default_value = 0.72
+        bsdf.inputs["Roughness"].default_value = 0.68
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.28
+    h_mat.blend_method = "CLIP" if hasattr(h_mat, "blend_method") else "HASHED"
+    if hasattr(h_mat, "alpha_threshold"):
+        h_mat.alpha_threshold = 0.35
     hair_obj.data.materials.clear()
     hair_obj.data.materials.append(h_mat)
 
@@ -639,14 +666,14 @@ def compute_fc3_alignment_and_crop(fc_obj, albedo_u8: np.ndarray):
     uv_tl = np.stack([uv_v[:, 0] * 1024.0, (1.0 - uv_v[:, 1]) * 1024.0], axis=-1)
     signed_fore = (uv_tl - mean_b[None, :]) @ n_in
     in_brow_eye = (local_cm[:, 2] > -2.5) & (local_cm[:, 2] < 2.2) & (np.abs(local_cm[:, 0]) < 6.5) & (local_cm[:, 1] < 3.0)
-    neck_cut_z = -12.8
+    neck_cut_z = -13.4
     is_shirt_uv = (uv_tl[:, 0] < 360.0) & (uv_tl[:, 1] > 700.0)
     is_skin_or_ear = (rgb[:, 0] > 0.14) & (rgb[:, 0] > rgb[:, 2] * 1.12)
     is_back_wisp = (local_cm[:, 1] > 9.8) & (local_cm[:, 2] < 3.0) & (lum < 0.11)
     is_temple_hair = (np.abs(local_cm[:, 0]) > 6.2) & (local_cm[:, 1] > 3.5) & (local_cm[:, 2] > 0.5) & (lum < 0.08) & (~is_skin_or_ear)
     is_neck_back_dark = (local_cm[:, 2] < -4.0) & (local_cm[:, 1] > 7.2) & (lum < 0.09)
     keep_v = (
-        ((signed_fore > 2.5) | ((np.abs(local_cm[:, 0]) > 6.8) & (local_cm[:, 2] < 1.6) & is_skin_or_ear & (lum > 0.10)))
+        ((signed_fore > 9.0) | ((np.abs(local_cm[:, 0]) > 6.8) & (local_cm[:, 2] < 1.6) & is_skin_or_ear & (lum > 0.10)))
         & (local_cm[:, 2] > neck_cut_z)
         & (~is_shirt_uv)
         & (~is_back_wisp)
@@ -698,20 +725,22 @@ def compute_fc3_alignment_and_crop(fc_obj, albedo_u8: np.ndarray):
     )
 
 
-def build_pbr_atlases_fc3(fc_info: dict, uv_min: np.ndarray, uv_max: np.ndarray):
-    """Pack 1024x1024 PBR atlases with ZERO extra VRAM/APK bloat (includes procedural satin-matte Sho Hirano hair tile!)."""
-    atlas = np.zeros((1024, 1024, 4), dtype=np.uint8); atlas[..., 3] = 255
-    normal_atlas = np.empty((1024, 1024, 4), dtype=np.uint8)
+def build_pbr_atlases_fc3(fc_info: dict, uv_min: np.ndarray, uv_max: np.ndarray, atlas_res: int = 2048):
+    """Pack high-res PBR atlases (default 2048x2048: 1024 face, 1024 suit/jeans, 512 shoes, 512x1024 alpha-feathered hair!)."""
+    res = int(atlas_res)
+    sc = res / 1024.0
+    atlas = np.zeros((res, res, 4), dtype=np.uint8); atlas[..., 3] = 255
+    normal_atlas = np.empty((res, res, 4), dtype=np.uint8)
     normal_atlas[..., 0] = 128; normal_atlas[..., 1] = 128; normal_atlas[..., 2] = 255; normal_atlas[..., 3] = 255
-    orm_atlas = np.empty((1024, 1024, 4), dtype=np.uint8)
+    orm_atlas = np.empty((res, res, 4), dtype=np.uint8)
     orm_atlas[..., 0] = 255; orm_atlas[..., 1] = 160; orm_atlas[..., 2] = 0; orm_atlas[..., 3] = 255
 
     rects = {
-        "skin":    (0,   0,   512, 512),
-        "suit":    (512, 0,   1024,512),
-        "shoes":   (0,   512, 256, 768),
-        "hair":    (256, 512, 512, 1024),
-        "fc_face": (512, 512, 1024,1024),
+        "skin":    (0,          0,          res // 2,     res // 2),
+        "suit":    (res // 2,   0,          res,          res // 2),
+        "shoes":   (0,          res // 2,   res // 4,     (res * 3) // 4),
+        "hair":    (res // 4,   res // 2,   res // 2,     res),
+        "fc_face": (res // 2,   res // 2,   res,          res),
     }
     paths = {
         "skin":  DATA_ROOT / r"skins\young_asian_male\young_lightskinned_male_diffuse3.png",
@@ -746,16 +775,16 @@ def build_pbr_atlases_fc3(fc_info: dict, uv_min: np.ndarray, uv_max: np.ndarray)
             bg_mask = lum_c < 10.0
             rs[..., 0] *= 1.07; rs[..., 1] *= 1.12; rs[..., 2] *= 1.15
             rs = np.clip(rs, 0.0, 255.0)
-            rs[bg_mask] = np.clip(fc_skin * np.array([1.07, 1.12, 1.15]) * 255.0 * 0.92, 0, 255)
+            rs[bg_mask] = np.clip(fc_skin * np.array([1.07, 1.12, 1.15]) * 255.0 * 0.96, 0, 255)
             arr = np.empty((h, w, 4), dtype=np.uint8)
             arr[..., :3] = np.clip(rs + 0.5, 0, 255).astype(np.uint8); arr[..., 3] = 255
 
             raw_rf, raw_gf, raw_bf = arr[..., 0].astype(np.float32), arr[..., 1].astype(np.float32), arr[..., 2].astype(np.float32)
             raw_lum = (0.299 * raw_rf + 0.587 * raw_gf + 0.114 * raw_bf) / 255.0
-            hp = raw_lum - box_blur_2d(raw_lum, 3)
-            normal_atlas[y0:y1, x0:x1] = height_to_normal_u8(hp * np.where(bg_mask, 0.0, 1.0), strength=1.7)
+            hp = raw_lum - box_blur_2d(raw_lum, max(3, int(round(3 * sc))))
+            normal_atlas[y0:y1, x0:x1] = height_to_normal_u8(hp * np.where(bg_mask, 0.0, 1.0), strength=1.5)
 
-            ao_f = np.clip(0.80 + 0.20 * np.clip((raw_lum - 0.25) / 0.45, 0.0, 1.0), 0.78, 1.0)
+            ao_f = np.clip(0.84 + 0.16 * np.clip((raw_lum - 0.25) / 0.45, 0.0, 1.0), 0.80, 1.0)
             yy, xx = np.mgrid[0:h, 0:w]
             r_eu = (fc_info["r_eye_uv"][0] - uv_min[0]) / max(1e-5, (uv_max[0] - uv_min[0])) * w
             r_ev = ((1.0 - fc_info["r_eye_uv"][1]) - (1.0 - uv_max[1])) / max(1e-5, ((1.0 - uv_min[1]) - (1.0 - uv_max[1]))) * h
@@ -767,20 +796,37 @@ def build_pbr_atlases_fc3(fc_info: dict, uv_min: np.ndarray, uv_max: np.ndarray)
             e_right = ed_vec / ed_len
             e_down = np.array([-e_right[1], e_right[0]], dtype=np.float32)
             if e_down[1] < 0: e_down = -e_down
-            mouth_uv = eye_mid_uv + e_down * (ed_len * 0.96)
-            in_mouth_box = (np.hypot(xx - mouth_uv[0], yy - mouth_uv[1]) < ed_len * 0.42)
-            is_lip = in_mouth_box & (raw_rf > raw_gf * 1.48) & (raw_rf > raw_bf * 1.55) & (raw_lum < 0.52) & (~bg_mask)
-            rough = np.clip(0.58 - 0.10 * np.clip((raw_lum - 0.42) / 0.35, 0.0, 1.0) + 0.12 * hp, 0.48, 0.64)
-            rough = np.where(is_lip, 0.34, rough)
+            mouth_uv = eye_mid_uv + e_down * (ed_len * 0.78)
+            nose_uv = eye_mid_uv + e_down * (ed_len * 0.48)
+            in_mouth_box = (np.hypot(xx - mouth_uv[0], yy - mouth_uv[1]) < ed_len * 0.23)
+            is_lip = in_mouth_box & (raw_rf > raw_gf * 1.56) & (raw_rf > raw_bf * 1.62) & (raw_lum < 0.48) & (~bg_mask)
+            # Natural satin-matte skin (NO sweaty/oily cheek blobs!), subtle T-zone glow on nose tip!
+            rough = np.clip(0.68 - 0.07 * np.clip((raw_lum - 0.42) / 0.35, 0.0, 1.0) + 0.14 * hp, 0.56, 0.74)
+            nose_w = np.exp(-(((xx - nose_uv[0]) ** 2 + (yy - nose_uv[1]) ** 2) / ((ed_len * 0.20) ** 2)))
+            rough -= 0.08 * nose_w
+            rough = np.where(is_lip, 0.48, rough)
+            # Crisp glass cornea strictly on DARK IRIS/PUPIL ONLY (eliminates milky-cataract sclera glare!)
+            iris_r = 10.5 * (w / 512.0)
+            sclera_r = 19.5 * (w / 512.0)
             for eu, ev in ((r_eu, r_ev), (l_eu, l_ev)):
                 ed = np.hypot(xx - eu, yy - ev)
-                in_cornea = (ed < 22.0) & ((raw_lum < 0.24) | ((raw_lum > 0.55) & (raw_rf < raw_bf * 1.28)))
-                rough = np.where(in_cornea, 0.07, rough)
+                in_sclera = (ed < sclera_r) & (raw_lum > 0.58) & (raw_rf < raw_bf * 1.24)
+                in_iris = (ed < iris_r) & (raw_lum < 0.30)
+                rough = np.where(in_sclera, 0.22, rough)
+                rough = np.where(in_iris, 0.08, rough)
+                # Gently deepen washed-out iris midtones so eyes stay vivid & expressive under bright studio light!
+                iris_deep = np.clip((ed / max(iris_r, 1.0)), 0.0, 1.0)
+                eye_tint = np.where(in_iris, 0.62 + 0.38 * iris_deep, 1.0)
+                arr[..., 0] = np.clip(arr[..., 0].astype(np.float32) * eye_tint + 0.5, 0, 255).astype(np.uint8)
+                arr[..., 1] = np.clip(arr[..., 1].astype(np.float32) * eye_tint + 0.5, 0, 255).astype(np.uint8)
+                arr[..., 2] = np.clip(arr[..., 2].astype(np.float32) * eye_tint + 0.5, 0, 255).astype(np.uint8)
                 n_tile = normal_atlas[y0:y1, x0:x1]
-                n_tile[in_cornea, 0] = 128; n_tile[in_cornea, 1] = 128; n_tile[in_cornea, 2] = 255
+                n_tile[in_iris | in_sclera, 0] = 128
+                n_tile[in_iris | in_sclera, 1] = 128
+                n_tile[in_iris | in_sclera, 2] = 255
             orm_tile = np.empty((h, w, 4), dtype=np.uint8)
             orm_tile[..., 0] = np.clip(ao_f * 255.0 + 0.5, 0, 255).astype(np.uint8)
-            orm_tile[..., 1] = np.clip(rough * 255.0 + 0.5, 0, 255).astype(np.uint8)
+            orm_tile[..., 1] = np.clip(np.clip(rough, 0.05, 0.90) * 255.0 + 0.5, 0, 255).astype(np.uint8)
             orm_tile[..., 2] = 0; orm_tile[..., 3] = 255
             orm_atlas[y0:y1, x0:x1] = orm_tile
         else:
@@ -797,11 +843,11 @@ def build_pbr_atlases_fc3(fc_info: dict, uv_min: np.ndarray, uv_max: np.ndarray)
                     arr[..., 0] = np.clip(raw_rf * ratio[0] + 0.5, 0, 255).astype(np.uint8)
                     arr[..., 1] = np.clip(raw_gf * ratio[1] + 0.5, 0, 255).astype(np.uint8)
                     arr[..., 2] = np.clip(raw_bf * ratio[2] + 0.5, 0, 255).astype(np.uint8)
-                hp = raw_lum - box_blur_2d(raw_lum, 4)
-                normal_atlas[y0:y1, x0:x1] = height_to_normal_u8(hp, strength=1.4)
+                hp = raw_lum - box_blur_2d(raw_lum, max(4, int(round(4 * sc))))
+                normal_atlas[y0:y1, x0:x1] = height_to_normal_u8(hp, strength=1.2)
                 orm_tile = np.empty((h, w, 4), dtype=np.uint8)
-                orm_tile[..., 0] = np.clip(np.clip(0.78 + 0.22 * np.clip((raw_lum - 0.30) / 0.50, 0.0, 1.0), 0.75, 1.0) * 255.0 + 0.5, 0, 255).astype(np.uint8)
-                orm_tile[..., 1] = np.clip(np.clip(0.56 - 0.14 * np.clip((raw_lum - 0.45) / 0.40, 0.0, 1.0) + 0.18 * hp, 0.44, 0.62) * 255.0 + 0.5, 0, 255).astype(np.uint8)
+                orm_tile[..., 0] = np.clip(np.clip(0.82 + 0.18 * np.clip((raw_lum - 0.30) / 0.50, 0.0, 1.0), 0.78, 1.0) * 255.0 + 0.5, 0, 255).astype(np.uint8)
+                orm_tile[..., 1] = np.clip(np.clip(0.66 - 0.10 * np.clip((raw_lum - 0.45) / 0.40, 0.0, 1.0) + 0.14 * hp, 0.56, 0.74) * 255.0 + 0.5, 0, 255).astype(np.uint8)
                 orm_tile[..., 2] = 0; orm_tile[..., 3] = 255
                 orm_atlas[y0:y1, x0:x1] = orm_tile
             elif key == "suit":
@@ -809,38 +855,68 @@ def build_pbr_atlases_fc3(fc_info: dict, uv_min: np.ndarray, uv_max: np.ndarray)
                 yy, xx = np.mgrid[0:h, 0:w]
                 in_torso = (yy < int(h * 0.42)) & (xx < int(w * 0.72))
                 in_sleeves = ((xx >= int(w * 0.70)) & (yy < int(h * 0.42))) | (xx >= int(w * 0.75))
-                is_blue = (in_torso | in_sleeves) & (raw_bf > raw_rf * 1.18) & (raw_bf > 60.0)
-                lum = np.clip((0.299 * raw_rf + 0.587 * raw_gf + 0.114 * raw_bf) * 2.45, 55.0, 248.0)
-                arr[is_blue, 0] = lum[is_blue].astype(np.uint8)
-                arr[is_blue, 1] = lum[is_blue].astype(np.uint8)
-                arr[is_blue, 2] = lum[is_blue].astype(np.uint8)
+                in_jeans = (yy >= int(h * 0.42)) & (xx < int(w * 0.75))
+                is_shirt = in_torso | in_sleeves
+                # Cleanly erase MakeHuman orange stripes AND white/dark circular back logo!
+                rng_c = np.random.default_rng(7711)
+                src_gray = (0.299 * raw_rf + 0.587 * raw_gf + 0.114 * raw_bf)
+                is_orange_decal = is_shirt & ((raw_rf - raw_bf) > 14.0) & (raw_rf > 70.0)
+                is_blue = is_shirt & (raw_bf > raw_rf * 1.15) & (raw_bf > 55.0)
+                # Compute spotless heather-knit baseline from clean mid-torso shirt pixels
+                clean_mid = is_shirt & (yy > int(h * 0.25)) & (yy < int(h * 0.39)) & (xx < int(w * 0.68)) & (~is_orange_decal) & (~is_blue)
+                base_knit_lum = float(np.median(src_gray[clean_mid])) if clean_mid.any() else 160.0
+                base_knit_std = float(np.clip(np.std(src_gray[clean_mid]), 2.5, 5.2)) if clean_mid.any() else 4.0
+                # Erase the ENTIRE MakeHuman back logo emblem smoothly (zero faint circle ghost!)
+                in_logo_box = (xx > int(w * 0.46)) & (xx < int(w * 0.66)) & (yy > int(h * 0.09)) & (yy < int(h * 0.265))
+                is_logo_mark = in_logo_box & (np.abs(src_gray - base_knit_lum) > 4.5)
+                decal_raw = (is_orange_decal | is_logo_mark).astype(np.float32)
+                decal_m = box_blur_2d(decal_raw, max(2, int(round(2.5 * sc)))) > 0.05
+                cotton_fill = base_knit_lum + rng_c.normal(0.0, base_knit_std, (h, w)).astype(np.float32)
+                # Match upper yoke/collar blue luminance EXACTLY to shirt body (eliminates bright shoulder band!)
+                shirt_lum = np.clip(src_gray * 1.10, 148.0, 236.0)
+                blue_vals = src_gray[is_blue]
+                blue_med = float(np.median(blue_vals)) if len(blue_vals) > 0 else base_knit_lum
+                blue_gain = float(np.clip(base_knit_lum / max(blue_med, 40.0), 0.75, 2.20))
+                shirt_lum = np.where(is_blue, np.clip(src_gray * blue_gain * 1.10, 148.0, 212.0), shirt_lum)
+                shirt_lum = np.where(decal_m, np.clip(cotton_fill * 1.10, 152.0, 224.0), shirt_lum)
+                # Subtle clean ribbed crewneck edge slightly deeper than body knit
+                is_collar = is_blue & (yy < int(h * 0.075)) & (xx < int(w * 0.72))
+                decal = decal_m
+
+                arr[is_shirt, 0] = np.clip(shirt_lum[is_shirt], 0, 255).astype(np.uint8)
+                arr[is_shirt, 1] = np.clip(shirt_lum[is_shirt], 0, 255).astype(np.uint8)
+                arr[is_shirt, 2] = np.clip(shirt_lum[is_shirt], 0, 255).astype(np.uint8)
+
                 n_suit = load_image_rgba(DATA_ROOT / r"clothes\male_casualsuit02\male_casualsuit02_normal.png", w, h)
                 nf = n_suit[..., :3].astype(np.float32) / 127.5 - 1.0
-                nf[..., 0] *= 1.15; nf[..., 1] *= 1.15
+                # Soften raised logo emboss normal & enhance denim weave
+                n_mul = np.where(in_jeans, 1.35, 0.90)[..., None]
+                nf[..., 0] = np.where(decal, 0.0, nf[..., 0] * n_mul[..., 0])
+                nf[..., 1] = np.where(decal, 0.0, nf[..., 1] * n_mul[..., 0])
                 nl = np.sqrt(np.sum(nf * nf, axis=-1, keepdims=True) + 1e-8)
                 n_suit[..., :3] = np.clip((nf / nl * 0.5 + 0.5) * 255.0 + 0.5, 0, 255).astype(np.uint8)
                 n_suit[..., 3] = 255
                 normal_atlas[y0:y1, x0:x1] = n_suit
+
                 ao_suit = load_image_rgba(DATA_ROOT / r"clothes\male_casualsuit02\male_casualsuit02_ao.png", w, h)
-                ao_f = 0.30 + 0.70 * (ao_suit[..., 0].astype(np.float32) / 255.0)
+                ao_f = 0.34 + 0.66 * (ao_suit[..., 0].astype(np.float32) / 255.0)
                 hp = raw_lum - box_blur_2d(raw_lum, 3)
-                in_jeans = (yy >= int(h * 0.42)) & (xx < int(w * 0.75))
-                is_trim = (raw_rf > raw_bf * 1.35) & (raw_rf > 110.0) & (~in_jeans)
-                rough = np.where(in_jeans, 0.88 - 0.14 * raw_lum + 0.25 * hp, 0.84 - 0.10 * raw_lum + 0.25 * hp)
-                rough = np.where(is_trim, 0.44 - 0.06 * raw_lum, rough)
+                # Matte cotton knit (0.84..0.94), matte ribbed collar (0.88..0.94, ZERO shiny vinyl!), denim (0.82..0.94)
+                rough = np.where(in_jeans, 0.90 - 0.12 * raw_lum + 0.22 * hp, 0.88 - 0.08 * raw_lum + 0.14 * hp)
+                rough = np.where(is_collar, 0.91, rough)
                 orm_tile = np.empty((h, w, 4), dtype=np.uint8)
                 orm_tile[..., 0] = np.clip(ao_f * 255.0 + 0.5, 0, 255).astype(np.uint8)
-                orm_tile[..., 1] = np.clip(np.clip(rough, 0.35, 0.96) * 255.0 + 0.5, 0, 255).astype(np.uint8)
+                orm_tile[..., 1] = np.clip(np.clip(rough, 0.72, 0.96) * 255.0 + 0.5, 0, 255).astype(np.uint8)
                 orm_tile[..., 2] = 0; orm_tile[..., 3] = 255
                 orm_atlas[y0:y1, x0:x1] = orm_tile
             elif key == "shoes":
                 arr[..., 3] = 255
                 micro_h = 0.65 * raw_lum + 0.35 * (raw_lum - box_blur_2d(raw_lum, 4) + 0.5)
-                normal_atlas[y0:y1, x0:x1] = height_to_normal_u8(micro_h, strength=2.4)
+                normal_atlas[y0:y1, x0:x1] = height_to_normal_u8(micro_h, strength=2.6)
                 yy, xx = np.mgrid[0:h, 0:w]
                 is_sole = (yy < int(h * 0.36)) | (raw_lum > 0.52)
                 ao_f = np.clip(0.52 + 0.48 * np.clip(raw_lum * 2.0, 0.0, 1.0), 0.48, 1.0)
-                rough = np.where(is_sole, 0.76 + 0.12 * (1.0 - raw_lum), 0.40 + 0.18 * (1.0 - np.clip(raw_lum * 2.2, 0.0, 1.0)))
+                rough = np.where(is_sole, 0.78 + 0.12 * (1.0 - raw_lum), 0.42 + 0.18 * (1.0 - np.clip(raw_lum * 2.2, 0.0, 1.0)))
                 metal = np.where((raw_lum > 0.62) & (~is_sole), 0.25, 0.02)
                 orm_tile = np.empty((h, w, 4), dtype=np.uint8)
                 orm_tile[..., 0] = np.clip(ao_f * 255.0 + 0.5, 0, 255).astype(np.uint8)
@@ -850,8 +926,8 @@ def build_pbr_atlases_fc3(fc_info: dict, uv_min: np.ndarray, uv_max: np.ndarray)
                 orm_atlas[y0:y1, x0:x1] = orm_tile
 
         atlas[y0:y1, x0:x1] = arr
-        pad = 1.5 / 1024.0
-        uv_rects[key] = (x0 / 1024.0 + pad, y0 / 1024.0 + pad, x1 / 1024.0 - pad, y1 / 1024.0 - pad)
+        pad = 2.0 / float(res)
+        uv_rects[key] = (x0 / float(res) + pad, y0 / float(res) + pad, x1 / float(res) - pad, y1 / float(res) - pad)
 
     save_preview_png(atlas, OUT_PREV / "atlas_fc3_preview.png")
     save_preview_png(normal_atlas, OUT_PREV / "normal_fc3_preview.png")
@@ -861,13 +937,32 @@ def build_pbr_atlases_fc3(fc_info: dict, uv_min: np.ndarray, uv_max: np.ndarray)
 
 def render_angles(cam_target: Vector, prefix: str, out_dir: Path) -> None:
     scene = bpy.context.scene
-    scene.render.engine = "BLENDER_WORKBENCH"
-    scene.display.shading.color_type = "TEXTURE"
-    scene.display.shading.light = "STUDIO"
-    scene.display.shading.show_backface_culling = False
+    scene.render.engine = "BLENDER_EEVEE"
+    if hasattr(scene.eevee, "taa_render_samples"):
+        scene.eevee.taa_render_samples = 16
     scene.render.resolution_x = 640
     scene.render.resolution_y = 640
     scene.render.film_transparent = False
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("PrevWorld")
+    scene.world.use_nodes = True
+    wbg = next((n for n in scene.world.node_tree.nodes if n.type == "BACKGROUND"), None)
+    if wbg is not None:
+        wbg.inputs["Color"].default_value = (0.14, 0.17, 0.23, 1.0)
+        wbg.inputs["Strength"].default_value = 0.85
+    # Add clean 3-point preview lights if absent
+    if not any(o.type == "LIGHT" for o in bpy.data.objects):
+        for nm, loc, energy, size, col in (
+            ("PrevKey",  (1.2, -1.6, 1.8), 110.0, 1.2, (1.0, 0.96, 0.90)),
+            ("PrevFill", (-1.5, -1.2, 1.1), 45.0, 1.6, (0.78, 0.87, 1.0)),
+            ("PrevRim",  (-0.3,  1.6, 1.6), 65.0, 1.0, (0.85, 0.92, 1.0)),
+        ):
+            ld = bpy.data.lights.new(nm, type="AREA")
+            ld.energy = energy; ld.size = size; ld.color = col
+            lo = bpy.data.objects.new(nm, ld)
+            lo.location = loc
+            lo.rotation_euler = (cam_target - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+            bpy.context.collection.objects.link(lo)
     cam_obj = scene.camera
     if cam_obj is None:
         cd = bpy.data.cameras.new("PrevCam")
@@ -894,6 +989,7 @@ def render_angles(cam_target: Vector, prefix: str, out_dir: Path) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--deploy", action="store_true", help="Write final HPM1/HPT1 binaries to app/src/main/assets/models/")
+    ap.add_argument("--res", type=int, default=1024, help="Atlas resolution (1024 or 2048)")
     # Realistic 7.5-head Japanese adult proportion (was 1.14 -> oversized 6.3-head!)
     ap.add_argument("--scale-mul", type=float, default=1.08)
     ap.add_argument("--y-shift", type=float, default=-0.008)
@@ -955,11 +1051,11 @@ def main() -> None:
             if ni is None:
                 ni = len(new_verts); vert_remap[vi] = ni
                 lv = loc_cm[vi].copy()
-                # Smoothly tuck bottom 3cm of FC3 neck into slimmed MPFB neck cylinder
-                if lv[2] < -9.2:
-                    t_tuck = min(1.0, (-9.2 - lv[2]) / 3.6)
-                    lv[0] *= (1.0 - 0.16 * t_tuck)
-                    lv[1] = lv[1] + 0.72 * t_tuck
+                # Smoothly tuck bottom 2.5cm of FC3 lower neck gently into slimmed MPFB neck cylinder (keeps FULL chin!)
+                if lv[2] < -11.4:
+                    t_tuck = min(1.0, (-11.4 - lv[2]) / 2.2)
+                    lv[0] *= (1.0 - 0.10 * t_tuck)
+                    lv[1] = lv[1] + 0.35 * t_tuck
                 p_bl = fc_target_eye + lv * scale_fc
                 new_verts.append((float(p_bl[0]), float(p_bl[1]), float(p_bl[2])))
             fv.append(ni); fuv.append(tuple(uv_src[li].uv))
@@ -977,24 +1073,26 @@ def main() -> None:
     bpy.data.meshes.remove(src_me)
 
     dec = fc_obj.modifiers.new("DecFC", "DECIMATE")
-    dec.ratio = min(1.0, 4400.0 / max(1.0, len(fc_me.polygons)))
+    dec.ratio = min(1.0, 8200.0 / max(1.0, len(fc_me.polygons)))
     dec.use_collapse_triangulate = True
     bpy.context.view_layer.objects.active = fc_obj
     bpy.ops.object.modifier_apply(modifier="DecFC")
     print(f"FC3 decimated: verts={len(fc_obj.data.vertices)} tris={len(fc_obj.data.polygons)}")
 
-    # 4. Build 1024x1024 PBR atlases (with procedural satin-matte Sho Hirano hair tile!)
+    # 4. Build high-res PBR atlases (clean athletic shirt, natural eyes/skin, alpha-feathered Sho Hirano hair!)
     uv_min, uv_max = fc_info["uv_min"], fc_info["uv_max"]
-    atlas, normal_atlas, orm_atlas, uv_rects = build_pbr_atlases_fc3(fc_info, uv_min, uv_max)
-
+    atlas, normal_atlas, orm_atlas, uv_rects = build_pbr_atlases_fc3(fc_info, uv_min, uv_max, atlas_res=args.res)
+    ar = args.res
+    # Preview material for FC3 face (uses exact packed & eye-tuned fc_face_matched_tile.png with cropped UV remap!)
     fc_prev_png = OUT_PREV / "fc_face_matched_tile.png"
-    save_preview_png(atlas[512:1024, 512:1024], fc_prev_png)
+    save_preview_png(atlas[ar//2:ar, ar//2:ar], fc_prev_png)
     sk_prev_png = OUT_PREV / "mpfb_skin_matched_tile.png"
-    save_preview_png(atlas[0:512, 0:512], sk_prev_png)
+    save_preview_png(atlas[0:ar//2, 0:ar//2], sk_prev_png)
+    suit_prev_png = OUT_PREV / "suit_cleaned_tile.png"
+    save_preview_png(atlas[0:ar//2, ar//2:ar], suit_prev_png)
     hair_prev_png = OUT_PREV / "sho_hair_tile.png"
-    save_preview_png(atlas[512:1024, 256:512], hair_prev_png)
+    save_preview_png(atlas[ar//2:ar, ar//4:ar//2], hair_prev_png)
 
-    # Preview material for FC3 face
     fc_mat = bpy.data.materials.new("FC3_Mat")
     fc_mat.use_nodes = True
     nt = fc_mat.node_tree
@@ -1009,7 +1107,8 @@ def main() -> None:
     hsv.inputs["Value"].default_value = 1.12
     nt.links.new(tex.outputs["Color"], hsv.inputs["Color"])
     nt.links.new(hsv.outputs["Color"], bsdf.inputs["Base Color"])
-    if "Roughness" in bsdf.inputs: bsdf.inputs["Roughness"].default_value = 0.56
+    if "Roughness" in bsdf.inputs: bsdf.inputs["Roughness"].default_value = 0.62
+    if "Specular IOR Level" in bsdf.inputs: bsdf.inputs["Specular IOR Level"].default_value = 0.32
     fc_obj.data.materials.clear()
     fc_obj.data.materials.append(fc_mat)
 
@@ -1035,18 +1134,61 @@ def main() -> None:
     w_ear = w_ear_z * w_ear_y * w_ear_x
     h_co[:, 0] = h_co[:, 0] * (1.0 - w_ear) + np.sign(h_co[:, 0]) * (0.048 * w_ear)
 
-    # Smoothly tuck MPFB's chin/jaw/cheeks/forehead inward behind FC3 shell (ZERO double chin & ZERO throat step!)
-    w_chin = (smoothstep(mpfb_eye_mid[2] - 0.148, mpfb_eye_mid[2] - 0.105, h_co[:, 2])
-              * (1.0 - smoothstep(mpfb_eye_mid[2] - 0.042, mpfb_eye_mid[2] - 0.015, h_co[:, 2]))
-              * smoothstep(-0.008, -0.042, h_co[:, 1]))
-    h_co[:, 0] *= (1.0 - 0.34 * w_chin)
-    h_co[:, 1] += 0.032 * w_chin
-    h_co[:, 2] += 0.030 * w_chin
+    # Gently tuck MPFB's chin/jaw/cheeks slightly inward BEHIND FC3 shell (NEVER smash Z up into FC3's mouth!)
+    w_chin = (smoothstep(mpfb_eye_mid[2] - 0.145, mpfb_eye_mid[2] - 0.105, h_co[:, 2])
+              * (1.0 - smoothstep(mpfb_eye_mid[2] - 0.045, mpfb_eye_mid[2] - 0.015, h_co[:, 2]))
+              * smoothstep(0.015, -0.025, h_co[:, 1]))
+    h_co[:, 0] *= (1.0 - 0.22 * w_chin)
+    h_co[:, 1] += 0.022 * w_chin
     w_face = (smoothstep(mpfb_eye_mid[2] - 0.035, mpfb_eye_mid[2] - 0.005, h_co[:, 2])
               * (1.0 - smoothstep(mpfb_eye_mid[2] + 0.050, mpfb_eye_mid[2] + 0.075, h_co[:, 2]))
               * smoothstep(-0.002, -0.032, h_co[:, 1]))
-    h_co[:, 0] *= (1.0 - 0.12 * w_face)
-    h_co[:, 1] += 0.011 * w_face
+    h_co[:, 0] *= (1.0 - 0.14 * w_face)
+    h_co[:, 1] += 0.014 * w_face
+
+    # Shrink-wrap strictly FC3's lower neck skirt (< -11.0cm) & rear-ear rim smoothly onto MPFB neck (keeps full chin/jaw crisp!)
+    edge_count = {}
+    for p in fc_obj.data.polygons:
+        vs = p.vertices
+        for ii in range(len(vs)):
+            a, b = int(vs[ii]), int(vs[(ii + 1) % len(vs)])
+            ek = (a, b) if a < b else (b, a)
+            edge_count[ek] = edge_count.get(ek, 0) + 1
+    bnd_verts = set()
+    for (a, b), c in edge_count.items():
+        if c == 1:
+            bnd_verts.add(a); bnd_verts.add(b)
+    if bnd_verts:
+        b_pts = fc_co[sorted(bnd_verts)]
+        snap_mask = ((b_pts[:, 2] < mpfb_eye_mid[2] - 0.088) | (b_pts[:, 1] > -0.015))
+        b_snap_src = b_pts[snap_mask]
+        neck_ref = h_co[(h_co[:, 2] > mpfb_eye_mid[2] - 0.21) & (h_co[:, 2] < mpfb_eye_mid[2] + 0.01)]
+        if len(b_snap_src) > 0 and len(neck_ref) > 0:
+            d_to_bnd = np.full(len(fc_co), 1e9, dtype=np.float32)
+            for s0 in range(0, len(fc_co), 512):
+                blk = fc_co[s0:s0+512, None, :] - b_snap_src[None, :, :]
+                d_to_bnd[s0:s0+512] = np.sqrt(np.min(np.sum(blk * blk, axis=-1), axis=1))
+            w_zone = ((1.0 - smoothstep(0.001, 0.019, d_to_bnd))
+                      * np.maximum(1.0 - smoothstep(mpfb_eye_mid[2] - 0.108, mpfb_eye_mid[2] - 0.075, fc_co[:, 2]),
+                                   smoothstep(-0.025, 0.005, fc_co[:, 1])))
+            # Protect front face & center chin strictly while tucking side-jaw cut corners smoothly onto neck!
+            prot = (np.abs(fc_co[:, 0]) < 0.044) & (fc_co[:, 1] < -0.042) & (fc_co[:, 2] > mpfb_eye_mid[2] - 0.112)
+            w_zone = np.where(prot, 0.0, w_zone)
+            snap_idx = np.nonzero(w_zone > 0.02)[0]
+            for s0 in range(0, len(snap_idx), 256):
+                ii = snap_idx[s0:s0+256]
+                blk = fc_co[ii, None, :] - neck_ref[None, :, :]
+                nn_i = np.argmin(np.sum(blk * blk, axis=-1), axis=1)
+                tgt = neck_ref[nn_i]
+                rad = tgt - np.array([0.0, 0.0, tgt[:, 2].mean() if len(tgt) else 0.0], dtype=np.float32)
+                rad[:, 2] = 0.0
+                rl = np.sqrt(np.sum(rad * rad, axis=1, keepdims=True) + 1e-10)
+                tgt_out = tgt + (rad / rl) * 0.0008
+                ww = (w_zone[ii] * 0.85)[:, None]
+                fc_co[ii] = fc_co[ii] * (1.0 - ww) + tgt_out * ww
+            fc_obj.data.vertices.foreach_set("co", fc_co.ravel())
+            fc_obj.data.update()
+            print(f"FC3 neck-skirt shrink-wrap applied to {len(snap_idx)} verts (bnd={len(b_snap_src)})")
 
     # Only trim MPFB protruding front face (nose/eyes/lips) — keep 100% solid watertight skull & neck!
     keep_h_faces = []
@@ -1113,8 +1255,17 @@ def main() -> None:
     for v in me_s.vertices:
         for g in v.groups:
             suit_sc.vertex_groups[g.group].add([v.index], g.weight, "REPLACE")
-    for m_orig in suit.data.materials:
-        suit_sc.data.materials.append(m_orig)
+    suit_prev_mat = bpy.data.materials.new("Suit_Cleaned_Mat")
+    suit_prev_mat.use_nodes = True
+    ut = suit_prev_mat.node_tree
+    ubsdf = next((n for n in ut.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    utex = ut.nodes.new("ShaderNodeTexImage")
+    utex.image = bpy.data.images.load(str(suit_prev_png), check_existing=False)
+    ut.links.new(utex.outputs["Color"], ubsdf.inputs["Base Color"])
+    if "Roughness" in ubsdf.inputs: ubsdf.inputs["Roughness"].default_value = 0.88
+    if "Specular IOR Level" in ubsdf.inputs: ubsdf.inputs["Specular IOR Level"].default_value = 0.15
+    suit_sc.data.materials.clear()
+    suit_sc.data.materials.append(suit_prev_mat)
     bpy.context.collection.objects.link(suit_sc)
     suit.hide_render = True; suit.hide_viewport = True
     ev_s.to_mesh_clear()
@@ -1171,11 +1322,11 @@ def main() -> None:
         inv_bind[bi] = m.ravel()
 
     parts = [
-        (human_trim, "skin",    0.45, 0.48, 0.55, False, False, False),
-        (fc_obj,     "fc_face", 1.00, 0.48, 0.55, False, True,  False),
-        (suit_sc,    "suit",    1.00, 0.72, 0.00, True,  False, False),
-        (shoes,      "shoes",   0.75, 0.52, 0.00, False, False, False),
-        (sho_hair,   "hair",    1.00, 0.60, 0.00, False, False, True),
+        (human_trim, "skin",    0.85, 0.62, 0.55, False, False, False),
+        (fc_obj,     "fc_face", 1.00, 0.60, 0.58, False, True,  False),
+        (suit_sc,    "suit",    1.00, 0.86, 0.00, True,  False, False),
+        (shoes,      "shoes",   1.00, 0.52, 0.00, False, False, False),
+        (sho_hair,   "hair",    1.00, 0.54, 0.00, False, False, True),
     ]
     verts_out = []
     indices_out = []

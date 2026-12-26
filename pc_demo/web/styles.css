@@ -329,6 +329,56 @@ html, body {
   width: min(94vw, 390px);
 }
 
+.btn.jump-btn {
+  background: rgba(60, 229, 143, 0.20);
+  border-color: rgba(60, 229, 143, 0.55);
+  color: #dcffec;
+  border-start-end-radius: 4px;
+  border-end-end-radius: 4px;
+}
+
+.btn.jump-opt-btn {
+  margin-inline-start: -3px;
+  padding: 8px 6px;
+  font-size: 11px;
+  border-start-start-radius: 4px;
+  border-end-start-radius: 4px;
+}
+
+@media (hover: hover) {
+  .btn.jump-btn:hover {
+    background: rgba(60, 229, 143, 0.32);
+  }
+}
+
+.popover-panel.jump-panel {
+  width: min(92vw, 240px);
+  padding: 12px;
+}
+
+.pop-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.jump-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+@supports (position-area: block-start) {
+  [popover].anchored-overlay {
+    position: fixed;
+    inset: auto;
+    transform: none;
+    margin: 0 0 8px 0;
+    position-area: block-start span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+
 @supports not selector(:popover-open) {
   .popover-panel:not(.is-open) {
     display: none;

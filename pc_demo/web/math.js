@@ -124,6 +124,42 @@ export function quatFromAxisAngle(axis, angleRad) {
     return [n[0] * s, n[1] * s, n[2] * s, Math.cos(h)];
 }
 
+// Numerically stable quaternion (x, y, z, w) from upper-left 3x3 rotation of column-major Mat4.
+export function mat4ToQuat(m, out = [0, 0, 0, 1]) {
+    const m00 = m[0], m01 = m[4], m02 = m[8];
+    const m10 = m[1], m11 = m[5], m12 = m[9];
+    const m20 = m[2], m21 = m[6], m22 = m[10];
+    const tr = m00 + m11 + m22;
+    if (tr > 0) {
+        const S = Math.sqrt(tr + 1.0) * 2.0;
+        out[3] = 0.25 * S;
+        out[0] = (m21 - m12) / S;
+        out[1] = (m02 - m20) / S;
+        out[2] = (m10 - m01) / S;
+    } else if (m00 > m11 && m00 > m22) {
+        const S = Math.sqrt(1.0 + m00 - m11 - m22) * 2.0;
+        out[3] = (m21 - m12) / S;
+        out[0] = 0.25 * S;
+        out[1] = (m01 + m10) / S;
+        out[2] = (m02 + m20) / S;
+    } else if (m11 > m22) {
+        const S = Math.sqrt(1.0 + m11 - m00 - m22) * 2.0;
+        out[3] = (m02 - m20) / S;
+        out[0] = (m01 + m10) / S;
+        out[1] = 0.25 * S;
+        out[2] = (m12 + m21) / S;
+    } else {
+        const S = Math.sqrt(1.0 + m22 - m00 - m11) * 2.0;
+        out[3] = (m10 - m01) / S;
+        out[0] = (m02 + m20) / S;
+        out[1] = (m12 + m21) / S;
+        out[2] = 0.25 * S;
+    }
+    const len = Math.hypot(out[0], out[1], out[2], out[3]) || 1.0;
+    out[0] /= len; out[1] /= len; out[2] /= len; out[3] /= len;
+    return out;
+}
+
 // Standard WebGL2 / OpenGL right-handed perspective matrix (NDC Z in [-1, 1])
 export function m4Perspective(fovYRad, aspect, zNear, zFar, out = new Float32Array(16)) {
     out.fill(0);

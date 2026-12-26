@@ -74,6 +74,8 @@
 
       <!-- Physics interventions -->
       <div class="group" role="group" aria-label="物理介入">
+        <button type="button" class="btn jump-btn" id="btnJump" title="ジャンプ (J)">JUMP</button>
+        <button type="button" class="btn icon-btn jump-opt-btn" id="btnJumpStyle" popovertarget="jumpPopover" aria-expanded="false" aria-controls="jumpPopover" aria-label="ジャンプ種別を選択" title="ジャンプ種別">▾</button>
         <button type="button" class="btn accent" id="btnBall" title="ボールを投げる (Space)">BALL</button>
         <button type="button" class="btn" id="btnImp" title="床を叩いて衝撃を与える (F)">IMP</button>
         <button type="button" class="btn" id="btnSlow" aria-pressed="false" title="押している間 0.25x スロー (Shift)">SLOW</button>
@@ -87,6 +89,22 @@
       </div>
     </div>
   </nav>
+
+  <!-- Native Popover: Jump Style Selector (plain button group, Modern Web Guidance anchor positioning) -->
+  <div id="jumpPopover" class="popover-panel jump-panel anchored-overlay" popover="auto" role="group" aria-label="ジャンプ種別">
+    <div class="pop-head">
+      <span>ジャンプ種別</span>
+      <span class="pop-sub" id="jumpStyleLabel">AUTO</span>
+    </div>
+    <div class="jump-grid">
+      <button type="button" class="btn mini jump-opt" data-jstyle="-1" aria-pressed="true">AUTO</button>
+      <button type="button" class="btn mini jump-opt" data-jstyle="0" aria-pressed="false">HURDLE</button>
+      <button type="button" class="btn mini jump-opt" data-jstyle="1" aria-pressed="false">VERT</button>
+      <button type="button" class="btn mini jump-opt" data-jstyle="2" aria-pressed="false">TUCK</button>
+      <button type="button" class="btn mini jump-opt" data-jstyle="3" aria-pressed="false">BROAD</button>
+      <button type="button" class="btn mini jump-opt" data-jstyle="4" aria-pressed="false">SPIN</button>
+    </div>
+  </div>
 
   <!-- Native Popover: Gravity Tilt Pad -->
   <div id="tiltPopover" class="popover-panel" popover="auto" role="dialog" aria-label="重力傾斜コントロール">
@@ -114,6 +132,7 @@
       <dt>左ドラッグ</dt><dd>方向・速度つきボール投擲</dd>
       <dt>右 / 中ドラッグ</dt><dd>カメラ回転（オービット）</dd>
       <dt>ホイール</dt><dd>カメラズーム</dd>
+      <dt>J</dt><dd>ジャンプ（選択中の種別で実行）</dd>
       <dt>Space</dt><dd>ロックオン人物へボール投擲</dd>
       <dt>Shift (長押し)</dt><dd>0.25x スローモーション</dd>
       <dt>1 / 2 / 3</dt><dd>WALK / JOG / SPR 切替</dd>

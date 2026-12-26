@@ -33,6 +33,10 @@ const btnXray = document.getElementById('btnXray');
 const btnXmas = document.getElementById('btnXmas');
 const btnIce = document.getElementById('btnIce');
 const btnTilt = document.getElementById('btnTilt');
+const btnJump = document.getElementById('btnJump');
+const btnJumpStyle = document.getElementById('btnJumpStyle');
+const jumpPopover = document.getElementById('jumpPopover');
+const jumpStyleLabel = document.getElementById('jumpStyleLabel');
 const btnBall = document.getElementById('btnBall');
 const btnImp = document.getElementById('btnImp');
 const btnSlow = document.getElementById('btnSlow');
@@ -93,6 +97,7 @@ function wirePopover(btn, panel) {
         });
     }
 }
+wirePopover(btnJumpStyle, jumpPopover);
 wirePopover(btnTilt, tiltPopover);
 wirePopover(btnMore, morePopover);
 
@@ -193,6 +198,7 @@ const settings = {
     xmasOn: false,
     iceOn: false,
     slowMoHeld: false,
+    jumpStyle: -1, // -1=AUTO, 0=HURDLE, 1=VERT, 2=TUCK, 3=BROAD, 4=SPIN
     xrayBlend: 0,
     xmasBlend: 0,
     iceBlend: 0,
@@ -340,6 +346,35 @@ btnSpr.addEventListener('click', () => setLocoMode(2));
 btnXray.addEventListener('click', () => setXray(!settings.xrayOn));
 btnXmas.addEventListener('click', () => setXmas(!settings.xmasOn));
 btnIce.addEventListener('click', () => setIce(!settings.iceOn));
+const kJumpStyleNames = { '-1': 'AUTO', '0': 'HURDLE', '1': 'VERT', '2': 'TUCK', '3': 'BROAD', '4': 'SPIN' };
+
+function setJumpStyle(s) {
+    const val = (s >= -1 && s <= 4) ? (s | 0) : -1;
+    settings.jumpStyle = val;
+    if (jumpStyleLabel) jumpStyleLabel.textContent = kJumpStyleNames[String(val)] || 'AUTO';
+    document.querySelectorAll('.jump-opt').forEach((b) => {
+        b.setAttribute('aria-pressed', Number(b.dataset.jstyle) === val ? 'true' : 'false');
+    });
+}
+
+function triggerJump(styleOverride = null) {
+    if (!latestSnap || latestSnap.agents.length === 0) return;
+    const tid = settings.lockedAgentId >= 0 ? settings.lockedAgentId : latestSnap.agents[0].id;
+    const st = (styleOverride !== null) ? styleOverride : settings.jumpStyle;
+    sendCmd({ cmd: 'jump', targetId: tid, style: st });
+    announce(`ジャンプ (${kJumpStyleNames[String(st)] || 'AUTO'})`);
+}
+
+btnJump.addEventListener('click', () => triggerJump());
+document.querySelectorAll('.jump-opt').forEach((b) => {
+    b.addEventListener('click', () => {
+        const st = Number(b.dataset.jstyle);
+        setJumpStyle(st);
+        triggerJump(st);
+        if (supportsPopover && jumpPopover.hidePopover) jumpPopover.hidePopover();
+        else jumpPopover.classList.remove('is-open');
+    });
+});
 btnBall.addEventListener('click', () => throwBall([Math.sin(cam.yaw), 0, Math.cos(cam.yaw)], 13.5, 1.25));
 btnImp.addEventListener('click', triggerDeskTapImpulse);
 
@@ -519,6 +554,7 @@ window.addEventListener('keydown', (e) => {
     case '1': setLocoMode(0); break;
     case '2': setLocoMode(1); break;
     case '3': setLocoMode(2); break;
+    case 'j': triggerJump(); break;
     case 'g': btnGather.click(); break;
     case 'x': setXray(!settings.xrayOn); break;
     case 'c': setXmas(!settings.xmasOn); break;

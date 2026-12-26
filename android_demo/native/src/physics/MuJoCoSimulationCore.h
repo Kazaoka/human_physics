@@ -47,6 +47,7 @@ public:
     void GatherAllToCenter() override;
     void SetRunMode(bool enabled) override;
     void SetLocomotionMode(int mode) override;
+    void TriggerJump(int agentId, int style = -1) override;
     void OnResume() override;
 
 private:
@@ -137,9 +138,10 @@ private:
         float shufLastTime = -10.0f;
         int shufStreak = 0;
         bool shufEscalate = false;
-        // Pure-physics jump over fallen agents (zero fake vertical boost / zero animation)
+        // Pure-physics diverse jumps (0=HURDLE, 1=VERTICAL, 2=TUCK, 3=BROAD, 4=SPIN180; zero fake boost!)
         bool jumping = false;
         bool jumpHadAir = false;
+        int jumpStyle = 0;
         float jumpTimer = 0.0f;
         float jumpCooldown = 0.0f;
         float jumpCmdSpeed = 1.5f;
@@ -198,6 +200,7 @@ private:
     bool targetActive_ = false;
     bool runMode_ = false;
     int locoMode_ = 0; // 0=Walk, 1=Jog (run_policy.bin), 2=Sprint (sprint_policy.bin)
+    int autoJumpCycle_ = 0;
     int lockedAgentId_ = -1;
     Vec3 targetPos_{}; // Vulkan world (X left, Y up, Z fwd)
     float targetPulse_ = 0.0f;

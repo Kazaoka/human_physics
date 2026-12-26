@@ -118,6 +118,7 @@ public:
     virtual void GatherAllToCenter() {}
     virtual void SetRunMode(bool /*enabled*/) {}
     virtual void SetLocomotionMode(int mode) { SetRunMode(mode > 0); }
+    virtual void TriggerJump(int /*agentId*/, int /*style*/ = -1) {}
     virtual void OnResume() {}
 };
 

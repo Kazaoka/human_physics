@@ -5,7 +5,7 @@
 
 import {
     clamp, lerp, v3Add, v3Sub, v3Scale, v3Cross, v3Normalize,
-    m4Identity, m4Translation, m4Scale, m4Mul, m4FromTRS, quatFromAxisAngle,
+    m4Identity, m4Translation, m4Scale, m4Mul, m4FromTRS, quatFromAxisAngle, mat4ToQuat,
     m4Ortho, m4LookAt, m4TransformPoint, m4TransformVec4, m4Invert,
 } from './math.js';
 
@@ -76,14 +76,32 @@ layout(location = 0) in vec3 inPos;
 layout(location = 3) in uvec4 inJoints;
 layout(location = 4) in vec4 inWeights;
 uniform mat4 uLightVP;
-uniform mat4 uBones[16];
+uniform vec4 uBoneQR[16];
+uniform vec4 uBoneQD[16];
+uniform vec3 uBoneScale[16];
+uniform vec3 uBindPos[16];
+vec3 quatRot(vec4 q, vec3 v) {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
 void main() {
-    mat4 skinMat =
-        uBones[inJoints.x] * inWeights.x +
-        uBones[inJoints.y] * inWeights.y +
-        uBones[inJoints.z] * inWeights.z +
-        uBones[inJoints.w] * inWeights.w;
-    gl_Position = uLightVP * (skinMat * vec4(inPos, 1.0));
+    vec4 q0 = uBoneQR[inJoints.x];
+    vec4 qr = q0 * inWeights.x;
+    vec4 qd = uBoneQD[inJoints.x] * inWeights.x;
+    float s1 = (dot(q0, uBoneQR[inJoints.y]) < 0.0) ? -1.0 : 1.0;
+    float s2 = (dot(q0, uBoneQR[inJoints.z]) < 0.0) ? -1.0 : 1.0;
+    float s3 = (dot(q0, uBoneQR[inJoints.w]) < 0.0) ? -1.0 : 1.0;
+    qr += uBoneQR[inJoints.y] * (inWeights.y * s1) + uBoneQR[inJoints.z] * (inWeights.z * s2) + uBoneQR[inJoints.w] * (inWeights.w * s3);
+    qd += uBoneQD[inJoints.y] * (inWeights.y * s1) + uBoneQD[inJoints.z] * (inWeights.z * s2) + uBoneQD[inJoints.w] * (inWeights.w * s3);
+    float invL = inversesqrt(max(dot(qr, qr), 1e-10));
+    qr *= invL; qd *= invL;
+    vec3 t = 2.0 * (qr.w * qd.xyz - qd.w * qr.xyz + cross(qr.xyz, qd.xyz));
+    vec3 pScaled =
+        (uBindPos[inJoints.x] + uBoneScale[inJoints.x] * (inPos - uBindPos[inJoints.x])) * inWeights.x +
+        (uBindPos[inJoints.y] + uBoneScale[inJoints.y] * (inPos - uBindPos[inJoints.y])) * inWeights.y +
+        (uBindPos[inJoints.z] + uBoneScale[inJoints.z] * (inPos - uBindPos[inJoints.z])) * inWeights.z +
+        (uBindPos[inJoints.w] + uBoneScale[inJoints.w] * (inPos - uBindPos[inJoints.w])) * inWeights.w;
+    vec3 worldPos = quatRot(qr, pScaled) + t;
+    gl_Position = uLightVP * vec4(worldPos, 1.0);
 }`;
 
 const SHADOW_STATIC_VS = `#version 300 es
@@ -111,7 +129,10 @@ layout(location = 6) in vec2 inUV;
 
 uniform mat4 uViewProj;
 uniform mat4 uLightVP;
-uniform mat4 uBones[16];
+uniform vec4 uBoneQR[16];
+uniform vec4 uBoneQD[16];
+uniform vec3 uBoneScale[16];
+uniform vec3 uBindPos[16];
 uniform float uMuscles[16];
 uniform vec3 uShirtTint;
 
@@ -123,16 +144,41 @@ out vec4 vColorRough;
 out float vSSS;
 out vec2 vUV;
 
+vec3 quatRot(vec4 q, vec3 v) {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
 void main() {
-    mat4 skinMat =
-        uBones[inJoints.x] * inWeights.x +
-        uBones[inJoints.y] * inWeights.y +
-        uBones[inJoints.z] * inWeights.z +
-        uBones[inJoints.w] * inWeights.w;
-    vec4 worldPos = skinMat * vec4(inPos, 1.0);
-    vWorldPos = worldPos.xyz;
-    vNormal = normalize(mat3(skinMat) * inNormal);
-    vShadowCoord = uLightVP * worldPos;
+    // Dual-Quaternion Skinning (zero elbow/shoulder/wrist candy-wrapper collapse!)
+    // + exact non-uniform inverse-scale normal transform for all 6 AIST archetypes!
+    vec4 q0 = uBoneQR[inJoints.x];
+    vec4 qr = q0 * inWeights.x;
+    vec4 qd = uBoneQD[inJoints.x] * inWeights.x;
+    float s1 = (dot(q0, uBoneQR[inJoints.y]) < 0.0) ? -1.0 : 1.0;
+    float s2 = (dot(q0, uBoneQR[inJoints.z]) < 0.0) ? -1.0 : 1.0;
+    float s3 = (dot(q0, uBoneQR[inJoints.w]) < 0.0) ? -1.0 : 1.0;
+    qr += uBoneQR[inJoints.y] * (inWeights.y * s1) + uBoneQR[inJoints.z] * (inWeights.z * s2) + uBoneQR[inJoints.w] * (inWeights.w * s3);
+    qd += uBoneQD[inJoints.y] * (inWeights.y * s1) + uBoneQD[inJoints.z] * (inWeights.z * s2) + uBoneQD[inJoints.w] * (inWeights.w * s3);
+    float invL = inversesqrt(max(dot(qr, qr), 1e-10));
+    qr *= invL; qd *= invL;
+    vec3 t = 2.0 * (qr.w * qd.xyz - qd.w * qr.xyz + cross(qr.xyz, qd.xyz));
+
+    vec3 pScaled =
+        (uBindPos[inJoints.x] + uBoneScale[inJoints.x] * (inPos - uBindPos[inJoints.x])) * inWeights.x +
+        (uBindPos[inJoints.y] + uBoneScale[inJoints.y] * (inPos - uBindPos[inJoints.y])) * inWeights.y +
+        (uBindPos[inJoints.z] + uBoneScale[inJoints.z] * (inPos - uBindPos[inJoints.z])) * inWeights.z +
+        (uBindPos[inJoints.w] + uBoneScale[inJoints.w] * (inPos - uBindPos[inJoints.w])) * inWeights.w;
+    vec3 nScaled =
+        (inNormal / max(uBoneScale[inJoints.x], vec3(0.05))) * inWeights.x +
+        (inNormal / max(uBoneScale[inJoints.y], vec3(0.05))) * inWeights.y +
+        (inNormal / max(uBoneScale[inJoints.z], vec3(0.05))) * inWeights.z +
+        (inNormal / max(uBoneScale[inJoints.w], vec3(0.05))) * inWeights.w;
+
+    vec3 worldPos = quatRot(qr, pScaled) + t;
+    vec3 worldN = normalize(quatRot(qr, normalize(nScaled)));
+    vWorldPos = worldPos;
+    vNormal = worldN;
+    vShadowCoord = uLightVP * vec4(worldPos + worldN * 0.008, 1.0);
     vMuscleAct =
         uMuscles[inJoints.x] * inWeights.x +
         uMuscles[inJoints.y] * inWeights.y +
@@ -143,7 +189,7 @@ void main() {
     vColorRough = vec4(col, inColorRough.a);
     vSSS = max(inSSS, 0.0);
     vUV = inUV;
-    gl_Position = uViewProj * worldPos;
+    gl_Position = uViewProj * vec4(worldPos, 1.0);
 }`;
 
 const PBR_SKIN_FS = `#version 300 es
@@ -190,24 +236,55 @@ float geometrySchlickGGX(float NdotV, float roughness) {
     return NdotV / max(NdotV * (1.0 - k) + k, 1e-4);
 }
 
+// 9-tap rotated Vogel-disk PCF soft shadow (silky edges, zero acne!)
 float calcShadow(vec4 sc, float ndl) {
     vec3 proj = sc.xyz / max(sc.w, 1e-5);
     vec3 uvd = proj * 0.5 + 0.5;
     if (uvd.x < 0.0 || uvd.x > 1.0 || uvd.y < 0.0 || uvd.y > 1.0 || uvd.z < 0.0 || uvd.z > 1.0) {
         return 1.0;
     }
-    float bias = max(0.0022 * (1.0 - ndl), 0.0008);
+    float bias = max(0.0018 * (1.0 - ndl), 0.0005);
     float d = uvd.z - bias;
-    const vec2 h = vec2(0.75 / ${kShadowSize}.0);
+    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    float ca = cos(ang), sa = sin(ang);
+    mat2 rot = mat2(ca, -sa, sa, ca);
+    float rad = 1.65 / ${kShadowSize}.0;
+    const vec2 disk[9] = vec2[9](
+        vec2( 0.000,  0.000),
+        vec2( 0.354,  0.000),
+        vec2(-0.369,  0.340),
+        vec2( 0.056, -0.574),
+        vec2( 0.562,  0.409),
+        vec2(-0.752, -0.172),
+        vec2( 0.440, -0.715),
+        vec2(-0.285,  0.846),
+        vec2( 0.892,  0.360)
+    );
     float s = 0.0;
-    s += (d <= texture(uShadowMap, uvd.xy + vec2(-h.x, -h.y)).r) ? 1.0 : 0.0;
-    s += (d <= texture(uShadowMap, uvd.xy + vec2( h.x, -h.y)).r) ? 1.0 : 0.0;
-    s += (d <= texture(uShadowMap, uvd.xy + vec2(-h.x,  h.y)).r) ? 1.0 : 0.0;
-    s += (d <= texture(uShadowMap, uvd.xy + vec2( h.x,  h.y)).r) ? 1.0 : 0.0;
-    return s * 0.25;
+    for (int i = 0; i < 9; ++i) {
+        s += (d <= texture(uShadowMap, uvd.xy + (rot * disk[i]) * rad).r) ? 1.0 : 0.0;
+    }
+    return s * (1.0 / 9.0);
 }
 
-vec3 perturbNormal(vec3 N, vec3 worldPos, vec2 uv, vec3 mapN) {
+// Procedural HDR studio softbox dome reflection (warm key box + cool skylight + ground bounce)
+vec3 sampleStudioEnv(vec3 R, float rough, float xmas) {
+    float horizon = smoothstep(-0.25, 0.55, R.y);
+    vec3 ground = mix(vec3(0.075, 0.082, 0.105), vec3(0.11, 0.13, 0.19), xmas);
+    vec3 sky = mix(vec3(0.32, 0.40, 0.54), vec3(0.16, 0.24, 0.46), xmas);
+    vec3 env = mix(ground, sky, horizon);
+    // Warm overhead softbox key reflection
+    vec3 keyBoxDir = normalize(vec3(0.45, 0.72, 0.42));
+    float boxExp = mix(22.0, 2.5, rough * rough);
+    float keyLobe = pow(max(dot(R, keyBoxDir), 0.0), boxExp);
+    env += mix(vec3(1.15, 1.06, 0.94), vec3(1.25, 0.95, 0.65), xmas) * keyLobe * (1.0 - 0.55 * rough);
+    // Cool side fill softbox
+    vec3 fillDir = normalize(vec3(-0.72, 0.42, 0.52));
+    env += vec3(0.35, 0.48, 0.72) * pow(max(dot(R, fillDir), 0.0), mix(8.0, 2.0, rough)) * (1.0 - 0.4 * rough);
+    return env;
+}
+
+vec3 perturbNormalAndTangent(vec3 N, vec3 worldPos, vec2 uv, vec3 mapN, out vec3 outB) {
     vec3 dp1 = dFdx(worldPos);
     vec3 dp2 = dFdy(worldPos);
     vec2 duv1 = dFdx(uv);
@@ -217,20 +294,38 @@ vec3 perturbNormal(vec3 N, vec3 worldPos, vec2 uv, vec3 mapN) {
     vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
     vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
     float max2 = max(dot(T, T), dot(B, B));
-    if (max2 < 1e-10) return N;
+    if (max2 < 1e-10) {
+        outB = normalize(cross(N, vec3(1.0, 0.0, 0.0)) + vec3(0.0, 1e-4, 0.0));
+        return N;
+    }
     float invmax = inversesqrt(max2);
-    return normalize(mat3(T * invmax, B * invmax, N) * mapN);
+    vec3 Tn = T * invmax;
+    vec3 Bn = B * invmax;
+    outB = normalize(Bn - N * dot(N, Bn));
+    return normalize(mat3(Tn, Bn, N) * mapN);
+}
+
+// Kajiya-Kay anisotropic specular term
+float kajiyaSpec(vec3 T, vec3 H, float power) {
+    float tdoth = dot(T, H);
+    float sinTH = sqrt(max(1.0 - tdoth * tdoth, 0.0));
+    return pow(sinTH, power);
 }
 
 void main() {
     vec4 texSample = texture(uAlbedoAtlas, vUV);
     if (texSample.a < 0.35) discard;
 
+    // Identify atlas material region (invariant to 1024 vs 2048!)
+    bool isHair = (vUV.x >= 0.245 && vUV.x <= 0.505 && vUV.y >= 0.495);
+    bool isSuit = (vUV.x >= 0.495 && vUV.y <= 0.505);
+
     vec3 Ng = normalize(vNormal);
     if (!gl_FrontFacing) Ng = -Ng;
     vec3 mapN = texture(uNormalAtlas, vUV).xyz * 2.0 - 1.0;
-    mapN.y = -mapN.y; // OpenGL tangent-space normal map (+Y up) -> top-left UV (+v down)
-    vec3 N = perturbNormal(Ng, vWorldPos, vUV, mapN);
+    mapN.y = -mapN.y;
+    vec3 hairBitang;
+    vec3 N = perturbNormalAndTangent(Ng, vWorldPos, vUV, mapN, hairBitang);
 
     vec3 V = normalize(uCamPosXray.xyz - vWorldPos);
     vec3 L = normalize(uLightDirIce.xyz);
@@ -238,44 +333,86 @@ void main() {
 
     vec3 albedo = vColorRough.rgb * texSample.rgb;
     vec3 orm = texture(uOrmAtlas, vUV).rgb;
-    float ao = clamp(orm.r, 0.15, 1.0);
+    float ao = clamp(orm.r, 0.18, 1.0);
     float roughness = clamp(orm.g, 0.05, 1.0);
     float metallic = clamp(orm.b, 0.0, 1.0);
 
     float NdotL = max(dot(N, L), 0.0);
     float NdotV = max(dot(N, V), 0.0);
     float shadow = calcShadow(vShadowCoord, max(dot(Ng, L), 0.0));
-
-    vec3 F0 = mix(vec3(0.04), albedo, metallic);
-    float fh = 1.0 - max(dot(H, V), 0.0);
-    float fh2 = fh * fh;
-    vec3 F = F0 + (1.0 - F0) * (fh2 * fh2 * fh);
-    float D = distributionGGX(N, H, roughness);
-    float G = geometrySchlickGGX(NdotV, roughness) * geometrySchlickGGX(NdotL, roughness);
-    vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 1e-4);
-    vec3 kD = (1.0 - F) * (1.0 - metallic);
     float xmas = clamp(uXmasParams.x, 0.0, 1.0);
-    vec3 keyCol = mix(vec3(2.85, 2.70, 2.50), vec3(2.95, 2.48, 2.02), xmas);
-    vec3 direct = (kD * albedo / PI + spec) * keyCol * NdotL * shadow;
 
-    float wrap = max((dot(Ng, L) + 0.45) / 1.45, 0.0);
-    vec3 sssCol = albedo * vec3(1.15, 0.42, 0.30) * wrap * vSSS * (0.35 + 0.65 * shadow);
+    // 3-Point Studio Lights: warm key + cool fill + crisp separation back-rim!
+    vec3 keyCol  = mix(vec3(2.82, 2.66, 2.42), vec3(2.95, 2.46, 1.98), xmas);
+    vec3 fillDir = normalize(vec3(-0.72, 0.36, 0.58));
+    vec3 fillCol = mix(vec3(0.46, 0.58, 0.80), vec3(0.36, 0.46, 0.78), xmas);
+    vec3 rimDir  = normalize(vec3(-0.22, 0.56, -0.80));
+    vec3 rimCol  = mix(vec3(0.75, 0.84, 1.02), vec3(0.65, 0.78, 1.12), xmas);
 
-    vec3 skyAmb = mix(
-        mix(vec3(0.08, 0.09, 0.12), vec3(0.25, 0.32, 0.46), 0.5 * N.y + 0.5),
-        mix(vec3(0.11, 0.12, 0.19), vec3(0.28, 0.38, 0.62), 0.5 * N.y + 0.5),
-        xmas
-    );
-    vec3 R = reflect(-V, N);
-    vec3 envColor = mix(vec3(0.11, 0.12, 0.15), vec3(0.42, 0.52, 0.72), smoothstep(-0.25, 0.75, R.y));
-    float fv = 1.0 - NdotV;
-    float fv2 = fv * fv;
-    vec3 F_ibl = F0 + (max(vec3(1.0 - roughness), F0) - F0) * (fv2 * fv2 * fv);
-    float specOcclusion = clamp(pow(NdotV + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
-    vec3 ambDiff = albedo * (1.0 - F_ibl) * (1.0 - metallic) * skyAmb * ao;
-    vec3 ambSpec = envColor * F_ibl * (1.0 - 0.58 * roughness) * specOcclusion;
-    float rim = (fv2 * fv) * (0.35 + 0.65 * (1.0 - roughness));
-    vec3 color = ambDiff + ambSpec + direct + sssCol + rim * vec3(0.18, 0.28, 0.44);
+    vec3 color;
+    if (isHair) {
+        // Silky Kajiya-Kay dual-lobe anisotropic hair shading (ZERO plastic dome glare!)
+        vec3 T = normalize(hairBitang);
+        float shiftTex = (orm.g - 0.54) * 0.45;
+        vec3 T1 = normalize(T + Ng * (-0.08 + shiftTex));
+        vec3 T2 = normalize(T + Ng * ( 0.12 + shiftTex));
+        float wrapL = max((dot(Ng, L) + 0.35) / 1.35, 0.0);
+        float wrapFill = max((dot(Ng, fillDir) + 0.45) / 1.45, 0.0);
+        vec3 diff = albedo * (keyCol * wrapL * (0.35 + 0.65 * shadow) + fillCol * wrapFill) / PI;
+        float sp1 = kajiyaSpec(T1, H, 68.0) * 0.10;
+        float sp2 = kajiyaSpec(T2, H, 26.0) * 0.14;
+        vec3 specHair = (vec3(0.86, 0.80, 0.72) * sp1 + albedo * 1.8 * sp2) * keyCol * (0.25 + 0.75 * shadow) * max(dot(Ng, L) + 0.25, 0.0);
+        // Subtle backlit hair halo rim
+        vec3 Hrim = normalize(V + rimDir);
+        float rimHair = pow(1.0 - NdotV, 2.8) * max(dot(Ng, rimDir) + 0.3, 0.0);
+        vec3 envAmb = albedo * sampleStudioEnv(Ng, 0.78, xmas) * 0.62 * ao;
+        color = diff + specHair + envAmb + rimHair * rimCol * (0.12 + 0.16 * kajiyaSpec(T, Hrim, 28.0));
+    } else {
+        vec3 F0 = mix(vec3(0.04), albedo, metallic);
+        float fh = 1.0 - max(dot(H, V), 0.0);
+        float fh2 = fh * fh;
+        vec3 F = F0 + (1.0 - F0) * (fh2 * fh2 * fh);
+        float D = distributionGGX(N, H, roughness);
+        float G = geometrySchlickGGX(NdotV, roughness) * geometrySchlickGGX(NdotL, roughness);
+        vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 1e-4);
+        vec3 kD = (1.0 - F) * (1.0 - metallic);
+        vec3 direct = (kD * albedo / PI + spec) * keyCol * NdotL * shadow;
+
+        // Soft cool fill light
+        float NdotFill = max(dot(N, fillDir), 0.0);
+        vec3 fill = (kD * albedo / PI) * fillCol * NdotFill;
+
+        // Warm subsurface scattering wrap for organic skin (ears/cheeks/nose glow naturally!)
+        float wrap = max((dot(Ng, L) + 0.45) / 1.45, 0.0);
+        vec3 sssCol = albedo * vec3(1.18, 0.44, 0.30) * wrap * vSSS * (0.35 + 0.65 * shadow);
+
+        // Procedural HDR studio IBL + ambient
+        vec3 skyAmb = mix(
+            mix(vec3(0.10, 0.11, 0.14), vec3(0.26, 0.34, 0.48), 0.5 * N.y + 0.5),
+            mix(vec3(0.12, 0.13, 0.20), vec3(0.28, 0.38, 0.62), 0.5 * N.y + 0.5),
+            xmas
+        );
+        vec3 R = reflect(-V, N);
+        vec3 envColor = sampleStudioEnv(R, roughness, xmas);
+        float fv = 1.0 - NdotV;
+        float fv2 = fv * fv;
+        vec3 F_ibl = F0 + (max(vec3(1.0 - roughness), F0) - F0) * (fv2 * fv2 * fv);
+        float specOcclusion = clamp(pow(NdotV + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
+        vec3 ambDiff = albedo * (1.0 - F_ibl) * (1.0 - metallic) * skyAmb * ao;
+        vec3 ambSpec = envColor * F_ibl * (1.0 - 0.55 * roughness) * specOcclusion;
+
+        // Charlie / velvet micro-fiber grazing sheen for cotton shirt & denim jeans!
+        vec3 sheen = vec3(0.0);
+        if (isSuit) {
+            float shF = pow(fv, 3.2);
+            sheen = mix(vec3(0.16), albedo * 0.55 + vec3(0.08), 0.55) * shF * 0.26 * (0.45 + 0.55 * shadow);
+        }
+
+        // Crisp subtle studio back-rim light separating shoulders & jaw
+        float rimMask = (fv2 * fv) * smoothstep(-0.15, 0.65, dot(Ng, rimDir));
+        float rimStr = isSuit ? 0.16 : 0.24 * (0.35 + 0.65 * (1.0 - roughness));
+        color = ambDiff + ambSpec + direct + fill + sssCol + sheen + rimMask * rimCol * rimStr;
+    }
 
     float xray = uCamPosXray.w;
     if (xray > 0.01) {
@@ -343,21 +480,35 @@ float geometrySchlickGGX(float NdotV, float roughness) {
     return NdotV / max(NdotV * (1.0 - k) + k, 1e-4);
 }
 
+// Matching 9-tap rotated Vogel-disk soft PCF on floor & props
 float calcShadow(vec4 sc, float ndl) {
     vec3 proj = sc.xyz / max(sc.w, 1e-5);
     vec3 uvd = proj * 0.5 + 0.5;
     if (uvd.x < 0.0 || uvd.x > 1.0 || uvd.y < 0.0 || uvd.y > 1.0 || uvd.z < 0.0 || uvd.z > 1.0) {
         return 1.0;
     }
-    float bias = max(0.0022 * (1.0 - ndl), 0.0008);
+    float bias = max(0.0018 * (1.0 - ndl), 0.0005);
     float d = uvd.z - bias;
-    const vec2 h = vec2(0.75 / ${kShadowSize}.0);
+    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    float ca = cos(ang), sa = sin(ang);
+    mat2 rot = mat2(ca, -sa, sa, ca);
+    float rad = 1.85 / ${kShadowSize}.0;
+    const vec2 disk[9] = vec2[9](
+        vec2( 0.000,  0.000),
+        vec2( 0.354,  0.000),
+        vec2(-0.369,  0.340),
+        vec2( 0.056, -0.574),
+        vec2( 0.562,  0.409),
+        vec2(-0.752, -0.172),
+        vec2( 0.440, -0.715),
+        vec2(-0.285,  0.846),
+        vec2( 0.892,  0.360)
+    );
     float s = 0.0;
-    s += (d <= texture(uShadowMap, uvd.xy + vec2(-h.x, -h.y)).r) ? 1.0 : 0.0;
-    s += (d <= texture(uShadowMap, uvd.xy + vec2( h.x, -h.y)).r) ? 1.0 : 0.0;
-    s += (d <= texture(uShadowMap, uvd.xy + vec2(-h.x,  h.y)).r) ? 1.0 : 0.0;
-    s += (d <= texture(uShadowMap, uvd.xy + vec2( h.x,  h.y)).r) ? 1.0 : 0.0;
-    return s * 0.25;
+    for (int i = 0; i < 9; ++i) {
+        s += (d <= texture(uShadowMap, uvd.xy + (rot * disk[i]) * rad).r) ? 1.0 : 0.0;
+    }
+    return s * (1.0 / 9.0);
 }
 
 void main() {
@@ -431,13 +582,15 @@ void main() {
     vec3 rimCol = mix(vec3(0.16, 0.26, 0.42), vec3(0.28, 0.36, 0.58), xmas);
     vec3 color = albedo * skyAmb + direct + sssCol + rim * rimCol;
 
+    float outAlpha = 1.0;
     if (vIsFloor > 0.5) {
         float dist = length(vWorldPos.xz - uCamPosXray.xz);
-        float fog = 1.0 - exp(-0.008 * dist * dist);
-        vec3 fogCol = mix(vec3(0.045, 0.06, 0.09), vec3(0.024, 0.044, 0.105), xmas);
+        float fog = 1.0 - exp(-0.0085 * dist * dist);
+        vec3 fogCol = mix(vec3(0.088, 0.115, 0.168), vec3(0.036, 0.064, 0.148), xmas);
         color = mix(color, fogCol, clamp(fog, 0.0, 1.0));
+        outAlpha = 1.0 - smoothstep(10.0, 26.0, dist);
     }
-    outColor = vec4(color, 1.0);
+    outColor = vec4(color, outAlpha);
 }`;
 
 const LINE_VS = `#version 300 es
@@ -584,6 +737,71 @@ void main() {
 
     col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
     outColor = vec4(col, 1.0);
+}`;
+
+const SKY_BG_FS = `#version 300 es
+precision highp float;
+in vec2 vUV;
+uniform float uXmas;
+out vec4 outColor;
+void main() {
+    float h = clamp(vUV.y, 0.0, 1.0);
+    // Clean studio cyclorama gradient (soft luminous horizon band behind subjects!)
+    vec3 botStudio = vec3(0.048, 0.064, 0.095);
+    vec3 midStudio = vec3(0.115, 0.148, 0.210);
+    vec3 topStudio = vec3(0.036, 0.048, 0.078);
+    vec3 studio = mix(botStudio, midStudio, smoothstep(0.0, 0.42, h));
+    studio = mix(studio, topStudio, smoothstep(0.42, 1.0, h));
+    float glow = exp(-pow((h - 0.46) / 0.22, 2.0) - pow((vUV.x - 0.5) / 0.48, 2.0));
+    studio += vec3(0.055, 0.072, 0.110) * glow;
+
+    // Cozy starry winter twilight in XMAS mode
+    vec3 botXmas = vec3(0.022, 0.040, 0.095);
+    vec3 midXmas = vec3(0.048, 0.082, 0.185);
+    vec3 topXmas = vec3(0.012, 0.022, 0.062);
+    vec3 xmas = mix(botXmas, midXmas, smoothstep(0.0, 0.45, h));
+    xmas = mix(xmas, topXmas, smoothstep(0.45, 1.0, h));
+    outColor = vec4(mix(studio, xmas, clamp(uXmas, 0.0, 1.0)), 1.0);
+}`;
+
+// Fast crisp single-pass FXAA on tone-mapped LDR output (eliminates hair/silhouette/grid stair-steps!)
+const POST_FXAA_FS = `#version 300 es
+precision highp float;
+in vec2 vUV;
+uniform sampler2D uTex;
+uniform vec2 uInvRes;
+out vec4 outColor;
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main() {
+    vec3 rgbM  = texture(uTex, vUV).rgb;
+    vec3 rgbNW = texture(uTex, vUV + vec2(-1.0, -1.0) * uInvRes).rgb;
+    vec3 rgbNE = texture(uTex, vUV + vec2( 1.0, -1.0) * uInvRes).rgb;
+    vec3 rgbSW = texture(uTex, vUV + vec2(-1.0,  1.0) * uInvRes).rgb;
+    vec3 rgbSE = texture(uTex, vUV + vec2( 1.0,  1.0) * uInvRes).rgb;
+    float lM = luma(rgbM), lNW = luma(rgbNW), lNE = luma(rgbNE), lSW = luma(rgbSW), lSE = luma(rgbSE);
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+    float contrast = lMax - lMin;
+    if (contrast < max(0.0312, lMax * 0.125)) {
+        outColor = vec4(rgbM, 1.0);
+        return;
+    }
+    vec2 dir;
+    dir.x = -((lNW + lNE) - (lSW + lSE));
+    dir.y =  ((lNW + lSW) - (lNE + lSE));
+    float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+    float rcpMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+    dir = clamp(dir * rcpMin, vec2(-8.0), vec2(8.0)) * uInvRes;
+    vec3 rgbA = 0.5 * (
+        texture(uTex, vUV + dir * (1.0 / 3.0 - 0.5)).rgb +
+        texture(uTex, vUV + dir * (2.0 / 3.0 - 0.5)).rgb
+    );
+    vec3 rgbB = rgbA * 0.5 + 0.25 * (
+        texture(uTex, vUV + dir * -0.5).rgb +
+        texture(uTex, vUV + dir *  0.5).rgb
+    );
+    float lB = luma(rgbB);
+    outColor = vec4((lB < lMin || lB > lMax) ? rgbA : rgbB, 1.0);
 }`;
 
 // -----------------------------------------------------------------------------
@@ -894,7 +1112,11 @@ export class PhyshumanRenderer {
         this.ready = false;
 
         this.invBind = Array.from({ length: kBoneCount }, () => m4Identity());
-        this.bonePalette = new Float32Array(kBoneCount * 16);
+        this.bindPosArr = new Float32Array(kBoneCount * 3);
+        this.boneQRArr = new Float32Array(kBoneCount * 4);
+        this.boneQDArr = new Float32Array(kBoneCount * 4);
+        this.boneScaleArr = new Float32Array(kBoneCount * 3);
+        this.tmpQuat = [0, 0, 0, 1];
         this.tmpScaleMat = new Float32Array(16);
         this.tmpBoneScaled = new Float32Array(16);
         this.tmpSkinMat = new Float32Array(16);
@@ -977,10 +1199,10 @@ export class PhyshumanRenderer {
     }
 
     _initPrograms() {
-        this.pShadowSkin = this._uniforms(this._link(SHADOW_SKIN_VS, SHADOW_FS), ['uLightVP', 'uBones']);
+        this.pShadowSkin = this._uniforms(this._link(SHADOW_SKIN_VS, SHADOW_FS), ['uLightVP', 'uBoneQR', 'uBoneQD', 'uBoneScale', 'uBindPos']);
         this.pShadowStatic = this._uniforms(this._link(SHADOW_STATIC_VS, SHADOW_FS), ['uLightVP', 'uModel']);
         this.pPbrSkin = this._uniforms(this._link(PBR_SKIN_VS, PBR_SKIN_FS), [
-            'uViewProj', 'uLightVP', 'uBones', 'uMuscles', 'uShirtTint',
+            'uViewProj', 'uLightVP', 'uBoneQR', 'uBoneQD', 'uBoneScale', 'uBindPos', 'uMuscles', 'uShirtTint',
             'uCamPosXray', 'uLightDirIce', 'uXmasParams',
             'uShadowMap', 'uAlbedoAtlas', 'uNormalAtlas', 'uOrmAtlas',
         ]);
@@ -1013,6 +1235,10 @@ export class PhyshumanRenderer {
         gl.uniform1i(this.pComp.uHdrTex, 0);
         gl.uniform1i(this.pComp.uBloomTex, 1);
         gl.uniform1i(this.pComp.uDepthTex, 2);
+        this.pSky = this._uniforms(this._link(FULLSCREEN_VS, SKY_BG_FS), ['uXmas']);
+        this.pFxaa = this._uniforms(this._link(FULLSCREEN_VS, POST_FXAA_FS), ['uTex', 'uInvRes']);
+        gl.useProgram(this.pFxaa.prog);
+        gl.uniform1i(this.pFxaa.uTex, 0);
         gl.useProgram(null);
     }
 
@@ -1039,8 +1265,8 @@ export class PhyshumanRenderer {
 
     _initStaticMeshes() {
         const gl = this.gl;
-        // Floor quad (40m x 40m)
-        const S = 20.0;
+        // Floor quad (64m x 64m, alpha-fades seamlessly into HDR sky cyclorama!)
+        const S = 32.0;
         const floorVerts = new Float32Array([
             -S, 0, -S, 0, 1, 0,  -S, 0,  S, 0, 1, 0,   S, 0,  S, 0, 1, 0,
             -S, 0, -S, 0, 1, 0,   S, 0,  S, 0, 1, 0,   S, 0, -S, 0, 1, 0,
@@ -1251,6 +1477,7 @@ export class PhyshumanRenderer {
         if (this.hdrDepthTex) gl.deleteTexture(this.hdrDepthTex);
         del(this.bloomFBA, this.bloomTexA);
         del(this.bloomFBB, this.bloomTexB);
+        del(this.ldrFBO, this.ldrColorTex);
 
         const tryBuild = (useHdr) => {
             this.hdrColorTex = this._createColorTex(w, h, useHdr);
@@ -1291,6 +1518,11 @@ export class PhyshumanRenderer {
         this.bloomFBB = gl.createFramebuffer();
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomFBB);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.bloomTexB, 0);
+
+        this.ldrColorTex = this._createColorTex(w, h, false);
+        this.ldrFBO = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.ldrFBO);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.ldrColorTex, 0);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
 
@@ -1337,6 +1569,9 @@ export class PhyshumanRenderer {
         const invBindOffset = 12;
         for (let bi = 0; bi < kBoneCount; ++bi) {
             this.invBind[bi] = new Float32Array(buf, invBindOffset + bi * 64, 16);
+            this.bindPosArr[bi * 3 + 0] = -this.invBind[bi][12];
+            this.bindPosArr[bi * 3 + 1] = -this.invBind[bi][13];
+            this.bindPosArr[bi * 3 + 2] = -this.invBind[bi][14];
         }
         const vertOffset = 12 + kBoneCount * 64; // 1036
         const stride = 84;
@@ -1567,13 +1802,36 @@ export class PhyshumanRenderer {
     }
 
     _fillAgentBonePalette(a) {
+        // Build rigid dual-quaternions representing bw * translate(-bindPos), plus per-bone non-uniform scale!
+        const q = this.tmpQuat;
         for (let bi = 0; bi < kBoneCount; ++bi) {
-            const s = computeBoneScale(a, bi);
-            m4Scale(s[0], s[1], s[2], this.tmpScaleMat);
             const bw = a.bones.subarray(bi * 16, (bi + 1) * 16);
-            m4Mul(bw, this.tmpScaleMat, this.tmpBoneScaled);
-            m4Mul(this.tmpBoneScaled, this.invBind[bi], this.tmpSkinMat);
-            this.bonePalette.set(this.tmpSkinMat, bi * 16);
+            mat4ToQuat(bw, q);
+            const qx = q[0], qy = q[1], qz = q[2], qw = q[3];
+            const bx = this.bindPosArr[bi * 3 + 0];
+            const by = this.bindPosArr[bi * 3 + 1];
+            const bz = this.bindPosArr[bi * 3 + 2];
+            // t_dq = bw.t - R * bindPos
+            const rbx = bw[0] * bx + bw[4] * by + bw[8]  * bz;
+            const rby = bw[1] * bx + bw[5] * by + bw[9]  * bz;
+            const rbz = bw[2] * bx + bw[6] * by + bw[10] * bz;
+            const tx = bw[12] - rbx;
+            const ty = bw[13] - rby;
+            const tz = bw[14] - rbz;
+            // qd = 0.5 * (t_dq, 0) * (qx, qy, qz, qw)
+            const o4 = bi * 4;
+            this.boneQRArr[o4 + 0] = qx;
+            this.boneQRArr[o4 + 1] = qy;
+            this.boneQRArr[o4 + 2] = qz;
+            this.boneQRArr[o4 + 3] = qw;
+            this.boneQDArr[o4 + 0] = 0.5 * (qw * tx + (ty * qz - tz * qy));
+            this.boneQDArr[o4 + 1] = 0.5 * (qw * ty + (tz * qx - tx * qz));
+            this.boneQDArr[o4 + 2] = 0.5 * (qw * tz + (tx * qy - ty * qx));
+            this.boneQDArr[o4 + 3] = -0.5 * (tx * qx + ty * qy + tz * qz);
+            const s = computeBoneScale(a, bi);
+            this.boneScaleArr[bi * 3 + 0] = s[0];
+            this.boneScaleArr[bi * 3 + 1] = s[1];
+            this.boneScaleArr[bi * 3 + 2] = s[2];
         }
     }
 
@@ -1606,10 +1864,13 @@ export class PhyshumanRenderer {
 
         gl.useProgram(this.pShadowSkin.prog);
         gl.uniformMatrix4fv(this.pShadowSkin.uLightVP, false, this.lightVP);
+        gl.uniform3fv(this.pShadowSkin.uBindPos, this.bindPosArr);
         gl.bindVertexArray(this.skinVAO);
         for (const a of snap.agents) {
             this._fillAgentBonePalette(a);
-            gl.uniformMatrix4fv(this.pShadowSkin.uBones, false, this.bonePalette);
+            gl.uniform4fv(this.pShadowSkin.uBoneQR, this.boneQRArr);
+            gl.uniform4fv(this.pShadowSkin.uBoneQD, this.boneQDArr);
+            gl.uniform3fv(this.pShadowSkin.uBoneScale, this.boneScaleArr);
             gl.drawElements(gl.TRIANGLES, this.skinIndexCount, gl.UNSIGNED_INT, 0);
         }
 
@@ -1631,6 +1892,16 @@ export class PhyshumanRenderer {
         gl.clearColor(lerp(0.045, 0.024, xb), lerp(0.06, 0.044, xb), lerp(0.09, 0.105, xb), 1.0);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
+        // Studio cyclorama sky gradient backdrop
+        gl.disable(gl.DEPTH_TEST);
+        gl.depthMask(false);
+        gl.useProgram(this.pSky.prog);
+        gl.uniform1f(this.pSky.uXmas, xb);
+        gl.bindVertexArray(this.emptyVAO);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthMask(true);
+
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
 
@@ -1644,11 +1915,14 @@ export class PhyshumanRenderer {
 
         m4Translation(0, snap.eqVisualOffsetY, 0, this.tmpModelMat);
         gl.uniformMatrix4fv(this.pPbrXray.uModel, false, this.tmpModelMat);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.uniform1f(this.pPbrXray.uIsFloor, 1.0);
         gl.uniform4f(this.pPbrXray.uBaseColorRough, 0.15, 0.17, 0.21, 0.6);
         gl.uniform4f(this.pPbrXray.uParams, 0.05, -1.0, 1.0, 0.0);
         gl.bindVertexArray(this.floorMesh.vao);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
+        gl.disable(gl.BLEND);
 
         // Skinned Humans
         gl.useProgram(this.pPbrSkin.prog);
@@ -1657,6 +1931,7 @@ export class PhyshumanRenderer {
         gl.uniform4f(this.pPbrSkin.uCamPosXray, camPos[0], camPos[1], camPos[2], settings.xrayBlend);
         gl.uniform4f(this.pPbrSkin.uLightDirIce, lightDir[0], lightDir[1], lightDir[2], settings.iceBlend);
         gl.uniform4f(this.pPbrSkin.uXmasParams, xb, snap.simTime, 0, 0);
+        gl.uniform3fv(this.pPbrSkin.uBindPos, this.bindPosArr);
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
         gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.normalTex);
         gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.ormTex);
@@ -1666,7 +1941,9 @@ export class PhyshumanRenderer {
             this._fillAgentBonePalette(a);
             const isLocked = a.id === settings.lockedAgentId;
             const boost = (isLocked ? 1.28 : 1.00) * lerp(1.0, 1.18, xb);
-            gl.uniformMatrix4fv(this.pPbrSkin.uBones, false, this.bonePalette);
+            gl.uniform4fv(this.pPbrSkin.uBoneQR, this.boneQRArr);
+            gl.uniform4fv(this.pPbrSkin.uBoneQD, this.boneQDArr);
+            gl.uniform3fv(this.pPbrSkin.uBoneScale, this.boneScaleArr);
             gl.uniform1fv(this.pPbrSkin.uMuscles, a.muscles);
             gl.uniform3f(
                 this.pPbrSkin.uShirtTint,
@@ -1860,8 +2137,8 @@ export class PhyshumanRenderer {
         gl.uniform2f(this.pBlur.uDir, 0.0, 1.0 / this.bloomH);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-        // 5) Final Composite (DoF + Bloom + ACES Filmic + vignette + slow-mo cyan edge + gamma)
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        // 5) Composite (DoF + Bloom + ACES Filmic + vignette + slow-mo + gamma) -> LDR buffer
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.ldrFBO);
         gl.viewport(0, 0, this.width, this.height);
         gl.useProgram(this.pComp.prog);
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.hdrColorTex);
@@ -1869,6 +2146,14 @@ export class PhyshumanRenderer {
         gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.hdrDepthTex);
         gl.uniform4f(this.pComp.uParams, settings.focusDepth, settings.slowMoBlend, 1.05, 1.0);
         gl.uniform2f(this.pComp.uInvRes, 1.0 / this.width, 1.0 / this.height);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        // 6) Crisp single-pass FXAA -> screen
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, this.width, this.height);
+        gl.useProgram(this.pFxaa.prog);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.ldrColorTex);
+        gl.uniform2f(this.pFxaa.uInvRes, 1.0 / this.width, 1.0 / this.height);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
 
         gl.bindVertexArray(null);

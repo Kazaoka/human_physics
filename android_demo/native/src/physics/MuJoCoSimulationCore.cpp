@@ -602,6 +602,7 @@ void MuJoCoSimulationCore::ResetAgentPose(AgentSlot& a, float x, float y, float 
     a.shufEscalate = false;
     a.jumping = false;
     a.jumpHadAir = false;
+    a.jumpStyle = 0;
     a.jumpTimer = 0.0f;
     a.jumpCooldown = 1.5f;
     a.jumpCmdSpeed = 1.5f;
@@ -945,6 +946,73 @@ void MuJoCoSimulationCore::SetRunMode(bool enabled) {
     SetLocomotionMode(enabled ? 1 : 0);
 }
 
+void MuJoCoSimulationCore::TriggerJump(int agentId, int style) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!m_ || !d_ || !jumpPolicy_.IsLoaded()) return;
+
+    AgentSlot* target = nullptr;
+    const int wantedId = (agentId >= 0) ? agentId : lockedAgentId_;
+    if (wantedId >= 0) {
+        for (auto& a : agents_) {
+            if (a.active && a.id == wantedId) { target = &a; break; }
+        }
+    }
+    if (!target) {
+        for (auto& a : agents_) {
+            if (a.active && !a.inGetup) { target = &a; break; }
+        }
+    }
+    if (!target || target->inGetup) return;
+
+    const double* pq = &d_->qpos[target->qposAdr];
+    const double* pv = &d_->qvel[target->qvelAdr];
+    double rot[9];
+    QuatToMat3(&pq[3], rot);
+    if (rot[8] < 0.58 || pq[2] < 0.52 * target->heightScale) return;
+
+    const float curBodyYaw = static_cast<float>(std::atan2(rot[3], rot[0]));
+    const float hSpd = static_cast<float>(std::hypot(pv[0], pv[1]));
+    int chosen = style;
+    if (chosen < 0 || chosen > 4) {
+        if (hSpd > 0.85f || (locoMode_ > 0 && target->behavior != AgentBehaviorState::IDLE_LOOK_AROUND)) {
+            chosen = 0; // HURDLE when moving
+        } else {
+            chosen = 1 + (autoJumpCycle_++ % 4); // Cycle VERTICAL -> TUCK -> BROAD -> SPIN180
+        }
+    }
+
+    WakeTree(target->treeId, true);
+    target->jumping = true;
+    target->jumpHadAir = false;
+    target->jumpStyle = chosen;
+    target->jumpTimer = 0.0f;
+    target->jumpCooldown = 0.8f;
+    target->orientActive = false;
+    target->apaPending = false;
+    target->apaTimer = 0.0f;
+    target->narrowPhase = 0;
+    target->wideStanceHold = 0.0f;
+    target->hardImpact = false;
+    target->postGetup = false;
+    target->shufStreak = 0;
+    target->shufEscalate = false;
+    if (chosen == 0) {
+        target->jumpCmdSpeed = clampf(std::max(hSpd, 1.35f), 1.15f, 3.80f);
+        target->jumpTargetYaw = curBodyYaw;
+    } else if (chosen == 3) {
+        target->jumpCmdSpeed = 1.20f; // BROAD forward jump
+        target->jumpTargetYaw = curBodyYaw;
+    } else if (chosen == 4) {
+        target->jumpCmdSpeed = 0.0f;  // SPIN180 upright turn-twist jump
+        target->jumpTargetYaw = WrapAngle(curBodyYaw + 3.14159265f);
+    } else {
+        target->jumpCmdSpeed = 0.0f;  // VERTICAL / TUCK
+        target->jumpTargetYaw = curBodyYaw;
+    }
+    HPD_LOGI("TriggerJump a%d style=%d hSpd=%.2f cmdSpd=%.2f",
+             target->id, chosen, hSpd, target->jumpCmdSpeed);
+}
+
 void MuJoCoSimulationCore::SetLocomotionMode(int mode) {
     std::lock_guard<std::mutex> lock(mutex_);
     const int clamped = (mode <= 0) ? 0 : ((mode >= 2 && sprintPolicy_.IsLoaded()) ? 2 : 1);
@@ -1115,6 +1183,7 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
         a.shufEscalate = false;
         a.jumping = false;
         a.jumpHadAir = false;
+        a.jumpStyle = 0;
         a.jumpTimer = 0.0f;
         a.jumpCooldown = 4.0f;
         a.jumpObstacleId = -1;
@@ -1225,18 +1294,38 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
         a.shufStreak = 0;
     }
 
-    // Active jump-over-fallen-agent phase progression (post-apex touchdown exit; outcome 100% pure physics!)
+    // Active diverse pure-physics jump phase progression (post-apex touchdown exit; outcome 100% pure physics!)
     if (a.jumping && !a.inGetup) {
         a.jumpTimer += kControlDt;
         const float mfz = static_cast<float>(std::min(rfPos[2], lfPos[2]));
-        if (a.jumpTimer >= 0.30f && mfz > 0.20f * hS) a.jumpHadAir = true;
-        if ((a.jumpHadAir && mfz < 0.06f * hS) || a.jumpTimer >= 1.04f) {
+        const bool isHurdle = (a.jumpStyle == 0);
+        const float airMinT = isHurdle ? 0.30f : 0.28f;
+        const float airMinH = (isHurdle ? 0.20f : 0.16f) * hS;
+        const float landMaxH = (isHurdle ? 0.06f : 0.055f) * hS;
+        const float maxDur = isHurdle ? 1.04f : 1.18f;
+        if (a.jumpTimer >= airMinT && mfz > airMinH) a.jumpHadAir = true;
+        if ((a.jumpHadAir && mfz < landMaxH) || a.jumpTimer >= maxDur) {
+            const bool wasStandingJump = !isHurdle;
             a.jumping = false;
             a.jumpHadAir = false;
+            a.jumpStyle = 0;
             a.jumpTimer = 0.0f;
-            a.jumpCooldown = 4.5f + NextRand01() * 2.5f;
+            a.jumpCooldown = wasStandingJump ? 0.9f : (4.5f + NextRand01() * 2.5f);
             const bool runningMode = (locoMode_ > 0) && (a.useRunPolicy || a.useSprintPolicy);
-            if (!runningMode || upZ < 0.85) {
+            if (wasStandingJump) {
+                if (upZ > 0.85 && std::hypot(pv[0], pv[1]) < 0.75) {
+                    a.behavior = AgentBehaviorState::IDLE_LOOK_AROUND;
+                    a.stateTimer = 3.0f + NextRand01() * 2.0f;
+                    a.settleTimer = 0.0f;
+                } else {
+                    a.behavior = AgentBehaviorState::STUMBLE;
+                    a.hardImpact = (upZ < 0.80);
+                    a.postGetup = false;
+                    a.shufEscalate = false;
+                    a.stumbleTimer = 0.26f;
+                    a.settleTimer = 1.2f;
+                }
+            } else if (!runningMode || upZ < 0.85) {
                 a.behavior = AgentBehaviorState::STUMBLE;
                 a.hardImpact = true;
                 a.postGetup = false;
@@ -1734,6 +1823,7 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
                         if (NextRand01() < 0.50f) {
                             a.jumping = true;
                             a.jumpHadAir = false;
+                            a.jumpStyle = 0;
                             a.jumpTimer = 0.0f;
                             a.jumpCmdSpeed = clampf(std::max(hSpdCur, tgtSpd), 1.15f, 3.80f);
                             a.jumpTargetYaw = WrapAngle(curBodyYaw + clampf(std::atan2(latO, fwdO), -0.25f, 0.25f));
@@ -2207,11 +2297,24 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
         //  - Calm walk stop (!hardImpact):            stop_policy.bin (stop_r4a)
         //  - Sprint / Jog / Walk:                     sprint_policy / run_policy / amp_policy
         if (a.jumping && !a.inGetup && jumpPolicy_.IsLoaded()) {
+            // Exact style encoding matching train_jump_diverse_gpu.py obs[142..144] (0,0,0 = HURDLE backward compatible!)
+            static constexpr float kStyleCodes[5][3] = {
+                {0.0f, 0.0f, 0.0f}, // 0 HURDLE
+                {1.0f, 0.0f, 0.0f}, // 1 VERTICAL
+                {0.0f, 1.0f, 0.0f}, // 2 TUCK
+                {0.0f, 0.0f, 1.0f}, // 3 BROAD
+                {1.0f, 1.0f, 0.0f}, // 4 SPIN180
+            };
+            const int sid = (a.jumpStyle >= 0 && a.jumpStyle <= 4) ? a.jumpStyle : 0;
+            obs[142] = kStyleCodes[sid][0];
+            obs[143] = kStyleCodes[sid][1];
+            obs[144] = kStyleCodes[sid][2];
             const float jDy = WrapAngle(a.jumpTargetYaw - curBodyYaw);
             obs[145] = std::cos(jDy);
             obs[146] = std::sin(jDy);
             obs[147] = a.jumpCmdSpeed;
-            obs[148] = (a.jumpTimer < 0.72f) ? 1.0f : 0.0f;
+            const float triggerCut = (sid == 0) ? 0.72f : 0.76f;
+            obs[148] = (a.jumpTimer < triggerCut) ? 1.0f : 0.0f;
             jumpPolicy_.Forward(obs, rawAct);
         } else if (a.behavior == AgentBehaviorState::STUMBLE && a.narrowPhase > 0 && !a.inGetup && narrowPolicy_.IsLoaded()) {
             const float nDy = clampf(WrapAngle(a.narrowYaw0 - curBodyYaw), -1.10f, 1.10f);

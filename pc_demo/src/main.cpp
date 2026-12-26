@@ -319,6 +319,11 @@ int main(int argc, char* argv[]) {
             if (JsonFindDouble(json, "x", x) && JsonFindDouble(json, "y", y) && JsonFindDouble(json, "z", z)) {
                 simCore->TriggerFloorImpulse({static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)});
             }
+        } else if (cmd == "jump") {
+            double tid = -1, style = -1;
+            JsonFindDouble(json, "targetId", tid);
+            JsonFindDouble(json, "style", style);
+            simCore->TriggerJump(static_cast<int>(tid), static_cast<int>(style));
         }
     };
 
