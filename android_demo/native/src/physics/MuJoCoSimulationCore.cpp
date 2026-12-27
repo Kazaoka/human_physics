@@ -1227,16 +1227,13 @@ void MuJoCoSimulationCore::RunAgentPolicy(AgentSlot& a) {
         a.settleTimer = 1.6f;
     } else if (a.inGetup) {
         a.getupTimer += kControlDt;
-        // Stuck get-up rescue: if unable to stand after 4.0s, switch to a DIFFERENT policy variant
-        // and shift target roll yaw (pure physics — zero external force!) instead of looping endlessly.
+        // Stuck get-up rescue: if unable to stand after 4.0s, always cycle across all 3 policy variants
+        // and rotate target roll yaw (pure physics — zero external force!). Since gcd(3, 4) == 1,
+        // (variant, yawShift) explores all 12 distinct combinations instead of locking onto crisp_r90.
         if (a.getupTimer >= 4.0f) {
             const int prevVar = a.getupVariant;
             a.getupSwitchCount++;
-            if (a.getupSwitchCount >= 4) {
-                a.getupVariant = 1; // crisp_r90 highest recovery authority after prolonged struggle
-            } else {
-                a.getupVariant = (a.getupVariant + 1) % 3;
-            }
+            a.getupVariant = (a.getupVariant + 1) % 3;
             constexpr float kYawShifts[4] = {0.0f, 1.5708f, 3.14159f, -1.5708f};
             a.getupYawShift = kYawShifts[a.getupSwitchCount % 4];
             for (int j = 0; j < kActDim; ++j) {
