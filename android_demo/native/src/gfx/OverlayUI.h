@@ -19,6 +19,7 @@ struct OverlayState {
     int locoMode = 0; // 0=Walk ("RUN"), 1=Jog ("JOG"), 2=Sprint ("SPR")
     bool xrayOn = false;
     bool xmasOn = false;
+    bool nwyrOn = false;
     bool iceOn = false;
     bool tiltOn = false;
     bool slowMoOn = false;

@@ -1,4 +1,4 @@
-// PHYSHUMAN PC v2.14.5 browser controller.
+// PHYSHUMAN PC v2.15.0 browser controller.
 // Pure ES modules, zero external JS/CSS dependencies.
 // Handles "PHS1" binary WebSocket snapshots, camera tracking, PC pointer/keyboard controls,
 // Tilt drag-pad, heartbeat, and guaranteed browser-close shutdown beacon (/api/bye).
@@ -31,6 +31,7 @@ const btnJog = document.getElementById('btnJog');
 const btnSpr = document.getElementById('btnSpr');
 const btnXray = document.getElementById('btnXray');
 const btnXmas = document.getElementById('btnXmas');
+const btnNwyr = document.getElementById('btnNwyr');
 const btnIce = document.getElementById('btnIce');
 const btnTilt = document.getElementById('btnTilt');
 const btnJump = document.getElementById('btnJump');
@@ -196,11 +197,13 @@ const settings = {
     locoMode: 0,
     xrayOn: false,
     xmasOn: false,
+    nwyrOn: false,
     iceOn: false,
     slowMoHeld: false,
     jumpStyle: -1, // -1=AUTO, 0=HURDLE, 1=VERT, 2=TUCK, 3=BROAD, 4=SPIN
     xrayBlend: 0,
     xmasBlend: 0,
+    nwyrBlend: 0,
     iceBlend: 0,
     slowMoBlend: 0,
     lockedAgentId: -1,
@@ -256,8 +259,22 @@ function setXray(on) {
 
 function setXmas(on) {
     settings.xmasOn = Boolean(on);
+    if (settings.xmasOn && settings.nwyrOn) {
+        settings.nwyrOn = false;
+        btnNwyr.setAttribute('aria-pressed', 'false');
+    }
     btnXmas.setAttribute('aria-pressed', settings.xmasOn ? 'true' : 'false');
     announce(settings.xmasOn ? 'クリスマスモード ON' : 'クリスマスモード OFF');
+}
+
+function setNwyr(on) {
+    settings.nwyrOn = Boolean(on);
+    if (settings.nwyrOn && settings.xmasOn) {
+        settings.xmasOn = false;
+        btnXmas.setAttribute('aria-pressed', 'false');
+    }
+    btnNwyr.setAttribute('aria-pressed', settings.nwyrOn ? 'true' : 'false');
+    announce(settings.nwyrOn ? 'お正月モード ON' : 'お正月モード OFF');
 }
 
 function setIce(on) {
@@ -345,6 +362,7 @@ btnJog.addEventListener('click', () => setLocoMode(1));
 btnSpr.addEventListener('click', () => setLocoMode(2));
 btnXray.addEventListener('click', () => setXray(!settings.xrayOn));
 btnXmas.addEventListener('click', () => setXmas(!settings.xmasOn));
+btnNwyr.addEventListener('click', () => setNwyr(!settings.nwyrOn));
 btnIce.addEventListener('click', () => setIce(!settings.iceOn));
 const kJumpStyleNames = { '-1': 'AUTO', '0': 'HURDLE', '1': 'VERT', '2': 'TUCK', '3': 'BROAD', '4': 'SPIN' };
 
@@ -558,6 +576,7 @@ window.addEventListener('keydown', (e) => {
     case 'g': btnGather.click(); break;
     case 'x': setXray(!settings.xrayOn); break;
     case 'c': setXmas(!settings.xmasOn); break;
+    case 'n': setNwyr(!settings.nwyrOn); break;
     case 'i': setIce(!settings.iceOn); break;
     case 'f': triggerDeskTapImpulse(); break;
     case '+':
@@ -650,6 +669,7 @@ function frameLoop(now) {
     const snap = latestSnap;
     settings.xrayBlend = lerp(settings.xrayBlend, settings.xrayOn ? 1 : 0, clamp(rawDt * 8.0, 0, 1));
     settings.xmasBlend = lerp(settings.xmasBlend, settings.xmasOn ? 1 : 0, clamp(rawDt * 4.5, 0, 1));
+    settings.nwyrBlend = lerp(settings.nwyrBlend, settings.nwyrOn ? 1 : 0, clamp(rawDt * 4.5, 0, 1));
     settings.iceBlend = lerp(settings.iceBlend, settings.iceOn ? 1 : 0, clamp(rawDt * 5.0, 0, 1));
     settings.slowMoBlend = lerp(settings.slowMoBlend, settings.slowMoHeld ? 1 : 0, clamp(rawDt * 12.0, 0, 1));
 

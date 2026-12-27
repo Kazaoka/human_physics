@@ -139,6 +139,7 @@ void OverlayUI::BuildAndDraw(VkCommandBuffer cmd, const InputHandler& input, con
         st.locoMode != cachedState_.locoMode ||
         st.xrayOn != cachedState_.xrayOn ||
         st.xmasOn != cachedState_.xmasOn ||
+        st.nwyrOn != cachedState_.nwyrOn ||
         st.iceOn != cachedState_.iceOn ||
         st.tiltOn != cachedState_.tiltOn ||
         st.slowMoOn != cachedState_.slowMoOn;
@@ -277,6 +278,11 @@ void OverlayUI::BuildAndDraw(VkCommandBuffer cmd, const InputHandler& input, con
     drawBtn(input.BtnXmas(), st.xmasOn, 0.88f, 0.18f, 0.22f);
     PushBorder(input.BtnXmas(), borderT * 1.15f, st.xmasOn ? 1.00f : 0.30f, st.xmasOn ? 0.84f : 0.78f, st.xmasOn ? 0.26f : 0.42f, 0.94f);
     drawLabel(input.BtnXmas(), "XMAS", st.xmasOn ? 1.00f : 0.94f, st.xmasOn ? 0.92f : 0.88f, st.xmasOn ? 0.55f : 0.80f, 0.98f);
+
+    // New Year Mode toggle button (vermilion lacquered torii + gold trim!)
+    drawBtn(input.BtnNwyr(), st.nwyrOn, 0.86f, 0.24f, 0.14f);
+    PushBorder(input.BtnNwyr(), borderT * 1.15f, st.nwyrOn ? 1.00f : 0.95f, st.nwyrOn ? 0.84f : 0.68f, st.nwyrOn ? 0.24f : 0.26f, 0.94f);
+    drawLabel(input.BtnNwyr(), "NWYR", st.nwyrOn ? 1.00f : 0.98f, st.nwyrOn ? 0.94f : 0.86f, st.nwyrOn ? 0.60f : 0.62f, 0.98f);
 
     // Ice Floor button
     drawBtn(input.BtnIce(), st.iceOn, 0.35f, 0.80f, 1.00f);

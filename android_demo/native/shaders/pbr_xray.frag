@@ -89,8 +89,9 @@ void main() {
     float metallic = clamp(pc.params.x, 0.0, 1.0);
 
     float xmas = clamp(ubo.xmas_params.x, 0.0, 1.0);
+    float nwyr = clamp(ubo.xmas_params.z, 0.0, 1.0);
     if (inIsFloor > 0.5) {
-        // Procedural studio stage floor (blends to glistening moonlight snow field in Christmas mode!)
+        // Procedural studio stage floor (blends to glistening moonlight snow in XMAS, or shrine stone sando in NWYR!)
         float ice = ubo.lightDir_ice.w;
         vec2 g1 = abs(fract(inWorldPos.xz - 0.5) - 0.5) / max(fwidth(inWorldPos.xz), vec2(1e-4));
         float line1 = 1.0 - clamp(min(g1.x, g1.y), 0.0, 1.0);
@@ -116,6 +117,27 @@ void main() {
             albedo = mix(albedo, snowCol, xmas);
             roughness = mix(roughness, mix(0.78 + 0.12 * (noise - 0.5), 0.12 + 0.05 * noise, ice), xmas);
         }
+        if (nwyr > 0.01) {
+            // Warm sunrise shrine courtyard: cut granite paving stones + crimson-gold sando runner toward Torii (-Z)!
+            vec2 tileId = floor(inWorldPos.xz * vec2(1.25, 1.15));
+            float tileHash = fract(sin(dot(tileId, vec2(17.13, 91.7))) * 43758.5453);
+            vec2 tf = abs(fract(inWorldPos.xz * vec2(1.25, 1.15)) - 0.5);
+            float mortar = smoothstep(0.45, 0.49, max(tf.x, tf.y));
+            vec3 gravel = mix(vec3(0.32, 0.29, 0.27), vec3(0.42, 0.38, 0.34), tileHash);
+            vec3 paver = mix(vec3(0.44, 0.41, 0.38), vec3(0.54, 0.50, 0.46), tileHash);
+            float onSando = 1.0 - smoothstep(1.18, 1.24, abs(inWorldPos.x));
+            float onBorder = (1.0 - smoothstep(0.05, 0.09, abs(abs(inWorldPos.x) - 1.12))) * step(inWorldPos.z, 6.0) * step(-7.8, inWorldPos.z);
+            float onPathZ = smoothstep(-8.2, -7.2, inWorldPos.z) * (1.0 - smoothstep(5.5, 6.8, inWorldPos.z));
+            vec3 shrineCol = mix(gravel, paver, onSando * onPathZ);
+            shrineCol = mix(shrineCol, vec3(0.24, 0.22, 0.20), mortar * onSando * onPathZ * 0.55);
+            shrineCol = mix(shrineCol, vec3(0.76, 0.19, 0.13), onBorder * 0.85);
+            float goldMote = smoothstep(0.975, 0.999, fract(sin(dot(floor(inWorldPos.xz * 26.0), vec2(37.7, 83.3))) * 19231.11));
+            float gtw = 0.5 + 0.5 * sin(ubo.xmas_params.y * 2.6 + tileHash * 19.0);
+            shrineCol += vec3(1.15, 0.86, 0.38) * goldMote * gtw * 0.45 * distFade;
+            shrineCol = mix(shrineCol, vec3(0.32, 0.58, 0.82), ice * 0.72);
+            albedo = mix(albedo, shrineCol, nwyr);
+            roughness = mix(roughness, mix(0.74 + 0.12 * (noise - 0.5), 0.12 + 0.05 * noise, ice), nwyr);
+        }
     }
 
     float NdotL = max(dot(N, L), 0.0);
@@ -123,6 +145,7 @@ void main() {
     float shadow = calcShadow(inShadowCoord, NdotL);
 
     vec3 keyCol = mix(vec3(2.8, 2.65, 2.45), vec3(2.90, 2.45, 1.98), xmas);
+    keyCol = mix(keyCol, vec3(3.15, 2.52, 1.88), nwyr);
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
     float fh = 1.0 - max(dot(H, V), 0.0);
     float fh2 = fh * fh;
@@ -137,14 +160,17 @@ void main() {
     float wrap = max((dot(N, L) + 0.45) / 1.45, 0.0);
     vec3 sssCol = albedo * vec3(1.15, 0.42, 0.30) * wrap * sss * (0.35 + 0.65 * shadow);
 
-    // Hemisphere ambient + subtle rim (shifts toward cozy winter twilight in Christmas mode)
+    // Hemisphere ambient + subtle rim (shifts toward cozy winter twilight in XMAS, warm dawn in NWYR)
     vec3 ambLo = mix(vec3(0.07, 0.08, 0.11), vec3(0.08, 0.10, 0.18), xmas);
     vec3 ambHi = mix(vec3(0.20, 0.27, 0.40), vec3(0.24, 0.34, 0.58), xmas);
+    ambLo = mix(ambLo, vec3(0.18, 0.12, 0.10), nwyr);
+    ambHi = mix(ambHi, vec3(0.42, 0.32, 0.34), nwyr);
     vec3 skyAmb = mix(ambLo, ambHi, 0.5 * N.y + 0.5);
     float fv = 1.0 - NdotV;
     float fv2 = fv * fv;
     float rim = fv2 * fv;
     vec3 rimCol = mix(vec3(0.16, 0.26, 0.42), vec3(0.28, 0.36, 0.58), xmas);
+    rimCol = mix(rimCol, vec3(0.55, 0.36, 0.26), nwyr);
     vec3 color = albedo * skyAmb + direct + sssCol + rim * rimCol;
 
     // X-Ray Muscle Activation Emissive Glow
@@ -162,6 +188,7 @@ void main() {
         float dist = length(inWorldPos.xz - ubo.camPos_xray.xz);
         float fog = 1.0 - exp(-0.008 * dist * dist);
         vec3 fogCol = mix(vec3(0.045, 0.06, 0.09), vec3(0.024, 0.044, 0.105), xmas);
+        fogCol = mix(fogCol, vec3(0.32, 0.18, 0.16), nwyr);
         color = mix(color, fogCol, clamp(fog, 0.0, 1.0));
     }
 

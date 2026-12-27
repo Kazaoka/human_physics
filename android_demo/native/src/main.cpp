@@ -340,6 +340,11 @@ void android_main(android_app* state) {
             break;
         case hpd::UIAction::ToggleXmas:
             ctx.settings.xmasOn = !ctx.settings.xmasOn;
+            if (ctx.settings.xmasOn) ctx.settings.nwyrOn = false;
+            break;
+        case hpd::UIAction::ToggleNwyr:
+            ctx.settings.nwyrOn = !ctx.settings.nwyrOn;
+            if (ctx.settings.nwyrOn) ctx.settings.xmasOn = false;
             break;
         case hpd::UIAction::ToggleIce:
             ctx.settings.iceOn = !ctx.settings.iceOn;
@@ -363,6 +368,7 @@ void android_main(android_app* state) {
         ctx.simTimeScale.store(ctx.settings.slowMoHeld ? 0.25f : 1.0f, std::memory_order_relaxed);
         ctx.settings.xrayBlend = hpd::lerpf(ctx.settings.xrayBlend, ctx.settings.xrayTargetOn ? 1.0f : 0.0f, hpd::clampf(rawDt * 8.0f, 0.0f, 1.0f));
         ctx.settings.xmasBlend = hpd::lerpf(ctx.settings.xmasBlend, ctx.settings.xmasOn ? 1.0f : 0.0f, hpd::clampf(rawDt * 4.5f, 0.0f, 1.0f));
+        ctx.settings.nwyrBlend = hpd::lerpf(ctx.settings.nwyrBlend, ctx.settings.nwyrOn ? 1.0f : 0.0f, hpd::clampf(rawDt * 4.5f, 0.0f, 1.0f));
         ctx.settings.iceBlend = hpd::lerpf(ctx.settings.iceBlend, ctx.settings.iceOn ? 1.0f : 0.0f, hpd::clampf(rawDt * 5.0f, 0.0f, 1.0f));
         ctx.settings.slowMoBlend = hpd::lerpf(ctx.settings.slowMoBlend, ctx.settings.slowMoHeld ? 1.0f : 0.0f, hpd::clampf(rawDt * 12.0f, 0.0f, 1.0f));
 

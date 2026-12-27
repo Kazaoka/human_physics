@@ -121,7 +121,9 @@ void main() {
     vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 1e-4);
     vec3 kD = (1.0 - F) * (1.0 - metallic);
     float xmas = clamp(ubo.xmas_params.x, 0.0, 1.0);
+    float nwyr = clamp(ubo.xmas_params.z, 0.0, 1.0);
     vec3 keyCol = mix(vec3(2.85, 2.70, 2.50), vec3(2.95, 2.48, 2.02), xmas);
+    keyCol = mix(keyCol, vec3(3.15, 2.55, 1.92), nwyr);
     vec3 direct = (kD * albedo / PI + spec) * keyCol * NdotL * shadow;
 
     // Warm subsurface scattering wrap for skin (uses geometric normal for smooth wrap!)
@@ -133,6 +135,11 @@ void main() {
         mix(vec3(0.08, 0.09, 0.12), vec3(0.25, 0.32, 0.46), 0.5 * N.y + 0.5),
         mix(vec3(0.11, 0.12, 0.19), vec3(0.28, 0.38, 0.62), 0.5 * N.y + 0.5),
         xmas
+    );
+    skyAmb = mix(
+        skyAmb,
+        mix(vec3(0.16, 0.12, 0.14), vec3(0.36, 0.32, 0.46), 0.5 * N.y + 0.5),
+        nwyr
     );
     vec3 R = reflect(-V, N);
     vec3 envColor = mix(vec3(0.11, 0.12, 0.15), vec3(0.42, 0.52, 0.72), smoothstep(-0.25, 0.75, R.y));

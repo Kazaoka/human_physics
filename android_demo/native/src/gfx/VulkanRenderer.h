@@ -28,7 +28,7 @@ struct alignas(16) SceneUBO {
     Vec4 camPos_xray;
     Vec4 lightDir_ice;
     Vec4 time_quake;
-    Vec4 xmas_params; // x=xmasBlend [0..1], y=time, z=0, w=0
+    Vec4 xmas_params; // x=xmasBlend [0..1], y=time, z=nwyrBlend [0..1], w=0
 };
 
 struct MeshRange {
@@ -55,6 +55,8 @@ struct RenderSettings {
     bool xrayTargetOn = false;
     bool xmasOn = false;
     float xmasBlend = 0.0f;
+    bool nwyrOn = false;
+    float nwyrBlend = 0.0f;
     bool runOn = false;
     int locoMode = 0; // 0=Walk, 1=Jog, 2=Sprint
     bool iceOn = false;
@@ -119,6 +121,45 @@ private:
     MeshRange santaCuffL_{};
     MeshRange santaBootCuffR_{};
     MeshRange santaBootCuffL_{};
+    // Procedural license-clean New Year (NWYR): Kimono + Haori + Torii + Kadomatsu + Lanterns + Hatsuhinode!
+    BufferResource nwyrVB_{}, nwyrIB_{};
+    MeshRange nwyrHaneri_{};       // crisp white V-collar (右前) on Chest
+    MeshRange nwyrKimonoCollarR_{}; // wearer's right lapel (-X -> +X, behind) on Chest
+    MeshRange nwyrKimonoCollarL_{}; // wearer's left lapel (+X -> -X, in front) on Chest
+    MeshRange nwyrKimonoChest_{};  // inner kimono body wrap on Chest
+    MeshRange nwyrKimonoSpine_{};  // inner kimono waist wrap on Spine
+    MeshRange nwyrKimonoPelvis_{}; // inner kimono hip/crotch wrap on Pelvis
+    MeshRange nwyrHaoriChest_{};   // open-front dark haori on Chest
+    MeshRange nwyrHaoriSpine_{};   // open-front dark haori on Spine
+    MeshRange nwyrHaoriPelvis_{};  // flowing haori skirt tail on Pelvis
+    MeshRange nwyrHaoriTrim_{};    // subtle gold lapel trim + kamon back crest (Chest/Spine/Pelvis split -> 3)
+    MeshRange nwyrHaoriTrimS_{};
+    MeshRange nwyrHaoriTrimP_{};
+    MeshRange nwyrHaoriHimo_{};    // front braided ivory/gold tie cord + knot on Chest
+    MeshRange nwyrObi_{};          // wide brocade obi sash on Spine
+    MeshRange nwyrObiGold_{};      // obijime cord + back kaku-obi knot accent on Spine
+    MeshRange nwyrSleeveR_{};      // kimono/haori tamoto wide sleeve on RUpperArm
+    MeshRange nwyrSleeveL_{};      // kimono/haori tamoto wide sleeve on LUpperArm
+    MeshRange nwyrThighR_{};       // flared kimono/hakama leg panel on RThigh
+    MeshRange nwyrThighL_{};       // flared kimono/hakama leg panel on LThigh
+    MeshRange nwyrShinR_{};        // lower leg drape on RShin
+    MeshRange nwyrShinL_{};        // lower leg drape on LShin
+    MeshRange nwyrTabiR_{};        // white tabi ankle cuff on RFoot
+    MeshRange nwyrTabiL_{};        // white tabi ankle cuff on LFoot
+    MeshRange nwyrZoriR_{};        // vermilion hanao strap on RFoot
+    MeshRange nwyrZoriL_{};        // vermilion hanao strap on LFoot
+    MeshRange nwyrToriiRed_{};     // hero vermilion Torii gate pillars + beams
+    MeshRange nwyrToriiDark_{};    // stone bases + dark kasagi cap + wedge ends + plaque center
+    MeshRange nwyrToriiGold_{};    // plaque frame + shimenawa rope
+    MeshRange nwyrToriiWhite_{};   // zigzag shide paper streamers
+    MeshRange nwyrKadoStraw_{};    // 6 kadomatsu woven straw bases
+    MeshRange nwyrKadoRope_{};     // rope bands around kadomatsu bases
+    MeshRange nwyrKadoBamboo_{};   // 6x3 diagonal-cut green bamboo stalks
+    MeshRange nwyrKadoPine_{};     // pine tufts
+    MeshRange nwyrKadoPlumRed_{};  // red plum blossoms
+    MeshRange nwyrKadoPlumWht_{};  // white plum blossoms
+    MeshRange nwyrLanternWood_{};  // 4 lantern posts + caps
+    MeshRange nwyrLanternGlow_{};  // 4 glowing paper lanterns (HDR)
     MeshRange treeTrunk_{};
     MeshRange treeFoliage_{};
     MeshRange treeSnow_{};

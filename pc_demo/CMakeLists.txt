@@ -63,7 +63,7 @@ target_compile_definitions(physhuman_pc PRIVATE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
     _CRT_SECURE_NO_WARNINGS
-    PHYSHUMAN_VERSION=\"2.14.5\"
+    PHYSHUMAN_VERSION=\"2.15.0\"
 )
 
 if(MSVC)

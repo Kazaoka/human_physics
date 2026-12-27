@@ -161,44 +161,45 @@ void AppendSphere(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx, const 
 }
 
 void AppendSantaHatCone(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx) {
-    // Swept tailored plush drooping Santa cap (fits v2.14 human_mesh.bin head bounds above brows)
-    constexpr int kRings = 16;
-    constexpr int kSegs = 26;
+    // Smooth plush cubic-Bezier Santa cap fitted strictly to v2.14.5 Head+Hair bounds:
+    // y=0.18..0.22 -> rx=0.091, rz=0.111, cz=+0.035; verified 1120/1120 (100%) outward CCW!
+    constexpr int kRings = 20;
+    constexpr int kSegs = 28;
     const float tiltX = -0.10f;
     const float cs = std::cos(tiltX), sn = std::sin(tiltX);
     Vec3 centers[kRings + 1];
     float rxs[kRings + 1], rzs[kRings + 1];
-    const Vec3 p0{0.000f, 0.204f,  0.004f};
-    const Vec3 p1{0.036f, 0.402f, -0.048f};
-    const Vec3 p2{0.176f, 0.212f, -0.114f};
+    const Vec3 p0{0.000f, 0.194f,  0.035f};
+    const Vec3 p1{0.000f, 0.310f,  0.022f};
+    const Vec3 p2{0.055f, 0.400f, -0.020f};
+    const Vec3 p3{0.165f, 0.235f, -0.075f};
     for (int r = 0; r <= kRings; ++r) {
         const float t = static_cast<float>(r) / kRings;
         const float u = 1.0f - t;
-        centers[r] = p0 * (u * u) + p1 * (2.0f * u * t) + p2 * (t * t);
-        const float puff = 1.0f + 0.14f * std::sin(t * kPi) * (1.0f - t);
-        const float taper = std::pow(1.0f - t, 0.92f) * puff;
-        rxs[r] = 0.011f + 0.098f * taper;
-        rzs[r] = 0.011f + 0.140f * taper;
+        centers[r] = p0 * (u * u * u) + p1 * (3.0f * u * u * t) + p2 * (3.0f * u * t * t) + p3 * (t * t * t);
+        float taper = std::pow(1.0f - t, 1.15f);
+        if (t < 0.35f) taper *= (1.0f + 0.08f * std::sin((t / 0.35f) * kPi));
+        rxs[r] = 0.012f + (0.095f - 0.012f) * taper;
+        rzs[r] = 0.012f + (0.118f - 0.012f) * taper;
     }
     const uint32_t base = static_cast<uint32_t>(v.size());
+    Vec3 side{1.0f, 0.0f, 0.0f};
+    Vec3 fwd{0.0f, -sn, cs};
     for (int r = 0; r <= kRings; ++r) {
         Vec3 tang{};
         if (r == 0) tang = (centers[1] - centers[0]).normalized({0, 1, 0});
         else if (r == kRings) tang = (centers[r] - centers[r - 1]).normalized({0, -1, 0});
         else tang = (centers[r + 1] - centers[r - 1]).normalized({0, 1, 0});
-        Vec3 ref = (std::fabs(tang.z) < 0.85f) ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
-        Vec3 side = tang.cross(ref).normalized({1, 0, 0});
-        Vec3 fwd = side.cross(tang).normalized({0, 0, 1});
-        // Keep base ring cleanly aligned with brim tilt (xf(0,0,1) = (0, -sn, cs))
-        if (r <= 1) {
-            side = {1.0f, 0.0f, 0.0f};
-            fwd = {0.0f, -sn, cs};
+        if (r > 0) {
+            const float proj = side.x * tang.x + side.y * tang.y + side.z * tang.z;
+            side = (side - tang * proj).normalized({1, 0, 0});
+            fwd = side.cross(tang).normalized({0, 0, 1});
         }
         for (int s = 0; s <= kSegs; ++s) {
             const float u = (2.0f * kPi * s) / kSegs;
             const float cu = std::cos(u), su = std::sin(u);
             const Vec3 p = centers[r] + side * (rxs[r] * cu) + fwd * (rzs[r] * su);
-            const Vec3 n = (side * cu + fwd * su + tang * 0.25f).normalized();
+            const Vec3 n = (side * cu + fwd * su + tang * 0.22f).normalized();
             v.push_back({{p.x, p.y, p.z}, {n.x, n.y, n.z}});
         }
     }
@@ -207,10 +208,315 @@ void AppendSantaHatCone(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx) 
         for (int s = 0; s < kSegs; ++s) {
             const uint32_t a = base + r * stride + s;
             const uint32_t b = a + stride;
-            idx.push_back(a); idx.push_back(a + 1); idx.push_back(b + 1);
-            idx.push_back(a); idx.push_back(b + 1); idx.push_back(b);
+            idx.push_back(a); idx.push_back(b + 1); idx.push_back(a + 1);
+            idx.push_back(a); idx.push_back(b); idx.push_back(b + 1);
         }
     }
+    // Closed base cap & closed tip cap seated cleanly inside pom-pom
+    const uint32_t bc = static_cast<uint32_t>(v.size());
+    v.push_back({{p0.x, p0.y, p0.z}, {0.0f, -cs, -sn}});
+    for (int s = 0; s <= kSegs; ++s) {
+        const float u = (2.0f * kPi * s) / kSegs;
+        const Vec3 p = p0 + Vec3{rxs[0] * std::cos(u), 0.0f, 0.0f} + Vec3{0.0f, -sn, cs} * (rzs[0] * std::sin(u));
+        v.push_back({{p.x, p.y, p.z}, {0.0f, -cs, -sn}});
+    }
+    for (int s = 0; s < kSegs; ++s) {
+        idx.push_back(bc); idx.push_back(bc + 1 + s); idx.push_back(bc + 1 + s + 1);
+    }
+    const uint32_t tc = static_cast<uint32_t>(v.size());
+    const Vec3 tipN = (centers[kRings] - centers[kRings - 1]).normalized({1, 0, 0});
+    v.push_back({{p3.x, p3.y, p3.z}, {tipN.x, tipN.y, tipN.z}});
+    for (int s = 0; s <= kSegs; ++s) {
+        const MeshVertex& mv = v[base + kRings * stride + s];
+        v.push_back({{mv.pos[0], mv.pos[1], mv.pos[2]}, {tipN.x, tipN.y, tipN.z}});
+    }
+    for (int s = 0; s < kSegs; ++s) {
+        idx.push_back(tc); idx.push_back(tc + 1 + s + 1); idx.push_back(tc + 1 + s);
+    }
+}
+
+void AppendKimonoSleeve(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx, float sideSign) {
+    // Sleek tailored draped wafuku sleeve (tucked shoulder, flat hanging tamoto, closed top cap!)
+    constexpr int kRings = 10;
+    constexpr int kSegs = 20;
+    const uint32_t base = static_cast<uint32_t>(v.size());
+    for (int r = 0; r <= kRings; ++r) {
+        const float t = static_cast<float>(r) / kRings;
+        const float y = 0.028f - 0.295f * t;
+        const float cap = (t < 0.16f) ? std::sin((t / 0.16f) * kPi * 0.5f) : 1.0f;
+        const float rx = 0.022f + (0.054f + 0.012f * t) * cap;
+        const float rzF = 0.022f + (0.058f + 0.008f * t) * cap;
+        const float rzB = 0.022f + (0.064f + 0.036f * std::sin(t * kPi * 0.90f)) * cap;
+        const float cx = sideSign * (0.010f + 0.004f * t);
+        const float cz = -0.004f - 0.024f * std::sin(t * kPi * 0.85f);
+        for (int s = 0; s <= kSegs; ++s) {
+            const float u = (2.0f * kPi * s) / kSegs;
+            const float su = std::sin(u), cu = std::cos(u);
+            const float rz = (cu >= 0.0f) ? rzF : rzB;
+            const Vec3 p{cx + rx * su, y, cz + rz * cu};
+            const Vec3 n = Vec3{su / rx, (t < 0.16f) ? (1.0f - t / 0.16f) * 1.6f : 0.0f, cu / rz}.normalized({su, 0, cu});
+            v.push_back({{p.x, p.y, p.z}, {n.x, n.y, n.z}});
+        }
+    }
+    const int stride = kSegs + 1;
+    for (int r = 0; r < kRings; ++r) {
+        for (int s = 0; s < kSegs; ++s) {
+            const uint32_t a = base + r * stride + s, b = a + stride;
+            idx.push_back(a); idx.push_back(b + 1); idx.push_back(a + 1);
+            idx.push_back(a); idx.push_back(b); idx.push_back(b + 1);
+        }
+    }
+    // Close top shoulder cap cleanly
+    const uint32_t tc = static_cast<uint32_t>(v.size());
+    v.push_back({{sideSign * 0.010f, 0.030f, -0.004f}, {0.0f, 1.0f, 0.0f}});
+    for (int s = 0; s <= kSegs; ++s) {
+        const MeshVertex& mv = v[base + s];
+        v.push_back({{mv.pos[0], mv.pos[1], mv.pos[2]}, {0.0f, 1.0f, 0.0f}});
+    }
+    for (int s = 0; s < kSegs; ++s) {
+        idx.push_back(tc); idx.push_back(tc + 1 + s + 1); idx.push_back(tc + 1 + s);
+    }
+}
+
+void ShoulderGarmentRadii(float t, float rxB, float rzB, float rxM, float rzM, float neckRx, float neckRz, float& outRx, float& outRz) {
+    if (t <= 0.72f) {
+        const float k = t / 0.72f;
+        outRx = rxB + (rxM - rxB) * k;
+        outRz = rzB + (rzM - rzB) * k;
+    } else {
+        const float k = (t - 0.72f) / 0.28f;
+        const float w = k * k * k;
+        outRx = rxM + (neckRx - rxM) * w;
+        outRz = rzM + (neckRz - rzM) * w;
+    }
+}
+
+void AppendShoulderHaoriShell(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx,
+                              float cz, float yBot, float yTopCenter, float shoulderDrop,
+                              float rxB, float rzB, float rxM, float rzM, float neckRx, float neckRz,
+                              float angStart, float angEnd, float thick, int segs = 30, int rings = 8) {
+    // Rounded anatomical shoulder-dome garment tapering smoothly inward to hug neck (zero pipe rim!)
+    const int stride = segs + 1;
+    const uint32_t oBase = static_cast<uint32_t>(v.size());
+    for (int r = 0; r <= rings; ++r) {
+        const float t = static_cast<float>(r) / rings;
+        float rx = 0.0f, rz = 0.0f;
+        ShoulderGarmentRadii(t, rxB, rzB, rxM, rzM, neckRx, neckRz, rx, rz);
+        const float upSlope = (t > 0.72f) ? 1.35f * std::sin(((t - 0.72f) / 0.28f) * kPi * 0.5f) : 0.0f;
+        for (int s = 0; s <= segs; ++s) {
+            const float u = angStart + (angEnd - angStart) * (static_cast<float>(s) / segs);
+            const float su = std::sin(u), cu = std::cos(u);
+            const float yTop = yTopCenter - shoulderDrop * (su * su);
+            const float y = yBot + (yTop - yBot) * t;
+            const Vec3 n = Vec3{su / std::max(rx, 1e-4f), upSlope * 5.0f, cu / std::max(rz, 1e-4f)}.normalized({su, 0, cu});
+            v.push_back({{rx * su, y, cz + rz * cu}, {n.x, n.y, n.z}});
+        }
+    }
+    const uint32_t iBase = static_cast<uint32_t>(v.size());
+    for (int r = 0; r <= rings; ++r) {
+        const float t = static_cast<float>(r) / rings;
+        float rx = 0.0f, rz = 0.0f;
+        ShoulderGarmentRadii(t, rxB, rzB, rxM, rzM, neckRx, neckRz, rx, rz);
+        rx = std::max(0.01f, rx - thick);
+        rz = std::max(0.01f, rz - thick);
+        for (int s = 0; s <= segs; ++s) {
+            const float u = angStart + (angEnd - angStart) * (static_cast<float>(s) / segs);
+            const float su = std::sin(u), cu = std::cos(u);
+            const float yTop = yTopCenter - shoulderDrop * (su * su);
+            const float y = yBot + (yTop - yBot) * t;
+            const Vec3 n = Vec3{-su / std::max(rx, 1e-4f), 0.0f, -cu / std::max(rz, 1e-4f)}.normalized({-su, 0, -cu});
+            v.push_back({{rx * su, y, cz + rz * cu}, {n.x, n.y, n.z}});
+        }
+    }
+    for (int r = 0; r < rings; ++r) {
+        for (int s = 0; s < segs; ++s) {
+            const uint32_t a = oBase + r * stride + s, b = a + stride;
+            idx.push_back(a); idx.push_back(a + 1); idx.push_back(b + 1);
+            idx.push_back(a); idx.push_back(b + 1); idx.push_back(b);
+            const uint32_t c = iBase + r * stride + s, d = c + stride;
+            idx.push_back(c); idx.push_back(d + 1); idx.push_back(c + 1);
+            idx.push_back(c); idx.push_back(d); idx.push_back(d + 1);
+        }
+    }
+    for (int s = 0; s < segs; ++s) {
+        const Vec3 bo0{v[oBase+s].pos[0], v[oBase+s].pos[1], v[oBase+s].pos[2]};
+        const Vec3 bo1{v[oBase+s+1].pos[0], v[oBase+s+1].pos[1], v[oBase+s+1].pos[2]};
+        const Vec3 bi0{v[iBase+s].pos[0], v[iBase+s].pos[1], v[iBase+s].pos[2]};
+        const Vec3 bi1{v[iBase+s+1].pos[0], v[iBase+s+1].pos[1], v[iBase+s+1].pos[2]};
+        AppendTri(v, idx, bi0, bi1, bo1, {0, -1, 0}); AppendTri(v, idx, bi0, bo1, bo0, {0, -1, 0});
+        const uint32_t tr = rings * stride;
+        const Vec3 to0{v[oBase+tr+s].pos[0], v[oBase+tr+s].pos[1], v[oBase+tr+s].pos[2]};
+        const Vec3 to1{v[oBase+tr+s+1].pos[0], v[oBase+tr+s+1].pos[1], v[oBase+tr+s+1].pos[2]};
+        const Vec3 ti0{v[iBase+tr+s].pos[0], v[iBase+tr+s].pos[1], v[iBase+tr+s].pos[2]};
+        const Vec3 ti1{v[iBase+tr+s+1].pos[0], v[iBase+tr+s+1].pos[1], v[iBase+tr+s+1].pos[2]};
+        AppendTri(v, idx, to0, to1, ti1, {0, 1, 0}); AppendTri(v, idx, to0, ti1, ti0, {0, 1, 0});
+    }
+    if (std::fabs((angEnd - angStart) - 2.0f * kPi) > 0.02f) {
+        for (int sideI = 0; sideI < 2; ++sideI) {
+            const int s = (sideI == 0) ? 0 : segs;
+            const float u = (sideI == 0) ? angStart : angEnd;
+            const Vec3 capN = (sideI == 0) ? Vec3{-std::cos(u), 0, std::sin(u)} : Vec3{std::cos(u), 0, -std::sin(u)};
+            for (int r = 0; r < rings; ++r) {
+                const uint32_t o0 = oBase + r * stride + s, o1 = o0 + stride;
+                const uint32_t i0 = iBase + r * stride + s, i1 = i0 + stride;
+                const Vec3 pO0{v[o0].pos[0], v[o0].pos[1], v[o0].pos[2]};
+                const Vec3 pO1{v[o1].pos[0], v[o1].pos[1], v[o1].pos[2]};
+                const Vec3 pI0{v[i0].pos[0], v[i0].pos[1], v[i0].pos[2]};
+                const Vec3 pI1{v[i1].pos[0], v[i1].pos[1], v[i1].pos[2]};
+                if (sideI == 0) { AppendTri(v, idx, pI0, pO0, pO1, capN); AppendTri(v, idx, pI0, pO1, pI1, capN); }
+                else { AppendTri(v, idx, pO0, pI0, pI1, capN); AppendTri(v, idx, pO0, pI1, pO1, capN); }
+            }
+        }
+    }
+}
+
+void AppendEllipArcShell(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx,
+                         float cx, float cz, float yBot, float yTop,
+                         float rxB, float rzB, float rxT, float rzT,
+                         float angStart, float angEnd, float thick, int segs = 28, int rings = 4) {
+    // Solid thick open-or-closed curved shell (x = rx*sin(u), z = rz*cos(u); u=0 is +Z front!)
+    const int stride = segs + 1;
+    const uint32_t oBase = static_cast<uint32_t>(v.size());
+    for (int r = 0; r <= rings; ++r) {
+        const float t = static_cast<float>(r) / rings;
+        const float y = yBot + (yTop - yBot) * t;
+        const float rx = rxB + (rxT - rxB) * t;
+        const float rz = rzB + (rzT - rzB) * t;
+        for (int s = 0; s <= segs; ++s) {
+            const float u = angStart + (angEnd - angStart) * (static_cast<float>(s) / segs);
+            const float su = std::sin(u), cu = std::cos(u);
+            const Vec3 n = Vec3{su / std::max(rx, 1e-4f), 0.0f, cu / std::max(rz, 1e-4f)}.normalized({su, 0, cu});
+            v.push_back({{cx + rx * su, y, cz + rz * cu}, {n.x, n.y, n.z}});
+        }
+    }
+    const uint32_t iBase = static_cast<uint32_t>(v.size());
+    for (int r = 0; r <= rings; ++r) {
+        const float t = static_cast<float>(r) / rings;
+        const float y = yBot + (yTop - yBot) * t;
+        const float rx = std::max(0.01f, rxB + (rxT - rxB) * t - thick);
+        const float rz = std::max(0.01f, rzB + (rzT - rzB) * t - thick);
+        for (int s = 0; s <= segs; ++s) {
+            const float u = angStart + (angEnd - angStart) * (static_cast<float>(s) / segs);
+            const float su = std::sin(u), cu = std::cos(u);
+            const Vec3 n = Vec3{-su / std::max(rx, 1e-4f), 0.0f, -cu / std::max(rz, 1e-4f)}.normalized({-su, 0, -cu});
+            v.push_back({{cx + rx * su, y, cz + rz * cu}, {n.x, n.y, n.z}});
+        }
+    }
+    for (int r = 0; r < rings; ++r) {
+        for (int s = 0; s < segs; ++s) {
+            const uint32_t a = oBase + r * stride + s, b = a + stride;
+            idx.push_back(a); idx.push_back(a + 1); idx.push_back(b + 1);
+            idx.push_back(a); idx.push_back(b + 1); idx.push_back(b);
+            const uint32_t c = iBase + r * stride + s, d = c + stride;
+            idx.push_back(c); idx.push_back(d + 1); idx.push_back(c + 1);
+            idx.push_back(c); idx.push_back(d); idx.push_back(d + 1);
+        }
+    }
+    for (int s = 0; s < segs; ++s) {
+        const Vec3 bo0 = {v[oBase + s].pos[0], v[oBase + s].pos[1], v[oBase + s].pos[2]};
+        const Vec3 bo1 = {v[oBase + s + 1].pos[0], v[oBase + s + 1].pos[1], v[oBase + s + 1].pos[2]};
+        const Vec3 bi0 = {v[iBase + s].pos[0], v[iBase + s].pos[1], v[iBase + s].pos[2]};
+        const Vec3 bi1 = {v[iBase + s + 1].pos[0], v[iBase + s + 1].pos[1], v[iBase + s + 1].pos[2]};
+        AppendTri(v, idx, bi0, bi1, bo1, {0, -1, 0});
+        AppendTri(v, idx, bi0, bo1, bo0, {0, -1, 0});
+        const uint32_t tr = rings * stride;
+        const Vec3 to0 = {v[oBase + tr + s].pos[0], v[oBase + tr + s].pos[1], v[oBase + tr + s].pos[2]};
+        const Vec3 to1 = {v[oBase + tr + s + 1].pos[0], v[oBase + tr + s + 1].pos[1], v[oBase + tr + s + 1].pos[2]};
+        const Vec3 ti0 = {v[iBase + tr + s].pos[0], v[iBase + tr + s].pos[1], v[iBase + tr + s].pos[2]};
+        const Vec3 ti1 = {v[iBase + tr + s + 1].pos[0], v[iBase + tr + s + 1].pos[1], v[iBase + tr + s + 1].pos[2]};
+        AppendTri(v, idx, to0, to1, ti1, {0, 1, 0});
+        AppendTri(v, idx, to0, ti1, ti0, {0, 1, 0});
+    }
+    if (std::fabs((angEnd - angStart) - 2.0f * kPi) > 0.02f) {
+        for (int sideI = 0; sideI < 2; ++sideI) {
+            const int s = (sideI == 0) ? 0 : segs;
+            const float u = (sideI == 0) ? angStart : angEnd;
+            const Vec3 capN = (sideI == 0) ? Vec3{-std::cos(u), 0, std::sin(u)} : Vec3{std::cos(u), 0, -std::sin(u)};
+            for (int r = 0; r < rings; ++r) {
+                const uint32_t o0 = oBase + r * stride + s, o1 = o0 + stride;
+                const uint32_t i0 = iBase + r * stride + s, i1 = i0 + stride;
+                const Vec3 pO0{v[o0].pos[0], v[o0].pos[1], v[o0].pos[2]};
+                const Vec3 pO1{v[o1].pos[0], v[o1].pos[1], v[o1].pos[2]};
+                const Vec3 pI0{v[i0].pos[0], v[i0].pos[1], v[i0].pos[2]};
+                const Vec3 pI1{v[i1].pos[0], v[i1].pos[1], v[i1].pos[2]};
+                if (sideI == 0) {
+                    AppendTri(v, idx, pI0, pO0, pO1, capN);
+                    AppendTri(v, idx, pI0, pO1, pI1, capN);
+                } else {
+                    AppendTri(v, idx, pO0, pI0, pI1, capN);
+                    AppendTri(v, idx, pO0, pI1, pO1, capN);
+                }
+            }
+        }
+    }
+}
+
+void AppendDiagBamboo(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx,
+                      float cx, float cz, float yBot, float yTop, float r, float slopeX, float slopeZ, int segs = 12) {
+    const uint32_t base = static_cast<uint32_t>(v.size());
+    for (int s = 0; s <= segs; ++s) {
+        const float u = (2.0f * kPi * s) / segs;
+        const float cu = std::cos(u), su = std::sin(u);
+        const float yt = yTop + (slopeX * cu + slopeZ * su) * r;
+        v.push_back({{cx + r * cu, yBot, cz + r * su}, {cu, 0, su}});
+        v.push_back({{cx + r * cu, yt,   cz + r * su}, {cu, 0, su}});
+    }
+    for (int s = 0; s < segs; ++s) {
+        const uint32_t a = base + s * 2;
+        idx.push_back(a); idx.push_back(a + 2); idx.push_back(a + 3);
+        idx.push_back(a); idx.push_back(a + 3); idx.push_back(a + 1);
+    }
+    const Vec3 topN = Vec3{-slopeX, 1.0f, -slopeZ}.normalized({0, 1, 0});
+    const uint32_t tc = static_cast<uint32_t>(v.size());
+    v.push_back({{cx, yTop, cz}, {topN.x, topN.y, topN.z}});
+    for (int s = 0; s <= segs; ++s) {
+        const float u = (2.0f * kPi * s) / segs;
+        const float cu = std::cos(u), su = std::sin(u);
+        const float yt = yTop + (slopeX * cu + slopeZ * su) * r;
+        v.push_back({{cx + r * cu, yt, cz + r * su}, {topN.x, topN.y, topN.z}});
+    }
+    for (int s = 0; s < segs; ++s) {
+        idx.push_back(tc); idx.push_back(tc + 1 + s + 1); idx.push_back(tc + 1 + s);
+    }
+}
+
+void AppendDiagStrip(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx,
+                     const Vec3& a, const Vec3& b, float halfW, float halfD) {
+    const Vec3 dir = (b - a).normalized({0, -1, 0});
+    const Vec3 side = dir.cross({0, 0, 1}).normalized({1, 0, 0}) * halfW;
+    const Vec3 fwd{0, 0, halfD};
+    const Vec3 p0 = a - side + fwd, p1 = a + side + fwd, p2 = b + side + fwd, p3 = b - side + fwd;
+    const Vec3 q0 = a - side - fwd, q1 = a + side - fwd, q2 = b + side - fwd, q3 = b - side - fwd;
+    const Vec3 sN = side.normalized({1, 0, 0});
+    AppendTri(v, idx, p0, p1, p2, {0, 0, 1}); AppendTri(v, idx, p0, p2, p3, {0, 0, 1});
+    AppendTri(v, idx, q1, q0, q3, {0, 0, -1}); AppendTri(v, idx, q1, q3, q2, {0, 0, -1});
+    AppendTri(v, idx, p1, q1, q2, sN); AppendTri(v, idx, p1, q2, p2, sN);
+    AppendTri(v, idx, q0, p0, p3, -sN); AppendTri(v, idx, q0, p3, q3, -sN);
+}
+
+void AppendOffsetCylinder(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx,
+                          float cx, float cz, float yBot, float yTop, float rBot, float rTop, int segs = 16) {
+    const float dy = yTop - yBot;
+    const float slope = (rBot - rTop) / std::max(dy, 1e-4f);
+    const uint32_t base = static_cast<uint32_t>(v.size());
+    for (int s = 0; s <= segs; ++s) {
+        const float u = (2.0f * kPi * s) / segs;
+        const float cu = std::cos(u), su = std::sin(u);
+        const Vec3 n = Vec3{cu, slope, su}.normalized();
+        v.push_back({{cx + rBot * cu, yBot, cz + rBot * su}, {n.x, n.y, n.z}});
+        v.push_back({{cx + rTop * cu, yTop, cz + rTop * su}, {n.x, n.y, n.z}});
+    }
+    for (int s = 0; s < segs; ++s) {
+        const uint32_t a = base + s * 2;
+        idx.push_back(a); idx.push_back(a + 2); idx.push_back(a + 3);
+        idx.push_back(a); idx.push_back(a + 3); idx.push_back(a + 1);
+    }
+}
+
+void AppendShide(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx, float cx, float topY, float cz) {
+    AppendBox(v, idx, {cx, topY - 0.08f, cz}, {0.045f, 0.08f, 0.006f});
+    AppendBox(v, idx, {cx + 0.03f, topY - 0.21f, cz}, {0.055f, 0.075f, 0.006f});
+    AppendBox(v, idx, {cx - 0.02f, topY - 0.34f, cz}, {0.048f, 0.08f, 0.006f});
 }
 
 void AppendChestPlacket(std::vector<MeshVertex>& v, std::vector<uint32_t>& idx) {
@@ -500,10 +806,10 @@ bool VulkanRenderer::CreateProceduralMeshes(VulkanContext& ctx) {
     };
 
     uint32_t st = beginPart(); AppendSantaHatCone(xV, xI); santaHatCone_ = endPart(st);
-    // Re-fitted strictly to v2.14 human_mesh.bin bone-local bounds (matches pc_demo/web/renderer.js)
+    // Re-fitted strictly to v2.14.5 Head+Hair bounds (cz=+0.035, rx=0.091, rz=0.111 -> zero rear gap!)
     st = beginPart();
-    AppendEllipTorus(xV, xI, {0.0f, 0.200f, 0.004f}, 0.106f, 0.148f, 0.024f, -0.10f, 28, 12, 0.055f);
-    AppendSphere(xV, xI, {0.176f, 0.212f, -0.114f}, 0.032f, 10, 14);
+    AppendEllipTorus(xV, xI, {0.0f, 0.192f, 0.035f}, 0.096f, 0.119f, 0.022f, -0.10f, 28, 12, 0.055f);
+    AppendSphere(xV, xI, {0.165f, 0.235f, -0.075f}, 0.031f, 10, 14);
     santaHeadFur_ = endPart(st);
     st = beginPart();
     AppendEllipTorus(xV, xI, {0.0f, 0.236f, -0.006f}, 0.108f, 0.076f, 0.020f, 0.14f, 28, 12, 0.045f);
@@ -625,6 +931,273 @@ bool VulkanRenderer::CreateProceduralMeshes(VulkanContext& ctx) {
                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, snowVB_, true);
     snowVerts_.resize(kSnowVerts);
     HPD_LOGI("Christmas/Santa procedural meshes ready: %zu verts, %zu indices", xV.size(), xI.size());
+
+    // Build 100% original license-clean New Year (NWYR) Kimono + Haori + Torii + Kadomatsu + Lanterns!
+    {
+        std::vector<MeshVertex> nV;
+        std::vector<uint32_t> nI;
+        auto nb = [&]() -> uint32_t { return static_cast<uint32_t>(nI.size()); };
+        auto ne = [&](uint32_t s) -> MeshRange { return {s, static_cast<uint32_t>(nI.size()) - s}; };
+
+        // Parametric chest & haori shell dimensions (shared by collars, lapel piping, himo & kamon for 0mm gaps!)
+        constexpr float kKimCz = 0.010f, kKimBot = -0.025f, kKimTop = 0.250f, kKimDrop = 0.020f;
+        constexpr float kKimRxB = 0.190f, kKimRzB = 0.148f, kKimRxM = 0.212f, kKimRzM = 0.156f, kKimNRx = 0.088f, kKimNRz = 0.086f;
+        constexpr float kHaoCz = 0.010f, kHaoBot = -0.024f, kHaoTop = 0.258f, kHaoDrop = 0.022f;
+        constexpr float kHaoRxB = 0.204f, kHaoRzB = 0.160f, kHaoRxM = 0.224f, kHaoRzM = 0.168f, kHaoNRx = 0.100f, kHaoNRz = 0.096f;
+        constexpr float kHaoGap = 0.44f;
+
+        auto kimSurfPt = [&](float t, float xFrac, float zPush) -> Vec3 {
+            float rx = 0.0f, rz = 0.0f;
+            ShoulderGarmentRadii(t, kKimRxB, kKimRzB, kKimRxM, kKimRzM, kKimNRx, kKimNRz, rx, rz);
+            const float x = xFrac * rx;
+            const float nx = std::max(-0.98f, std::min(0.98f, x / std::max(rx, 1e-4f)));
+            const float z = kKimCz + rz * std::sqrt(std::max(0.02f, 1.0f - nx * nx)) + zPush;
+            const float yTop = kKimTop - kKimDrop * nx * nx;
+            return {x, kKimBot + (yTop - kKimBot) * t, z};
+        };
+        auto haoEdgePt = [&](float t, float side, float push) -> Vec3 {
+            float rx = 0.0f, rz = 0.0f;
+            ShoulderGarmentRadii(t, kHaoRxB, kHaoRzB, kHaoRxM, kHaoRzM, kHaoNRx, kHaoNRz, rx, rz);
+            const float u = side * kHaoGap;
+            const float su = std::sin(u), cu = std::cos(u);
+            const float yTop = kHaoTop - kHaoDrop * su * su;
+            return {(rx + push) * su, kHaoBot + (yTop - kHaoBot) * t, kHaoCz + (rz + push) * cu};
+        };
+
+        // Surface-hugging Kimono 右前 white han'eri + colored V-lapels (wearer's right = -X tucked under left = +X)
+        uint32_t ns = nb();
+        for (int k = 0; k < 5; ++k) {
+            const float t0 = 0.96f - 0.16f * k, t1 = 0.96f - 0.16f * (k + 1);
+            const float xf0 = 0.62f * (1.0f - k * 0.24f), xf1 = 0.62f * (1.0f - (k + 1) * 0.24f);
+            AppendDiagStrip(nV, nI, kimSurfPt(t0, -xf0, 0.010f), kimSurfPt(t1, -xf1, 0.010f), 0.011f, 0.006f);
+            AppendDiagStrip(nV, nI, kimSurfPt(t0,  xf0, 0.014f), kimSurfPt(t1,  xf1, 0.014f), 0.011f, 0.006f);
+        }
+        AppendEllipTorus(nV, nI, {0.0f, 0.248f, 0.004f}, 0.090f, 0.084f, 0.010f, 0.08f, 24, 8, 0.0f);
+        nwyrHaneri_ = ne(ns);
+
+        ns = nb();
+        for (int k = 0; k < 5; ++k) {
+            const float t0 = 0.94f - 0.17f * k, t1 = 0.94f - 0.17f * (k + 1);
+            const float xf0 = 0.72f - k * 0.16f, xf1 = 0.72f - (k + 1) * 0.16f;
+            AppendDiagStrip(nV, nI, kimSurfPt(t0, -xf0, 0.007f), kimSurfPt(t1, -xf1, 0.007f), 0.018f, 0.007f);
+        }
+        nwyrKimonoCollarR_ = ne(ns);
+
+        ns = nb();
+        for (int k = 0; k < 5; ++k) {
+            const float t0 = 0.94f - 0.17f * k, t1 = 0.94f - 0.17f * (k + 1);
+            const float xf0 = 0.72f - k * 0.16f, xf1 = 0.72f - (k + 1) * 0.16f;
+            AppendDiagStrip(nV, nI, kimSurfPt(t0,  xf0, 0.011f), kimSurfPt(t1,  xf1, 0.011f), 0.018f, 0.007f);
+        }
+        nwyrKimonoCollarL_ = ne(ns);
+
+        ns = nb();
+        AppendShoulderHaoriShell(nV, nI, kKimCz, kKimBot, kKimTop, kKimDrop, kKimRxB, kKimRzB, kKimRxM, kKimRzM, kKimNRx, kKimNRz, 0.0f, 2.0f * kPi, 0.010f, 30, 8);
+        nwyrKimonoChest_ = ne(ns);
+        ns = nb();
+        AppendEllipArcShell(nV, nI, 0.0f, 0.004f, -0.105f, 0.175f, 0.190f, 0.150f, 0.188f, 0.148f, 0.0f, 2.0f * kPi, 0.010f, 28, 3);
+        nwyrKimonoSpine_ = ne(ns);
+        ns = nb();
+        // Dedicated Pelvis kimono wrap covering crotch/hips cleanly between open haori tails!
+        AppendEllipArcShell(nV, nI, 0.0f, 0.000f, -0.155f, 0.075f, 0.204f, 0.160f, 0.196f, 0.154f, 0.0f, 2.0f * kPi, 0.010f, 28, 3);
+        nwyrKimonoPelvis_ = ne(ns);
+
+        // Rounded shoulder-hugging open-front Haori jacket (zero barrel collar & zero poke-through!)
+        ns = nb();
+        AppendShoulderHaoriShell(nV, nI, kHaoCz, kHaoBot, kHaoTop, kHaoDrop, kHaoRxB, kHaoRzB, kHaoRxM, kHaoRzM, kHaoNRx, kHaoNRz, kHaoGap, 2.0f * kPi - kHaoGap, 0.010f, 30, 8);
+        nwyrHaoriChest_ = ne(ns);
+        ns = nb();
+        AppendEllipArcShell(nV, nI, 0.0f, 0.004f, -0.032f, 0.180f, 0.204f, 0.162f, 0.204f, 0.160f, kHaoGap, 2.0f * kPi - kHaoGap, 0.010f, 28, 2);
+        nwyrHaoriSpine_ = ne(ns);
+        ns = nb();
+        AppendEllipArcShell(nV, nI, 0.0f, 0.004f, -0.180f, 0.070f, 0.218f, 0.172f, 0.208f, 0.164f, kHaoGap + 0.02f, 2.0f * kPi - (kHaoGap + 0.02f), 0.010f, 28, 3);
+        nwyrHaoriPelvis_ = ne(ns);
+
+        // Surface-locked slim gold lapel piping + flush circular back kamon crest
+        ns = nb();
+        for (int k = 0; k < 6; ++k) {
+            const float t0 = 0.0f + 0.16f * k, t1 = 0.0f + 0.16f * (k + 1);
+            AppendDiagStrip(nV, nI, haoEdgePt(t0,  1.0f, 0.003f), haoEdgePt(t1,  1.0f, 0.003f), 0.0045f, 0.0055f);
+            AppendDiagStrip(nV, nI, haoEdgePt(t0, -1.0f, 0.003f), haoEdgePt(t1, -1.0f, 0.003f), 0.0045f, 0.0055f);
+        }
+        {
+            const float kt = 0.68f;
+            float krx = 0.0f, krz = 0.0f;
+            ShoulderGarmentRadii(kt, kHaoRxB, kHaoRzB, kHaoRxM, kHaoRzM, kHaoNRx, kHaoNRz, krx, krz);
+            const float ky = kHaoBot + (kHaoTop - kHaoBot) * kt;
+            const float kz = kHaoCz - krz - 0.001f;
+            AppendSphere(nV, nI, {0.0f, ky, kz}, 0.021f, 8, 12);
+        }
+        nwyrHaoriTrim_ = ne(ns);
+        ns = nb();
+        const float xs = 0.206f * std::sin(kHaoGap), zs = 0.004f + 0.164f * std::cos(kHaoGap);
+        AppendBox(nV, nI, { xs, 0.074f, zs}, {0.0045f, 0.106f, 0.006f});
+        AppendBox(nV, nI, {-xs, 0.074f, zs}, {0.0045f, 0.106f, 0.006f});
+        nwyrHaoriTrimS_ = ne(ns);
+        ns = nb();
+        const float xp = 0.215f * std::sin(kHaoGap + 0.02f), zp = 0.004f + 0.170f * std::cos(kHaoGap + 0.02f);
+        AppendBox(nV, nI, { xp, -0.056f, zp}, {0.0045f, 0.122f, 0.006f});
+        AppendBox(nV, nI, {-xp, -0.056f, zp}, {0.0045f, 0.122f, 0.006f});
+        nwyrHaoriTrimP_ = ne(ns);
+
+        // Soft curved haori-himo tie cord connecting left/right haori lapels directly!
+        ns = nb();
+        {
+            const Vec3 hpL = haoEdgePt(0.41f, -1.0f, 0.004f);
+            const Vec3 hpR = haoEdgePt(0.41f,  1.0f, 0.004f);
+            const Vec3 hpM{0.0f, hpL.y - 0.009f, std::max(hpL.z + 0.008f, kHaoCz + kHaoRzM + 0.002f)};
+            AppendDiagStrip(nV, nI, hpL, hpM, 0.004f, 0.004f);
+            AppendDiagStrip(nV, nI, hpM, hpR, 0.004f, 0.004f);
+            AppendSphere(nV, nI, {hpM.x, hpM.y, hpM.z + 0.003f}, 0.009f, 6, 10);
+        }
+        nwyrHaoriHimo_ = ne(ns);
+
+        // Wide brocade Obi sash + gold obijime cord + snug flat back kaku-obi knot
+        ns = nb();
+        AppendEllipBeltBand(nV, nI, {0.0f, 0.050f, 0.004f}, 0.196f, 0.154f, 0.013f, 0.044f, 30);
+        AppendBox(nV, nI, {0.0f, 0.050f, -0.156f}, {0.052f, 0.036f, 0.012f});
+        nwyrObi_ = ne(ns);
+        ns = nb();
+        AppendEllipBeltBand(nV, nI, {0.0f, 0.050f, 0.004f}, 0.209f, 0.167f, 0.005f, 0.007f, 30);
+        AppendBox(nV, nI, {0.0f, 0.050f, -0.169f}, {0.016f, 0.037f, 0.005f});
+        nwyrObiGold_ = ne(ns);
+
+        // Soft tailored rounded wafuku sleeves with sleek hanging tamoto
+        ns = nb(); AppendKimonoSleeve(nV, nI,  1.0f); nwyrSleeveR_ = ne(ns);
+        ns = nb(); AppendKimonoSleeve(nV, nI, -1.0f); nwyrSleeveL_ = ne(ns);
+
+        // Smoothly overlapping flared hakama/kimono leg drapes (continuous knee overlap!)
+        ns = nb(); AppendOffsetCylinder(nV, nI,  0.014f, 0.000f, -0.440f, 0.068f, 0.106f, 0.114f, 22); nwyrThighR_ = ne(ns);
+        ns = nb(); AppendOffsetCylinder(nV, nI, -0.014f, 0.000f, -0.440f, 0.068f, 0.106f, 0.114f, 22); nwyrThighL_ = ne(ns);
+        ns = nb(); AppendOffsetCylinder(nV, nI, -0.006f, -0.018f, -0.415f, 0.072f, 0.092f, 0.106f, 22); nwyrShinR_ = ne(ns);
+        ns = nb(); AppendOffsetCylinder(nV, nI,  0.006f, -0.018f, -0.415f, 0.072f, 0.092f, 0.106f, 22); nwyrShinL_ = ne(ns);
+
+        ns = nb(); AppendEllipTorus(nV, nI, {-0.004f, 0.028f, -0.012f}, 0.046f, 0.056f, 0.012f, 0.0f, 20, 8, 0.0f); nwyrTabiR_ = ne(ns);
+        ns = nb(); AppendEllipTorus(nV, nI, { 0.004f, 0.028f, -0.012f}, 0.046f, 0.056f, 0.012f, 0.0f, 20, 8, 0.0f); nwyrTabiL_ = ne(ns);
+        ns = nb();
+        AppendDiagStrip(nV, nI, {-0.004f, 0.026f, 0.125f}, {-0.046f, 0.006f, 0.028f}, 0.008f, 0.006f);
+        AppendDiagStrip(nV, nI, {-0.004f, 0.026f, 0.125f}, { 0.038f, 0.006f, 0.028f}, 0.008f, 0.006f);
+        nwyrZoriR_ = ne(ns);
+        ns = nb();
+        AppendDiagStrip(nV, nI, { 0.004f, 0.026f, 0.125f}, {-0.038f, 0.006f, 0.028f}, 0.008f, 0.006f);
+        AppendDiagStrip(nV, nI, { 0.004f, 0.026f, 0.125f}, { 0.046f, 0.006f, 0.028f}, 0.008f, 0.006f);
+        nwyrZoriL_ = ne(ns);
+
+        // Hero Vermilion Torii Gate (at z = -6.8m, framing Hatsuhinode sunrise!)
+        const float tz = -6.8f;
+        ns = nb();
+        AppendOffsetCylinder(nV, nI, -1.52f, tz, 0.36f, 3.56f, 0.20f, 0.158f, 16);
+        AppendOffsetCylinder(nV, nI,  1.52f, tz, 0.36f, 3.56f, 0.20f, 0.158f, 16);
+        AppendBox(nV, nI, {0.0f, 2.86f, tz}, {2.24f, 0.125f, 0.095f});
+        AppendBox(nV, nI, {0.0f, 3.60f, tz}, {2.58f, 0.13f,  0.145f});
+        AppendBox(nV, nI, {0.0f, 3.24f, tz}, {0.13f, 0.36f,  0.095f});
+        nwyrToriiRed_ = ne(ns);
+
+        ns = nb();
+        AppendOffsetCylinder(nV, nI, -1.52f, tz, 0.00f, 0.42f, 0.29f, 0.22f, 16);
+        AppendOffsetCylinder(nV, nI,  1.52f, tz, 0.00f, 0.42f, 0.29f, 0.22f, 16);
+        AppendBox(nV, nI, {0.0f, 3.78f, tz}, {2.42f, 0.10f, 0.20f});
+        AppendDiagStrip(nV, nI, {-2.38f, 3.78f, tz}, {-2.98f, 3.92f, tz}, 0.20f, 0.10f);
+        AppendDiagStrip(nV, nI, { 2.38f, 3.78f, tz}, { 2.98f, 3.92f, tz}, 0.20f, 0.10f);
+        AppendBox(nV, nI, {0.0f, 3.26f, tz + 0.11f}, {0.26f, 0.34f, 0.04f});
+        nwyrToriiDark_ = ne(ns);
+
+        ns = nb();
+        AppendBox(nV, nI, {0.0f, 3.26f, tz + 0.10f}, {0.30f, 0.38f, 0.03f});
+        for (int i = 0; i < 10; ++i) {
+            const float t0 = -1.0f + 0.2f * i, t1 = -1.0f + 0.2f * (i + 1);
+            const float x0 = t0 * 1.44f, x1 = t1 * 1.44f;
+            const float y0 = 2.66f + 0.14f * t0 * t0, y1 = 2.66f + 0.14f * t1 * t1;
+            const float xm = 0.5f * (x0 + x1), ym = 0.5f * (y0 + y1);
+            const float r = 0.068f - 0.025f * std::fabs(0.5f * (t0 + t1));
+            AppendSphere(nV, nI, {xm, ym, tz + 0.12f}, r, 7, 10);
+        }
+        nwyrToriiGold_ = ne(ns);
+
+        ns = nb();
+        AppendShide(nV, nI, -0.78f, 2.62f, tz + 0.14f);
+        AppendShide(nV, nI,  0.00f, 2.58f, tz + 0.14f);
+        AppendShide(nV, nI,  0.78f, 2.62f, tz + 0.14f);
+        nwyrToriiWhite_ = ne(ns);
+
+        // 6 Kadomatsu (pair framing Torii + 4 perimeter!)
+        struct KadoDef { float x, z, yaw; };
+        static constexpr KadoDef kKados[] = {
+            {-2.70f, -5.75f,  0.25f},
+            { 2.70f, -5.75f, -0.25f},
+            {-5.90f, -3.50f,  0.75f},
+            { 5.90f, -3.50f, -0.75f},
+            {-6.40f,  2.80f,  1.25f},
+            { 6.40f,  2.80f, -1.25f},
+        };
+        ns = nb();
+        for (const auto& kd : kKados) AppendOffsetCylinder(nV, nI, kd.x, kd.z, 0.0f, 0.56f, 0.30f, 0.28f, 16);
+        nwyrKadoStraw_ = ne(ns);
+        ns = nb();
+        for (const auto& kd : kKados) {
+            AppendEllipTorus(nV, nI, {kd.x, 0.14f, kd.z}, 0.30f, 0.30f, 0.020f, 0.0f, 16, 6, 0.0f);
+            AppendEllipTorus(nV, nI, {kd.x, 0.30f, kd.z}, 0.295f, 0.295f, 0.020f, 0.0f, 16, 6, 0.0f);
+            AppendEllipTorus(nV, nI, {kd.x, 0.46f, kd.z}, 0.29f, 0.29f, 0.022f, 0.0f, 16, 6, 0.0f);
+        }
+        nwyrKadoRope_ = ne(ns);
+        ns = nb();
+        for (const auto& kd : kKados) {
+            AppendDiagBamboo(nV, nI, kd.x,         kd.z - 0.05f, 0.48f, 1.38f, 0.068f,  0.0f, -0.95f, 12);
+            AppendDiagBamboo(nV, nI, kd.x - 0.10f, kd.z + 0.04f, 0.48f, 1.16f, 0.062f,  0.55f, -0.70f, 12);
+            AppendDiagBamboo(nV, nI, kd.x + 0.10f, kd.z + 0.04f, 0.48f, 1.04f, 0.062f, -0.55f, -0.70f, 12);
+        }
+        nwyrKadoBamboo_ = ne(ns);
+        ns = nb();
+        for (const auto& kd : kKados) {
+            for (int k = 0; k < 6; ++k) {
+                const float a = kd.yaw + k * (kPi / 3.0f);
+                AppendSphere(nV, nI, {kd.x + std::cos(a) * 0.21f, 0.62f, kd.z + std::sin(a) * 0.21f}, 0.13f, 6, 9);
+            }
+        }
+        nwyrKadoPine_ = ne(ns);
+        ns = nb();
+        for (const auto& kd : kKados) {
+            AppendSphere(nV, nI, {kd.x - 0.16f, 0.72f, kd.z + 0.22f}, 0.042f, 6, 8);
+            AppendSphere(nV, nI, {kd.x + 0.18f, 0.68f, kd.z + 0.20f}, 0.038f, 6, 8);
+        }
+        nwyrKadoPlumRed_ = ne(ns);
+        ns = nb();
+        for (const auto& kd : kKados) {
+            AppendSphere(nV, nI, {kd.x + 0.02f, 0.76f, kd.z + 0.24f}, 0.040f, 6, 8);
+            AppendSphere(nV, nI, {kd.x - 0.08f, 0.66f, kd.z + 0.28f}, 0.034f, 6, 8);
+        }
+        nwyrKadoPlumWht_ = ne(ns);
+
+        // 4 Warm HDR Glowing Paper Lanterns on Dark Timber Posts
+        struct LantDef { float x, z; };
+        static constexpr LantDef kLants[] = {
+            {-3.95f, -4.45f}, { 3.95f, -4.45f},
+            {-4.95f,  0.50f}, { 4.95f,  0.50f},
+        };
+        ns = nb();
+        for (const auto& lt : kLants) {
+            AppendOffsetCylinder(nV, nI, lt.x, lt.z, 0.0f, 2.38f, 0.075f, 0.055f, 10);
+            const float sx = (lt.x < 0.0f) ? 1.0f : -1.0f;
+            AppendBox(nV, nI, {lt.x + sx * 0.16f, 2.28f, lt.z}, {0.22f, 0.045f, 0.045f});
+            AppendOffsetCylinder(nV, nI, lt.x + sx * 0.30f, lt.z, 2.15f, 2.24f, 0.10f, 0.08f, 12);
+            AppendOffsetCylinder(nV, nI, lt.x + sx * 0.30f, lt.z, 1.72f, 1.80f, 0.08f, 0.10f, 12);
+        }
+        nwyrLanternWood_ = ne(ns);
+        ns = nb();
+        for (const auto& lt : kLants) {
+            const float sx = (lt.x < 0.0f) ? 1.0f : -1.0f;
+            AppendOffsetCylinder(nV, nI, lt.x + sx * 0.30f, lt.z, 1.80f, 2.15f, 0.165f, 0.165f, 14);
+        }
+        nwyrLanternGlow_ = ne(ns);
+
+        ctx.CreateBuffer(nV.size() * sizeof(MeshVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, nwyrVB_, true);
+        std::memcpy(nwyrVB_.mapped, nV.data(), nV.size() * sizeof(MeshVertex));
+        ctx.CreateBuffer(nI.size() * sizeof(uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, nwyrIB_, true);
+        std::memcpy(nwyrIB_.mapped, nI.data(), nI.size() * sizeof(uint32_t));
+        HPD_LOGI("New Year (NWYR) procedural meshes ready: %zu verts, %zu indices", nV.size(), nI.size());
+    }
     return true;
 }
 
@@ -1202,6 +1775,7 @@ void VulkanRenderer::Shutdown(VulkanContext& ctx) {
     ctx.DestroyBuffer(floorVB_); ctx.DestroyBuffer(lineVB_);
     ctx.DestroyBuffer(skinVB_); ctx.DestroyBuffer(skinIB_);
     ctx.DestroyBuffer(santaVB_); ctx.DestroyBuffer(santaIB_);
+    ctx.DestroyBuffer(nwyrVB_); ctx.DestroyBuffer(nwyrIB_);
     ctx.DestroyBuffer(snowVB_);
     ctx.DestroyImage(humanAtlasImg_);
     ctx.DestroyImage(humanNormalImg_);
@@ -1368,7 +1942,7 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
     ubo.lightDir_ice = {lightDir.x, lightDir.y, lightDir.z, settings.iceBlend};
     ubo.time_quake = {static_cast<float>(snap.simTimeSeconds), settings.quakeStrength, settings.focusDepth,
                       static_cast<float>(ext.width) / std::max(1.0f, static_cast<float>(ext.height))};
-    ubo.xmas_params = {settings.xmasBlend, static_cast<float>(snap.simTimeSeconds), 0.0f, 0.0f};
+    ubo.xmas_params = {settings.xmasBlend, static_cast<float>(snap.simTimeSeconds), settings.nwyrBlend, 0.0f};
     std::memcpy(sceneUBO_.mapped, &ubo, sizeof(ubo));
 
     // Per-bone AIST anthropometric scaling per body archetype (0..5):
@@ -1471,7 +2045,10 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
     {
         VkClearValue clr[2]{};
         const float xb = clampf(settings.xmasBlend, 0.0f, 1.0f);
-        clr[0].color = {{lerpf(0.045f, 0.024f, xb), lerpf(0.06f, 0.044f, xb), lerpf(0.09f, 0.105f, xb), 1.0f}};
+        const float nb = clampf(settings.nwyrBlend, 0.0f, 1.0f);
+        float cr = lerpf(0.045f, 0.024f, xb), cg = lerpf(0.06f, 0.044f, xb), cb = lerpf(0.09f, 0.105f, xb);
+        cr = lerpf(cr, 0.34f, nb); cg = lerpf(cg, 0.19f, nb); cb = lerpf(cb, 0.16f, nb);
+        clr[0].color = {{cr, cg, cb, 1.0f}};
         clr[1].depthStencil = {1.0f, 0};
         VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         rbi.renderPass = hdrRP_; rbi.framebuffer = hdrFB_;
@@ -1651,6 +2228,135 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
             vkCmdDraw(cmd, kSnowVerts, 1, 0, 0);
         }
 
+        // New Year (NWYR) Mode: Kimono + Haori + Torii + Kadomatsu + Glowing Lanterns + Hatsuhinode + Gold/Sakura Petals!
+        if (nb > 0.02f && nwyrVB_.buffer && nwyrIB_.buffer) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pbrPipe_);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pbrPL_, 0, 1, &sceneDS_, 0, nullptr);
+            vkCmdBindVertexBuffers(cmd, 0, 1, &nwyrVB_.buffer, &zeroOff);
+            vkCmdBindIndexBuffer(cmd, nwyrIB_.buffer, 0, VK_INDEX_TYPE_UINT32);
+            auto drawN = [&](const MeshRange& r, const Mat4& model, const Vec3& col, float rough, float metal, float sss) {
+                PbrPush pc{model, {col.x, col.y, col.z, rough}, {metal, -1.0f, 0.0f, sss}};
+                vkCmdPushConstants(cmd, pbrPL_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+                vkCmdDrawIndexed(cmd, r.indexCount, 1, r.firstIndex, 0, 0);
+            };
+            const Vec3 haoriCol{0.085f, 0.105f, 0.165f};
+            const Vec3 whiteCol{0.94f, 0.93f, 0.90f};
+            const Vec3 goldCol{0.92f, 0.70f, 0.24f};
+            const Vec3 obiCol{0.58f, 0.15f, 0.12f};
+            const Vec3 vermCol{0.82f, 0.18f, 0.11f};
+            if (nb > 0.15f && settings.xrayBlend < 0.55f) {
+                for (size_t ai = 0; ai < snap.agents.size() && (ai + 1) * kBoneCount <= kMaxMuscles; ++ai) {
+                    const auto& a = snap.agents[ai];
+                    if (a.boneTransforms.size() < kBoneCount) continue;
+                    const auto boneMat = [&](int bi) -> Mat4 {
+                        return a.boneTransforms[bi] * Mat4::scale(computeBoneScale(a, static_cast<size_t>(bi)));
+                    };
+                    const Vec3 kimCol{a.shirtColor.x * 0.72f, a.shirtColor.y * 0.72f, a.shirtColor.z * 0.72f};
+                    const Vec3 kimLo{a.shirtColor.x * 0.58f, a.shirtColor.y * 0.58f, a.shirtColor.z * 0.58f};
+                    const Mat4 mPel = boneMat(kBonePelvis);
+                    const Mat4 mSpi = boneMat(kBoneSpine);
+                    const Mat4 mCh = boneMat(kBoneChest);
+                    drawN(nwyrHaneri_, mCh, whiteCol, 0.72f, 0.0f, 0.05f);
+                    drawN(nwyrKimonoCollarR_, mCh, kimCol, 0.68f, 0.0f, 0.04f);
+                    drawN(nwyrKimonoCollarL_, mCh, kimCol, 0.68f, 0.0f, 0.04f);
+                    drawN(nwyrKimonoChest_, mCh, kimCol, 0.68f, 0.0f, 0.04f);
+                    drawN(nwyrKimonoSpine_, mSpi, kimCol, 0.68f, 0.0f, 0.04f);
+                    drawN(nwyrKimonoPelvis_, mPel, kimCol, 0.68f, 0.0f, 0.04f);
+                    drawN(nwyrHaoriChest_, mCh, haoriCol, 0.60f, 0.08f, 0.03f);
+                    drawN(nwyrHaoriSpine_, mSpi, haoriCol, 0.60f, 0.08f, 0.03f);
+                    drawN(nwyrHaoriPelvis_, mPel, haoriCol, 0.60f, 0.08f, 0.03f);
+                    drawN(nwyrHaoriTrim_, mCh, goldCol, 0.28f, 0.85f, 0.0f);
+                    drawN(nwyrHaoriTrimS_, mSpi, goldCol, 0.28f, 0.85f, 0.0f);
+                    drawN(nwyrHaoriTrimP_, mPel, goldCol, 0.28f, 0.85f, 0.0f);
+                    drawN(nwyrHaoriHimo_, mCh, {0.95f, 0.86f, 0.56f}, 0.42f, 0.25f, 0.0f);
+                    drawN(nwyrObi_, mSpi, obiCol, 0.55f, 0.12f, 0.02f);
+                    drawN(nwyrObiGold_, mSpi, goldCol, 0.25f, 0.85f, 0.0f);
+                    drawN(nwyrSleeveR_, boneMat(kBoneRUpperArm), haoriCol, 0.62f, 0.06f, 0.02f);
+                    drawN(nwyrSleeveL_, boneMat(kBoneLUpperArm), haoriCol, 0.62f, 0.06f, 0.02f);
+                    drawN(nwyrThighR_, boneMat(kBoneRThigh), kimLo, 0.68f, 0.04f, 0.02f);
+                    drawN(nwyrThighL_, boneMat(kBoneLThigh), kimLo, 0.68f, 0.04f, 0.02f);
+                    drawN(nwyrShinR_, boneMat(kBoneRShin), kimLo, 0.68f, 0.04f, 0.02f);
+                    drawN(nwyrShinL_, boneMat(kBoneLShin), kimLo, 0.68f, 0.04f, 0.02f);
+                    drawN(nwyrTabiR_, boneMat(kBoneRFoot), whiteCol, 0.80f, 0.0f, 0.04f);
+                    drawN(nwyrTabiL_, boneMat(kBoneLFoot), whiteCol, 0.80f, 0.0f, 0.04f);
+                    drawN(nwyrZoriR_, boneMat(kBoneRFoot), vermCol, 0.55f, 0.0f, 0.02f);
+                    drawN(nwyrZoriL_, boneMat(kBoneLFoot), vermCol, 0.55f, 0.0f, 0.02f);
+                }
+            }
+            const float floorY = snap.earthquakeVisualOffset;
+            const float simT = static_cast<float>(snap.simTimeSeconds);
+            const Mat4 sMat = Mat4::fromTRS({0.0f, floorY, 0.0f}, Quat::identity(), {1.0f, nb, 1.0f});
+            drawN(nwyrToriiRed_, sMat, vermCol, 0.34f, 0.12f, 0.0f);
+            drawN(nwyrToriiDark_, sMat, {0.14f, 0.14f, 0.16f}, 0.58f, 0.18f, 0.0f);
+            drawN(nwyrToriiGold_, sMat, goldCol, 0.24f, 0.88f, 0.0f);
+            drawN(nwyrToriiWhite_, sMat, whiteCol, 0.88f, 0.0f, 0.06f);
+            drawN(nwyrKadoStraw_, sMat, {0.68f, 0.54f, 0.30f}, 0.90f, 0.0f, 0.0f);
+            drawN(nwyrKadoRope_, sMat, {0.20f, 0.14f, 0.09f}, 0.92f, 0.0f, 0.0f);
+            drawN(nwyrKadoBamboo_, sMat, {0.16f, 0.52f, 0.20f}, 0.42f, 0.0f, 0.08f);
+            drawN(nwyrKadoPine_, sMat, {0.06f, 0.24f, 0.10f}, 0.82f, 0.0f, 0.06f);
+            drawN(nwyrKadoPlumRed_, sMat, {0.92f, 0.26f, 0.30f}, 0.45f, 0.0f, 0.12f);
+            drawN(nwyrKadoPlumWht_, sMat, {0.96f, 0.90f, 0.88f}, 0.45f, 0.0f, 0.12f);
+            drawN(nwyrLanternWood_, sMat, {0.14f, 0.10f, 0.08f}, 0.84f, 0.0f, 0.0f);
+            const float lGlow = (0.90f + 0.10f * std::sin(simT * 2.3f)) * nb;
+            drawN(nwyrLanternGlow_, sMat, {1.15f * lGlow, 0.56f * lGlow, 0.22f * lGlow}, 0.2f, 0.0f, -2.5f);
+
+            // Distant glowing Hatsuhinode (First Sunrise) disk right behind Torii gate!
+            vkCmdBindVertexBuffers(cmd, 0, 1, &sphereVB_.buffer, &zeroOff);
+            vkCmdBindIndexBuffer(cmd, sphereIB_.buffer, 0, VK_INDEX_TYPE_UINT16);
+            const Mat4 sunMat = Mat4::fromTRS({0.0f, floorY + 2.15f * nb, -18.5f}, Quat::identity(), {1.80f * nb, 1.80f * nb, 0.5f * nb});
+            PbrPush sunPC{sunMat, {1.45f * nb, 0.68f * nb, 0.26f * nb, 0.2f}, {0.0f, -1.0f, 0.0f, -2.8f}};
+            vkCmdPushConstants(cmd, pbrPL_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(sunPC), &sunPC);
+            vkCmdDrawIndexed(cmd, sphereIndexCount_, 1, 0, 0, 0);
+
+            // Drifting gold-leaf, sakura/plum petals, vermilion & white confetti (4 color slices from single VB!)
+            const Vec3 tgt = input.State().cameraTarget;
+            const Vec3 fwd = (tgt - camPos).normalized({0, 0, -1});
+            const Vec3 right = fwd.cross({0, 1, 0}).normalized({1, 0, 0});
+            const Vec3 up = right.cross(fwd).normalized({0, 1, 0});
+            auto wrapPos = [](float v, float center, float span) -> float {
+                float d = std::fmod(v - center + span * 0.5f, span);
+                if (d < 0.0f) d += span;
+                return center - span * 0.5f + d;
+            };
+            for (uint32_t i = 0; i < kSnowCount; ++i) {
+                const SnowSeed& sd = snowSeeds_[i];
+                const float sx = wrapPos(sd.rx + std::sin(simT * 0.85f + sd.phase) * 0.65f, tgt.x, 14.0f);
+                const float sz = wrapPos(sd.rz + std::cos(simT * 0.72f + sd.phase * 1.4f) * 0.55f, tgt.z, 14.0f);
+                double wy = std::fmod(static_cast<double>(sd.ry) - snap.simTimeSeconds * static_cast<double>(sd.spd * 0.82f), 7.0);
+                if (wy < 0.0) wy += 7.0;
+                const float sy = 0.15f + static_cast<float>(wy);
+                const float szFlake = sd.sz * 1.25f * nb;
+                const float spin = simT * sd.spinRate * 1.4f + sd.phase;
+                const float cs = std::cos(spin), sn = std::sin(spin);
+                const Vec3 u = right * (cs * szFlake) + up * (sn * szFlake);
+                const Vec3 v = -right * (sn * szFlake * 0.65f) + up * (cs * szFlake * 0.65f);
+                const Vec3 c{sx, sy, sz};
+                const Vec3 p0 = c - u - v, p1 = c + u - v, p2 = c + u + v, p3 = c - u + v;
+                const uint32_t o = i * 6;
+                snowVerts_[o+0] = {{p0.x,p0.y,p0.z}, {0,1,0}};
+                snowVerts_[o+1] = {{p1.x,p1.y,p1.z}, {0,1,0}};
+                snowVerts_[o+2] = {{p2.x,p2.y,p2.z}, {0,1,0}};
+                snowVerts_[o+3] = {{p0.x,p0.y,p0.z}, {0,1,0}};
+                snowVerts_[o+4] = {{p2.x,p2.y,p2.z}, {0,1,0}};
+                snowVerts_[o+5] = {{p3.x,p3.y,p3.z}, {0,1,0}};
+            }
+            std::memcpy(snowVB_.mapped, snowVerts_.data(), kSnowVerts * sizeof(MeshVertex));
+            vkCmdBindVertexBuffers(cmd, 0, 1, &snowVB_.buffer, &zeroOff);
+            static constexpr Vec3 kNwyrCols[4] = {
+                {1.55f, 1.20f, 0.34f},
+                {1.10f, 0.60f, 0.72f},
+                {1.20f, 0.25f, 0.20f},
+                {1.00f, 0.96f, 0.90f},
+            };
+            const uint32_t qVerts = (kSnowCount / 4) * 6;
+            for (uint32_t bi = 0; bi < 4; ++bi) {
+                const Vec3& kc = kNwyrCols[bi];
+                PbrPush ppc{Mat4::identity(), {kc.x * nb, kc.y * nb, kc.z * nb, 0.2f}, {0.0f, -1.0f, 0.0f, -1.55f}};
+                vkCmdPushConstants(cmd, pbrPL_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ppc), &ppc);
+                vkCmdDraw(cmd, qVerts, 1, bi * qVerts, 0);
+            }
+        }
+
         // Thrown Balls (Glowing athletic orange-gold)
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pbrPipe_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pbrPL_, 0, 1, &sceneDS_, 0, nullptr);
@@ -1725,7 +2431,10 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
     {
         VkClearValue swClr{};
         const float sxb = clampf(settings.xmasBlend, 0.0f, 1.0f);
-        swClr.color = {{lerpf(0.045f, 0.024f, sxb), lerpf(0.06f, 0.044f, sxb), lerpf(0.09f, 0.105f, sxb), 1.0f}};
+        const float snb = clampf(settings.nwyrBlend, 0.0f, 1.0f);
+        float sr = lerpf(0.045f, 0.024f, sxb), sg = lerpf(0.06f, 0.044f, sxb), sb = lerpf(0.09f, 0.105f, sxb);
+        sr = lerpf(sr, 0.34f, snb); sg = lerpf(sg, 0.19f, snb); sb = lerpf(sb, 0.16f, snb);
+        swClr.color = {{sr, sg, sb, 1.0f}};
         VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         rbi.renderPass = swapRP_; rbi.framebuffer = swapFBs_[imgIdx]; rbi.renderArea.extent = ext;
         rbi.clearValueCount = 1; rbi.pClearValues = &swClr;
@@ -1745,6 +2454,7 @@ void VulkanRenderer::RenderFrame(VulkanContext& ctx,
         ost.locoMode = settings.locoMode;
         ost.xrayOn = settings.xrayTargetOn;
         ost.xmasOn = settings.xmasOn;
+        ost.nwyrOn = settings.nwyrOn;
         ost.iceOn = settings.iceOn;
         ost.tiltOn = settings.tiltOn;
         ost.slowMoOn = settings.slowMoHeld;

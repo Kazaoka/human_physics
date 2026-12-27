@@ -280,6 +280,18 @@ html, body {
   color: #e8f9ff;
 }
 
+#btnNwyr[aria-pressed="true"] {
+  background: rgba(214, 58, 38, 0.34);
+  border-color: rgba(245, 198, 72, 0.92);
+  color: #fff2cc;
+}
+
+#btnXmas[aria-pressed="true"] {
+  background: rgba(214, 48, 56, 0.34);
+  border-color: rgba(68, 214, 128, 0.88);
+  color: #fff7e0;
+}
+
 .btn.accent {
   background: rgba(255, 156, 59, 0.22);
   border-color: rgba(255, 156, 59, 0.65);

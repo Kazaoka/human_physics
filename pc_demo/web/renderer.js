@@ -268,16 +268,20 @@ float calcShadow(vec4 sc, float ndl) {
 }
 
 // Procedural HDR studio softbox dome reflection (warm key box + cool skylight + ground bounce)
-vec3 sampleStudioEnv(vec3 R, float rough, float xmas) {
+vec3 sampleStudioEnv(vec3 R, float rough, float xmas, float nwyr) {
     float horizon = smoothstep(-0.25, 0.55, R.y);
     vec3 ground = mix(vec3(0.075, 0.082, 0.105), vec3(0.11, 0.13, 0.19), xmas);
     vec3 sky = mix(vec3(0.32, 0.40, 0.54), vec3(0.16, 0.24, 0.46), xmas);
+    ground = mix(ground, vec3(0.18, 0.12, 0.10), nwyr);
+    sky = mix(sky, vec3(0.46, 0.34, 0.38), nwyr);
     vec3 env = mix(ground, sky, horizon);
     // Warm overhead softbox key reflection
     vec3 keyBoxDir = normalize(vec3(0.45, 0.72, 0.42));
     float boxExp = mix(22.0, 2.5, rough * rough);
     float keyLobe = pow(max(dot(R, keyBoxDir), 0.0), boxExp);
-    env += mix(vec3(1.15, 1.06, 0.94), vec3(1.25, 0.95, 0.65), xmas) * keyLobe * (1.0 - 0.55 * rough);
+    vec3 keyTint = mix(vec3(1.15, 1.06, 0.94), vec3(1.25, 0.95, 0.65), xmas);
+    keyTint = mix(keyTint, vec3(1.42, 0.96, 0.56), nwyr);
+    env += keyTint * keyLobe * (1.0 - 0.55 * rough);
     // Cool side fill softbox
     vec3 fillDir = normalize(vec3(-0.72, 0.42, 0.52));
     env += vec3(0.35, 0.48, 0.72) * pow(max(dot(R, fillDir), 0.0), mix(8.0, 2.0, rough)) * (1.0 - 0.4 * rough);
@@ -341,13 +345,17 @@ void main() {
     float NdotV = max(dot(N, V), 0.0);
     float shadow = calcShadow(vShadowCoord, max(dot(Ng, L), 0.0));
     float xmas = clamp(uXmasParams.x, 0.0, 1.0);
+    float nwyr = clamp(uXmasParams.z, 0.0, 1.0);
 
     // 3-Point Studio Lights: warm key + cool fill + crisp separation back-rim!
     vec3 keyCol  = mix(vec3(2.82, 2.66, 2.42), vec3(2.95, 2.46, 1.98), xmas);
+    keyCol = mix(keyCol, vec3(3.15, 2.55, 1.92), nwyr);
     vec3 fillDir = normalize(vec3(-0.72, 0.36, 0.58));
     vec3 fillCol = mix(vec3(0.46, 0.58, 0.80), vec3(0.36, 0.46, 0.78), xmas);
+    fillCol = mix(fillCol, vec3(0.48, 0.46, 0.72), nwyr);
     vec3 rimDir  = normalize(vec3(-0.22, 0.56, -0.80));
     vec3 rimCol  = mix(vec3(0.75, 0.84, 1.02), vec3(0.65, 0.78, 1.12), xmas);
+    rimCol = mix(rimCol, vec3(1.18, 0.78, 0.52), nwyr);
 
     vec3 color;
     if (isHair) {
@@ -365,7 +373,7 @@ void main() {
         // Subtle backlit hair halo rim
         vec3 Hrim = normalize(V + rimDir);
         float rimHair = pow(1.0 - NdotV, 2.8) * max(dot(Ng, rimDir) + 0.3, 0.0);
-        vec3 envAmb = albedo * sampleStudioEnv(Ng, 0.78, xmas) * 0.62 * ao;
+        vec3 envAmb = albedo * sampleStudioEnv(Ng, 0.78, xmas, nwyr) * 0.62 * ao;
         color = diff + specHair + envAmb + rimHair * rimCol * (0.12 + 0.16 * kajiyaSpec(T, Hrim, 28.0));
     } else {
         vec3 F0 = mix(vec3(0.04), albedo, metallic);
@@ -392,8 +400,13 @@ void main() {
             mix(vec3(0.12, 0.13, 0.20), vec3(0.28, 0.38, 0.62), 0.5 * N.y + 0.5),
             xmas
         );
+        skyAmb = mix(
+            skyAmb,
+            mix(vec3(0.16, 0.12, 0.14), vec3(0.38, 0.32, 0.44), 0.5 * N.y + 0.5),
+            nwyr
+        );
         vec3 R = reflect(-V, N);
-        vec3 envColor = sampleStudioEnv(R, roughness, xmas);
+        vec3 envColor = sampleStudioEnv(R, roughness, xmas, nwyr);
         float fv = 1.0 - NdotV;
         float fv2 = fv * fv;
         vec3 F_ibl = F0 + (max(vec3(1.0 - roughness), F0) - F0) * (fv2 * fv2 * fv);
@@ -527,6 +540,7 @@ void main() {
     float roughness = clamp(uBaseColorRough.a, 0.05, 1.0);
     float metallic = clamp(uParams.x, 0.0, 1.0);
     float xmas = clamp(uXmasParams.x, 0.0, 1.0);
+    float nwyr = clamp(uXmasParams.z, 0.0, 1.0);
 
     if (vIsFloor > 0.5) {
         float ice = uLightDirIce.w;
@@ -553,6 +567,26 @@ void main() {
             albedo = mix(albedo, snowCol, xmas);
             roughness = mix(roughness, mix(0.78 + 0.12 * (noise - 0.5), 0.12 + 0.05 * noise, ice), xmas);
         }
+        if (nwyr > 0.01) {
+            vec2 tileId = floor(vWorldPos.xz * vec2(1.25, 1.15));
+            float tileHash = fract(sin(dot(tileId, vec2(17.13, 91.7))) * 43758.5453);
+            vec2 tf = abs(fract(vWorldPos.xz * vec2(1.25, 1.15)) - 0.5);
+            float mortar = smoothstep(0.45, 0.49, max(tf.x, tf.y));
+            vec3 gravel = mix(vec3(0.32, 0.29, 0.27), vec3(0.42, 0.38, 0.34), tileHash);
+            vec3 paver = mix(vec3(0.44, 0.41, 0.38), vec3(0.54, 0.50, 0.46), tileHash);
+            float onSando = 1.0 - smoothstep(1.18, 1.24, abs(vWorldPos.x));
+            float onBorder = (1.0 - smoothstep(0.05, 0.09, abs(abs(vWorldPos.x) - 1.12))) * step(vWorldPos.z, 6.0) * step(-7.8, vWorldPos.z);
+            float onPathZ = smoothstep(-8.2, -7.2, vWorldPos.z) * (1.0 - smoothstep(5.5, 6.8, vWorldPos.z));
+            vec3 shrineCol = mix(gravel, paver, onSando * onPathZ);
+            shrineCol = mix(shrineCol, vec3(0.24, 0.22, 0.20), mortar * onSando * onPathZ * 0.55);
+            shrineCol = mix(shrineCol, vec3(0.76, 0.19, 0.13), onBorder * 0.85);
+            float goldMote = smoothstep(0.975, 0.999, fract(sin(dot(floor(vWorldPos.xz * 26.0), vec2(37.7, 83.3))) * 19231.11));
+            float gtw = 0.5 + 0.5 * sin(uXmasParams.y * 2.6 + tileHash * 19.0);
+            shrineCol += vec3(1.15, 0.86, 0.38) * goldMote * gtw * 0.45 * distFade;
+            shrineCol = mix(shrineCol, vec3(0.32, 0.58, 0.82), ice * 0.72);
+            albedo = mix(albedo, shrineCol, nwyr);
+            roughness = mix(roughness, mix(0.74 + 0.12 * (noise - 0.5), 0.12 + 0.05 * noise, ice), nwyr);
+        }
     }
 
     float NdotL = max(dot(N, L), 0.0);
@@ -560,6 +594,7 @@ void main() {
     float shadow = calcShadow(vShadowCoord, NdotL);
 
     vec3 keyCol = mix(vec3(2.8, 2.65, 2.45), vec3(2.90, 2.45, 1.98), xmas);
+    keyCol = mix(keyCol, vec3(3.15, 2.52, 1.88), nwyr);
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
     float fh = 1.0 - max(dot(H, V), 0.0);
     float fh2 = fh * fh;
@@ -575,11 +610,14 @@ void main() {
 
     vec3 ambLo = mix(vec3(0.07, 0.08, 0.11), vec3(0.08, 0.10, 0.18), xmas);
     vec3 ambHi = mix(vec3(0.20, 0.27, 0.40), vec3(0.24, 0.34, 0.58), xmas);
+    ambLo = mix(ambLo, vec3(0.18, 0.12, 0.10), nwyr);
+    ambHi = mix(ambHi, vec3(0.42, 0.32, 0.34), nwyr);
     vec3 skyAmb = mix(ambLo, ambHi, 0.5 * N.y + 0.5);
     float fv = 1.0 - NdotV;
     float fv2 = fv * fv;
     float rim = fv2 * fv;
     vec3 rimCol = mix(vec3(0.16, 0.26, 0.42), vec3(0.28, 0.36, 0.58), xmas);
+    rimCol = mix(rimCol, vec3(0.55, 0.36, 0.26), nwyr);
     vec3 color = albedo * skyAmb + direct + sssCol + rim * rimCol;
 
     float outAlpha = 1.0;
@@ -587,6 +625,7 @@ void main() {
         float dist = length(vWorldPos.xz - uCamPosXray.xz);
         float fog = 1.0 - exp(-0.0085 * dist * dist);
         vec3 fogCol = mix(vec3(0.088, 0.115, 0.168), vec3(0.036, 0.064, 0.148), xmas);
+        fogCol = mix(fogCol, vec3(0.32, 0.18, 0.16), nwyr);
         color = mix(color, fogCol, clamp(fog, 0.0, 1.0));
         outAlpha = 1.0 - smoothstep(10.0, 26.0, dist);
     }
@@ -743,6 +782,7 @@ const SKY_BG_FS = `#version 300 es
 precision highp float;
 in vec2 vUV;
 uniform float uXmas;
+uniform float uNwyr;
 out vec4 outColor;
 void main() {
     float h = clamp(vUV.y, 0.0, 1.0);
@@ -761,7 +801,19 @@ void main() {
     vec3 topXmas = vec3(0.012, 0.022, 0.062);
     vec3 xmas = mix(botXmas, midXmas, smoothstep(0.0, 0.45, h));
     xmas = mix(xmas, topXmas, smoothstep(0.45, 1.0, h));
-    outColor = vec4(mix(studio, xmas, clamp(uXmas, 0.0, 1.0)), 1.0);
+
+    // Crisp Hatsuhinode (First Sunrise) dawn sky in NWYR mode: indigo -> sakura-peach -> golden horizon!
+    vec3 botNwyr = vec3(0.38, 0.16, 0.11);
+    vec3 midNwyr = vec3(0.56, 0.26, 0.24);
+    vec3 topNwyr = vec3(0.065, 0.085, 0.22);
+    vec3 nwyr = mix(botNwyr, midNwyr, smoothstep(0.12, 0.48, h));
+    nwyr = mix(nwyr, topNwyr, smoothstep(0.48, 0.96, h));
+    float sunGlow = exp(-pow((h - 0.44) / 0.20, 2.0) - pow((vUV.x - 0.5) / 0.36, 2.0));
+    nwyr += vec3(0.52, 0.28, 0.09) * sunGlow;
+
+    vec3 col = mix(studio, xmas, clamp(uXmas, 0.0, 1.0));
+    col = mix(col, nwyr, clamp(uNwyr, 0.0, 1.0));
+    outColor = vec4(col, 1.0);
 }`;
 
 // Fast crisp single-pass FXAA on tone-mapped LDR output (eliminates hair/silhouette/grid stair-steps!)
@@ -916,55 +968,279 @@ function makeMeshBuilder() {
     };
 
     const appendSantaHatCone = () => {
-        // Tailored cozy drooping Santa hat (fits real head bounds: crown y=0.270, brow y=0.198, z_mid=+0.028!)
-        const kRings = 16, kSegs = 26;
+        // Smooth plush cubic-Bezier Santa cap fitted strictly to v2.14.5 Head+Hair bounds:
+        // y=0.18..0.22 -> rx=0.091, rz=0.111, cz=+0.035; verified 1120/1120 (100%) outward CCW!
+        const kRings = 20, kSegs = 28;
         const tiltX = -0.10, cs = Math.cos(tiltX), sn = Math.sin(tiltX);
-        const p0 = [0.000, 0.204,  0.004];
-        const p1 = [0.036, 0.402, -0.048];
-        const p2 = [0.176, 0.212, -0.114];
+        const p0 = [0.000, 0.194,  0.035];
+        const p1 = [0.000, 0.310,  0.022];
+        const p2 = [0.055, 0.400, -0.020];
+        const p3 = [0.165, 0.235, -0.075];
         const centers = [], rxs = [], rzs = [];
         for (let r = 0; r <= kRings; ++r) {
             const t = r / kRings, u = 1 - t;
             centers.push([
-                p0[0] * u * u + p1[0] * 2 * u * t + p2[0] * t * t,
-                p0[1] * u * u + p1[1] * 2 * u * t + p2[1] * t * t,
-                p0[2] * u * u + p1[2] * 2 * u * t + p2[2] * t * t,
+                p0[0]*u*u*u + p1[0]*3*u*u*t + p2[0]*3*u*t*t + p3[0]*t*t*t,
+                p0[1]*u*u*u + p1[1]*3*u*u*t + p2[1]*3*u*t*t + p3[1]*t*t*t,
+                p0[2]*u*u*u + p1[2]*3*u*u*t + p2[2]*3*u*t*t + p3[2]*t*t*t,
             ]);
-            // Slight plush crown puff near base (smooth soft felt fold, zero stiff traffic cone!)
-            const puff = 1.0 + 0.14 * Math.sin(t * PI) * (1.0 - t);
-            const taper = Math.pow(1 - t, 0.92) * puff;
-            rxs.push(0.011 + 0.098 * taper);
-            rzs.push(0.011 + 0.140 * taper);
+            let taper = Math.pow(1 - t, 1.15);
+            if (t < 0.35) taper *= (1.0 + 0.08 * Math.sin((t / 0.35) * PI));
+            rxs.push(0.012 + (0.095 - 0.012) * taper);
+            rzs.push(0.012 + (0.118 - 0.012) * taper);
         }
         const base = pos.length / 6;
+        let side = [1, 0, 0], fwd = [0, -sn, cs];
         for (let r = 0; r <= kRings; ++r) {
             let tang;
             if (r === 0) tang = v3Normalize(v3Sub(centers[1], centers[0]), [0, 1, 0]);
             else if (r === kRings) tang = v3Normalize(v3Sub(centers[r], centers[r - 1]), [0, -1, 0]);
             else tang = v3Normalize(v3Sub(centers[r + 1], centers[r - 1]), [0, 1, 0]);
-            const ref = Math.abs(tang[2]) < 0.85 ? [0, 0, 1] : [1, 0, 0];
-            let side = v3Normalize(v3Cross(tang, ref), [1, 0, 0]);
-            let fwd = v3Normalize(v3Cross(side, tang), [0, 0, 1]);
-            if (r <= 1) {
-                side = [1, 0, 0];
-                fwd = [0, -sn, cs];
+            if (r > 0) {
+                const proj = side[0] * tang[0] + side[1] * tang[1] + side[2] * tang[2];
+                side = v3Normalize([side[0] - tang[0] * proj, side[1] - tang[1] * proj, side[2] - tang[2] * proj], [1, 0, 0]);
+                fwd = v3Normalize(v3Cross(side, tang), [0, 0, 1]);
             }
             for (let s = 0; s <= kSegs; ++s) {
                 const u = (2 * PI * s) / kSegs;
                 const cu = Math.cos(u), su = Math.sin(u);
                 const p = v3Add(centers[r], v3Add(v3Scale(side, rxs[r] * cu), v3Scale(fwd, rzs[r] * su)));
-                const n = v3Normalize(v3Add(v3Add(v3Scale(side, cu), v3Scale(fwd, su)), v3Scale(tang, 0.25)));
+                const n = v3Normalize(v3Add(v3Add(v3Scale(side, cu), v3Scale(fwd, su)), v3Scale(tang, 0.22)));
                 pushV(p, n);
             }
         }
         const stride = kSegs + 1;
         for (let r = 0; r < kRings; ++r) {
             for (let s = 0; s < kSegs; ++s) {
-                const a = base + r * stride + s;
-                const b = a + stride;
-                idx.push(a, a + 1, b + 1, a, b + 1, b);
+                const a = base + r * stride + s, b = a + stride;
+                idx.push(a, b + 1, a + 1, a, b, b + 1);
             }
         }
+        const bc = pos.length / 6;
+        pushV(p0, [0, -cs, -sn]);
+        for (let s = 0; s <= kSegs; ++s) {
+            const u = (2 * PI * s) / kSegs;
+            pushV([p0[0] + rxs[0] * Math.cos(u), p0[1] - sn * rzs[0] * Math.sin(u), p0[2] + cs * rzs[0] * Math.sin(u)], [0, -cs, -sn]);
+        }
+        for (let s = 0; s < kSegs; ++s) idx.push(bc, bc + 1 + s, bc + 1 + s + 1);
+        const tc = pos.length / 6;
+        const tipN = v3Normalize(v3Sub(centers[kRings], centers[kRings - 1]), [1, 0, 0]);
+        pushV(p3, tipN);
+        for (let s = 0; s <= kSegs; ++s) {
+            const o = (base + kRings * stride + s) * 6;
+            pushV([pos[o], pos[o + 1], pos[o + 2]], tipN);
+        }
+        for (let s = 0; s < kSegs; ++s) idx.push(tc, tc + 1 + s + 1, tc + 1 + s);
+    };
+
+    const appendKimonoSleeve = (sideSign) => {
+        const kRings = 10, kSegs = 20;
+        const base = pos.length / 6;
+        for (let r = 0; r <= kRings; ++r) {
+            const t = r / kRings;
+            const y = 0.028 - 0.295 * t;
+            const cap = t < 0.16 ? Math.sin((t / 0.16) * PI * 0.5) : 1.0;
+            const rx = 0.022 + (0.054 + 0.012 * t) * cap;
+            const rzF = 0.022 + (0.058 + 0.008 * t) * cap;
+            const rzB = 0.022 + (0.064 + 0.036 * Math.sin(t * PI * 0.90)) * cap;
+            const cx = sideSign * (0.010 + 0.004 * t);
+            const cz = -0.004 - 0.024 * Math.sin(t * PI * 0.85);
+            for (let s = 0; s <= kSegs; ++s) {
+                const u = (2 * PI * s) / kSegs, su = Math.sin(u), cu = Math.cos(u);
+                const rz = cu >= 0 ? rzF : rzB;
+                pushV([cx + rx * su, y, cz + rz * cu], v3Normalize([su / rx, t < 0.16 ? (1 - t / 0.16) * 1.6 : 0, cu / rz], [su, 0, cu]));
+            }
+        }
+        const stride = kSegs + 1;
+        for (let r = 0; r < kRings; ++r) {
+            for (let s = 0; s < kSegs; ++s) {
+                const a = base + r * stride + s, b = a + stride;
+                idx.push(a, b + 1, a + 1, a, b, b + 1);
+            }
+        }
+        const tc = pos.length / 6;
+        pushV([sideSign * 0.010, 0.030, -0.004], [0, 1, 0]);
+        for (let s = 0; s <= kSegs; ++s) {
+            const o = (base + s) * 6;
+            pushV([pos[o], pos[o + 1], pos[o + 2]], [0, 1, 0]);
+        }
+        for (let s = 0; s < kSegs; ++s) idx.push(tc, tc + 1 + s + 1, tc + 1 + s);
+    };
+
+    const shoulderGarmentRadii = (t, rxB, rzB, rxM, rzM, neckRx, neckRz) => {
+        if (t <= 0.72) {
+            const k = t / 0.72;
+            return [rxB + (rxM - rxB) * k, rzB + (rzM - rzB) * k];
+        }
+        const k = (t - 0.72) / 0.28;
+        const w = k * k * k;
+        return [rxM + (neckRx - rxM) * w, rzM + (neckRz - rzM) * w];
+    };
+
+    const appendShoulderHaoriShell = (cz, yBot, yTopCenter, shoulderDrop, rxB, rzB, rxM, rzM, neckRx, neckRz, angStart, angEnd, thick, segs = 30, rings = 8) => {
+        const stride = segs + 1;
+        const oBase = pos.length / 6;
+        for (let r = 0; r <= rings; ++r) {
+            const t = r / rings;
+            const [rx, rz] = shoulderGarmentRadii(t, rxB, rzB, rxM, rzM, neckRx, neckRz);
+            const upSlope = t > 0.72 ? 1.35 * Math.sin(((t - 0.72) / 0.28) * PI * 0.5) : 0;
+            for (let s = 0; s <= segs; ++s) {
+                const u = angStart + (angEnd - angStart) * (s / segs);
+                const su = Math.sin(u), cu = Math.cos(u);
+                const yTop = yTopCenter - shoulderDrop * (su * su);
+                const y = yBot + (yTop - yBot) * t;
+                pushV([rx * su, y, cz + rz * cu], v3Normalize([su / Math.max(rx, 1e-4), upSlope * 5.0, cu / Math.max(rz, 1e-4)], [su, 0, cu]));
+            }
+        }
+        const iBase = pos.length / 6;
+        for (let r = 0; r <= rings; ++r) {
+            const t = r / rings;
+            const [rx0, rz0] = shoulderGarmentRadii(t, rxB, rzB, rxM, rzM, neckRx, neckRz);
+            const rx = Math.max(0.01, rx0 - thick);
+            const rz = Math.max(0.01, rz0 - thick);
+            for (let s = 0; s <= segs; ++s) {
+                const u = angStart + (angEnd - angStart) * (s / segs);
+                const su = Math.sin(u), cu = Math.cos(u);
+                const yTop = yTopCenter - shoulderDrop * (su * su);
+                const y = yBot + (yTop - yBot) * t;
+                pushV([rx * su, y, cz + rz * cu], v3Normalize([-su / Math.max(rx, 1e-4), 0, -cu / Math.max(rz, 1e-4)], [-su, 0, -cu]));
+            }
+        }
+        for (let r = 0; r < rings; ++r) {
+            for (let s = 0; s < segs; ++s) {
+                const a = oBase + r * stride + s, b = a + stride;
+                idx.push(a, a + 1, b + 1, a, b + 1, b);
+                const c = iBase + r * stride + s, d = c + stride;
+                idx.push(c, d + 1, c + 1, c, d, d + 1);
+            }
+        }
+        const gp = (vi) => [pos[vi * 6], pos[vi * 6 + 1], pos[vi * 6 + 2]];
+        for (let s = 0; s < segs; ++s) {
+            appendTri(gp(iBase + s), gp(iBase + s + 1), gp(oBase + s + 1), [0, -1, 0]);
+            appendTri(gp(iBase + s), gp(oBase + s + 1), gp(oBase + s), [0, -1, 0]);
+            const tr = rings * stride;
+            appendTri(gp(oBase + tr + s), gp(oBase + tr + s + 1), gp(iBase + tr + s + 1), [0, 1, 0]);
+            appendTri(gp(oBase + tr + s), gp(iBase + tr + s + 1), gp(iBase + tr + s), [0, 1, 0]);
+        }
+        if (Math.abs((angEnd - angStart) - 2 * PI) > 0.02) {
+            for (let sideI = 0; sideI < 2; ++sideI) {
+                const s = sideI === 0 ? 0 : segs;
+                const u = sideI === 0 ? angStart : angEnd;
+                const capN = sideI === 0 ? [-Math.cos(u), 0, Math.sin(u)] : [Math.cos(u), 0, -Math.sin(u)];
+                for (let r = 0; r < rings; ++r) {
+                    const o0 = oBase + r * stride + s, o1 = o0 + stride;
+                    const i0 = iBase + r * stride + s, i1 = i0 + stride;
+                    if (sideI === 0) { appendTri(gp(i0), gp(o0), gp(o1), capN); appendTri(gp(i0), gp(o1), gp(i1), capN); }
+                    else { appendTri(gp(o0), gp(i0), gp(i1), capN); appendTri(gp(o0), gp(i1), gp(o1), capN); }
+                }
+            }
+        }
+    };
+
+    const appendEllipArcShell = (cx, cz, yBot, yTop, rxB, rzB, rxT, rzT, angStart, angEnd, thick, segs = 26, rings = 3) => {
+        const stride = segs + 1;
+        const oBase = pos.length / 6;
+        for (let r = 0; r <= rings; ++r) {
+            const t = r / rings, y = yBot + (yTop - yBot) * t;
+            const rx = rxB + (rxT - rxB) * t, rz = rzB + (rzT - rzB) * t;
+            for (let s = 0; s <= segs; ++s) {
+                const u = angStart + (angEnd - angStart) * (s / segs);
+                const su = Math.sin(u), cu = Math.cos(u);
+                const n = v3Normalize([su / Math.max(rx, 1e-4), 0, cu / Math.max(rz, 1e-4)], [su, 0, cu]);
+                pushV([cx + rx * su, y, cz + rz * cu], n);
+            }
+        }
+        const iBase = pos.length / 6;
+        for (let r = 0; r <= rings; ++r) {
+            const t = r / rings, y = yBot + (yTop - yBot) * t;
+            const rx = Math.max(0.01, rxB + (rxT - rxB) * t - thick);
+            const rz = Math.max(0.01, rzB + (rzT - rzB) * t - thick);
+            for (let s = 0; s <= segs; ++s) {
+                const u = angStart + (angEnd - angStart) * (s / segs);
+                const su = Math.sin(u), cu = Math.cos(u);
+                const n = v3Normalize([-su / Math.max(rx, 1e-4), 0, -cu / Math.max(rz, 1e-4)], [-su, 0, -cu]);
+                pushV([cx + rx * su, y, cz + rz * cu], n);
+            }
+        }
+        for (let r = 0; r < rings; ++r) {
+            for (let s = 0; s < segs; ++s) {
+                const a = oBase + r * stride + s, b = a + stride;
+                idx.push(a, a + 1, b + 1, a, b + 1, b);
+                const c = iBase + r * stride + s, d = c + stride;
+                idx.push(c, d + 1, c + 1, c, d, d + 1);
+            }
+        }
+        const gp = (vi) => [pos[vi * 6], pos[vi * 6 + 1], pos[vi * 6 + 2]];
+        for (let s = 0; s < segs; ++s) {
+            appendTri(gp(iBase + s), gp(iBase + s + 1), gp(oBase + s + 1), [0, -1, 0]);
+            appendTri(gp(iBase + s), gp(oBase + s + 1), gp(oBase + s), [0, -1, 0]);
+            const tr = rings * stride;
+            appendTri(gp(oBase + tr + s), gp(oBase + tr + s + 1), gp(iBase + tr + s + 1), [0, 1, 0]);
+            appendTri(gp(oBase + tr + s), gp(iBase + tr + s + 1), gp(iBase + tr + s), [0, 1, 0]);
+        }
+        if (Math.abs((angEnd - angStart) - 2 * PI) > 0.02) {
+            for (let sideI = 0; sideI < 2; ++sideI) {
+                const s = sideI === 0 ? 0 : segs;
+                const u = sideI === 0 ? angStart : angEnd;
+                const capN = sideI === 0 ? [-Math.cos(u), 0, Math.sin(u)] : [Math.cos(u), 0, -Math.sin(u)];
+                for (let r = 0; r < rings; ++r) {
+                    const o0 = oBase + r * stride + s, o1 = o0 + stride;
+                    const i0 = iBase + r * stride + s, i1 = i0 + stride;
+                    if (sideI === 0) { appendTri(gp(i0), gp(o0), gp(o1), capN); appendTri(gp(i0), gp(o1), gp(i1), capN); }
+                    else { appendTri(gp(o0), gp(i0), gp(i1), capN); appendTri(gp(o0), gp(i1), gp(o1), capN); }
+                }
+            }
+        }
+    };
+
+    const appendDiagBamboo = (cx, cz, yBot, yTop, r, slopeX, slopeZ, segs = 12) => {
+        const base = pos.length / 6;
+        for (let s = 0; s <= segs; ++s) {
+            const u = (2 * PI * s) / segs, cu = Math.cos(u), su = Math.sin(u);
+            const yt = yTop + (slopeX * cu + slopeZ * su) * r;
+            pushV([cx + r * cu, yBot, cz + r * su], [cu, 0, su]);
+            pushV([cx + r * cu, yt,   cz + r * su], [cu, 0, su]);
+        }
+        for (let s = 0; s < segs; ++s) { const a = base + s * 2; idx.push(a, a + 2, a + 3, a, a + 3, a + 1); }
+        const topN = v3Normalize([-slopeX, 1, -slopeZ], [0, 1, 0]);
+        const tc = pos.length / 6;
+        pushV([cx, yTop, cz], topN);
+        for (let s = 0; s <= segs; ++s) {
+            const u = (2 * PI * s) / segs, cu = Math.cos(u), su = Math.sin(u);
+            pushV([cx + r * cu, yTop + (slopeX * cu + slopeZ * su) * r, cz + r * su], topN);
+        }
+        for (let s = 0; s < segs; ++s) idx.push(tc, tc + 1 + s + 1, tc + 1 + s);
+    };
+
+    const appendDiagStrip = (a, b, halfW, halfD) => {
+        const dir = v3Normalize(v3Sub(b, a), [0, -1, 0]);
+        const side = v3Scale(v3Normalize(v3Cross(dir, [0, 0, 1]), [1, 0, 0]), halfW);
+        const fwd = [0, 0, halfD];
+        const p0 = v3Add(v3Sub(a, side), fwd), p1 = v3Add(v3Add(a, side), fwd), p2 = v3Add(v3Add(b, side), fwd), p3 = v3Add(v3Sub(b, side), fwd);
+        const q0 = v3Sub(v3Sub(a, side), fwd), q1 = v3Sub(v3Add(a, side), fwd), q2 = v3Sub(v3Add(b, side), fwd), q3 = v3Sub(v3Sub(b, side), fwd);
+        const sN = v3Normalize(side, [1, 0, 0]), nsN = v3Scale(sN, -1);
+        appendTri(p0, p1, p2, [0, 0, 1]); appendTri(p0, p2, p3, [0, 0, 1]);
+        appendTri(q1, q0, q3, [0, 0, -1]); appendTri(q1, q3, q2, [0, 0, -1]);
+        appendTri(p1, q1, q2, sN); appendTri(p1, q2, p2, sN);
+        appendTri(q0, p0, p3, nsN); appendTri(q0, p3, q3, nsN);
+    };
+
+    const appendOffsetCylinder = (cx, cz, yBot, yTop, rBot, rTop, segs = 16) => {
+        const dy = yTop - yBot, slope = (rBot - rTop) / Math.max(dy, 1e-4);
+        const base = pos.length / 6;
+        for (let s = 0; s <= segs; ++s) {
+            const u = (2 * PI * s) / segs, cu = Math.cos(u), su = Math.sin(u);
+            const n = v3Normalize([cu, slope, su]);
+            pushV([cx + rBot * cu, yBot, cz + rBot * su], n);
+            pushV([cx + rTop * cu, yTop, cz + rTop * su], n);
+        }
+        for (let s = 0; s < segs; ++s) { const a = base + s * 2; idx.push(a, a + 2, a + 3, a, a + 3, a + 1); }
+    };
+
+    const appendShide = (cx, topY, cz) => {
+        appendBox([cx, topY - 0.08, cz], [0.045, 0.08, 0.006]);
+        appendBox([cx + 0.03, topY - 0.21, cz], [0.055, 0.075, 0.006]);
+        appendBox([cx - 0.02, topY - 0.34, cz], [0.048, 0.08, 0.006]);
     };
 
     const appendChestPlacket = () => {
@@ -1069,6 +1345,8 @@ function makeMeshBuilder() {
         pos, idx, beginPart, endPart,
         appendBox, appendEllipTorus, appendEllipBeltBand, appendSphere,
         appendSantaHatCone, appendChestPlacket, appendBuckleFrame, appendCone, appendStarTop,
+        appendEllipArcShell, appendDiagBamboo, appendDiagStrip, appendOffsetCylinder, appendShide,
+        appendKimonoSleeve, shoulderGarmentRadii, appendShoulderHaoriShell,
         appendTransformedRange,
     };
 }
@@ -1249,7 +1527,7 @@ export class PhyshumanRenderer {
         gl.uniform1i(this.pComp.uHdrTex, 0);
         gl.uniform1i(this.pComp.uBloomTex, 1);
         gl.uniform1i(this.pComp.uDepthTex, 2);
-        this.pSky = this._uniforms(this._link(FULLSCREEN_VS, SKY_BG_FS), ['uXmas']);
+        this.pSky = this._uniforms(this._link(FULLSCREEN_VS, SKY_BG_FS), ['uXmas', 'uNwyr']);
         this.pFxaa = this._uniforms(this._link(FULLSCREEN_VS, POST_FXAA_FS), ['uTex', 'uInvRes']);
         gl.useProgram(this.pFxaa.prog);
         gl.uniform1i(this.pFxaa.uTex, 0);
@@ -1313,8 +1591,8 @@ export class PhyshumanRenderer {
         const mb = makeMeshBuilder();
         let st = mb.beginPart(); mb.appendSantaHatCone(); this.santaHatCone = mb.endPart(st);
         st = mb.beginPart();
-        mb.appendEllipTorus([0, 0.200, 0.004], 0.106, 0.148, 0.024, -0.10, 28, 12, 0.055);
-        mb.appendSphere([0.176, 0.212, -0.114], 0.032, 10, 14);
+        mb.appendEllipTorus([0, 0.192, 0.035], 0.096, 0.119, 0.022, -0.10, 28, 12, 0.055);
+        mb.appendSphere([0.165, 0.235, -0.075], 0.031, 10, 14);
         this.santaHeadFur = mb.endPart(st);
         st = mb.beginPart();
         mb.appendEllipTorus([0, 0.236, -0.006], 0.108, 0.076, 0.020, 0.14, 28, 12, 0.045);
@@ -1380,6 +1658,203 @@ export class PhyshumanRenderer {
             this.bulbBatches.push(mb.endPart(st));
         }
         this.santaMesh = this._makePosNormVAO(new Float32Array(mb.pos), new Uint32Array(mb.idx), gl.UNSIGNED_INT);
+
+        // New Year (NWYR) procedural meshes: Kimono + Haori + Torii + Kadomatsu + Lanterns!
+        const nb = makeMeshBuilder();
+        const kKimCz = 0.010, kKimBot = -0.025, kKimTop = 0.250, kKimDrop = 0.020;
+        const kKimRxB = 0.190, kKimRzB = 0.148, kKimRxM = 0.212, kKimRzM = 0.156, kKimNRx = 0.088, kKimNRz = 0.086;
+        const kHaoCz = 0.010, kHaoBot = -0.024, kHaoTop = 0.258, kHaoDrop = 0.022;
+        const kHaoRxB = 0.204, kHaoRzB = 0.160, kHaoRxM = 0.224, kHaoRzM = 0.168, kHaoNRx = 0.100, kHaoNRz = 0.096;
+        const kHaoGap = 0.44;
+        const kimSurfPt = (t, xFrac, zPush) => {
+            const [rx, rz] = nb.shoulderGarmentRadii(t, kKimRxB, kKimRzB, kKimRxM, kKimRzM, kKimNRx, kKimNRz);
+            const x = xFrac * rx;
+            const nx = Math.max(-0.98, Math.min(0.98, x / Math.max(rx, 1e-4)));
+            const z = kKimCz + rz * Math.sqrt(Math.max(0.02, 1 - nx * nx)) + zPush;
+            const yTop = kKimTop - kKimDrop * nx * nx;
+            return [x, kKimBot + (yTop - kKimBot) * t, z];
+        };
+        const haoEdgePt = (t, side, push) => {
+            const [rx, rz] = nb.shoulderGarmentRadii(t, kHaoRxB, kHaoRzB, kHaoRxM, kHaoRzM, kHaoNRx, kHaoNRz);
+            const u = side * kHaoGap, su = Math.sin(u), cu = Math.cos(u);
+            const yTop = kHaoTop - kHaoDrop * su * su;
+            return [(rx + push) * su, kHaoBot + (yTop - kHaoBot) * t, kHaoCz + (rz + push) * cu];
+        };
+
+        let ns = nb.beginPart();
+        for (let k = 0; k < 5; ++k) {
+            const t0 = 0.96 - 0.16 * k, t1 = 0.96 - 0.16 * (k + 1);
+            const xf0 = 0.62 * (1 - k * 0.24), xf1 = 0.62 * (1 - (k + 1) * 0.24);
+            nb.appendDiagStrip(kimSurfPt(t0, -xf0, 0.010), kimSurfPt(t1, -xf1, 0.010), 0.011, 0.006);
+            nb.appendDiagStrip(kimSurfPt(t0,  xf0, 0.014), kimSurfPt(t1,  xf1, 0.014), 0.011, 0.006);
+        }
+        nb.appendEllipTorus([0, 0.248, 0.004], 0.090, 0.084, 0.010, 0.08, 24, 8, 0);
+        this.nwyrHaneri = nb.endPart(ns);
+
+        ns = nb.beginPart();
+        for (let k = 0; k < 5; ++k) {
+            const t0 = 0.94 - 0.17 * k, t1 = 0.94 - 0.17 * (k + 1);
+            const xf0 = 0.72 - k * 0.16, xf1 = 0.72 - (k + 1) * 0.16;
+            nb.appendDiagStrip(kimSurfPt(t0, -xf0, 0.007), kimSurfPt(t1, -xf1, 0.007), 0.018, 0.007);
+        }
+        this.nwyrKimonoCollarR = nb.endPart(ns);
+
+        ns = nb.beginPart();
+        for (let k = 0; k < 5; ++k) {
+            const t0 = 0.94 - 0.17 * k, t1 = 0.94 - 0.17 * (k + 1);
+            const xf0 = 0.72 - k * 0.16, xf1 = 0.72 - (k + 1) * 0.16;
+            nb.appendDiagStrip(kimSurfPt(t0,  xf0, 0.011), kimSurfPt(t1,  xf1, 0.011), 0.018, 0.007);
+        }
+        this.nwyrKimonoCollarL = nb.endPart(ns);
+
+        ns = nb.beginPart(); nb.appendShoulderHaoriShell(kKimCz, kKimBot, kKimTop, kKimDrop, kKimRxB, kKimRzB, kKimRxM, kKimRzM, kKimNRx, kKimNRz, 0, 2 * PI, 0.010, 30, 8); this.nwyrKimonoChest = nb.endPart(ns);
+        ns = nb.beginPart(); nb.appendEllipArcShell(0, 0.004, -0.105, 0.175, 0.190, 0.150, 0.188, 0.148, 0, 2 * PI, 0.010, 28, 3); this.nwyrKimonoSpine = nb.endPart(ns);
+        ns = nb.beginPart(); nb.appendEllipArcShell(0, 0.000, -0.155, 0.075, 0.204, 0.160, 0.196, 0.154, 0, 2 * PI, 0.010, 28, 3); this.nwyrKimonoPelvis = nb.endPart(ns);
+
+        ns = nb.beginPart(); nb.appendShoulderHaoriShell(kHaoCz, kHaoBot, kHaoTop, kHaoDrop, kHaoRxB, kHaoRzB, kHaoRxM, kHaoRzM, kHaoNRx, kHaoNRz, kHaoGap, 2 * PI - kHaoGap, 0.010, 30, 8); this.nwyrHaoriChest = nb.endPart(ns);
+        ns = nb.beginPart(); nb.appendEllipArcShell(0, 0.004, -0.032, 0.180, 0.204, 0.162, 0.204, 0.160, kHaoGap, 2 * PI - kHaoGap, 0.010, 28, 2); this.nwyrHaoriSpine = nb.endPart(ns);
+        ns = nb.beginPart(); nb.appendEllipArcShell(0, 0.004, -0.180, 0.070, 0.218, 0.172, 0.208, 0.164, kHaoGap + 0.02, 2 * PI - (kHaoGap + 0.02), 0.010, 28, 3); this.nwyrHaoriPelvis = nb.endPart(ns);
+
+        ns = nb.beginPart();
+        for (let k = 0; k < 6; ++k) {
+            const t0 = 0.16 * k, t1 = 0.16 * (k + 1);
+            nb.appendDiagStrip(haoEdgePt(t0,  1, 0.003), haoEdgePt(t1,  1, 0.003), 0.0045, 0.0055);
+            nb.appendDiagStrip(haoEdgePt(t0, -1, 0.003), haoEdgePt(t1, -1, 0.003), 0.0045, 0.0055);
+        }
+        {
+            const kt = 0.68;
+            const [, krz] = nb.shoulderGarmentRadii(kt, kHaoRxB, kHaoRzB, kHaoRxM, kHaoRzM, kHaoNRx, kHaoNRz);
+            nb.appendSphere([0, kHaoBot + (kHaoTop - kHaoBot) * kt, kHaoCz - krz - 0.001], 0.021, 8, 12);
+        }
+        this.nwyrHaoriTrim = nb.endPart(ns);
+        ns = nb.beginPart();
+        const xs = 0.206 * Math.sin(kHaoGap), zs = 0.004 + 0.164 * Math.cos(kHaoGap);
+        nb.appendBox([xs, 0.074, zs], [0.0045, 0.106, 0.006]); nb.appendBox([-xs, 0.074, zs], [0.0045, 0.106, 0.006]);
+        this.nwyrHaoriTrimS = nb.endPart(ns);
+        ns = nb.beginPart();
+        const xp = 0.215 * Math.sin(kHaoGap + 0.02), zp = 0.004 + 0.170 * Math.cos(kHaoGap + 0.02);
+        nb.appendBox([xp, -0.056, zp], [0.0045, 0.122, 0.006]); nb.appendBox([-xp, -0.056, zp], [0.0045, 0.122, 0.006]);
+        this.nwyrHaoriTrimP = nb.endPart(ns);
+
+        ns = nb.beginPart();
+        {
+            const hpL = haoEdgePt(0.41, -1, 0.004);
+            const hpR = haoEdgePt(0.41,  1, 0.004);
+            const hpM = [0, hpL[1] - 0.009, Math.max(hpL[2] + 0.008, kHaoCz + kHaoRzM + 0.002)];
+            nb.appendDiagStrip(hpL, hpM, 0.004, 0.004);
+            nb.appendDiagStrip(hpM, hpR, 0.004, 0.004);
+            nb.appendSphere([hpM[0], hpM[1], hpM[2] + 0.003], 0.009, 6, 10);
+        }
+        this.nwyrHaoriHimo = nb.endPart(ns);
+
+        ns = nb.beginPart(); nb.appendEllipBeltBand([0, 0.050, 0.004], 0.196, 0.154, 0.013, 0.044, 30); nb.appendBox([0, 0.050, -0.156], [0.052, 0.036, 0.012]); this.nwyrObi = nb.endPart(ns);
+        ns = nb.beginPart(); nb.appendEllipBeltBand([0, 0.050, 0.004], 0.209, 0.167, 0.005, 0.007, 30); nb.appendBox([0, 0.050, -0.169], [0.016, 0.037, 0.005]); this.nwyrObiGold = nb.endPart(ns);
+
+        ns = nb.beginPart(); nb.appendKimonoSleeve( 1.0); this.nwyrSleeveR = nb.endPart(ns);
+        ns = nb.beginPart(); nb.appendKimonoSleeve(-1.0); this.nwyrSleeveL = nb.endPart(ns);
+
+        ns = nb.beginPart(); nb.appendOffsetCylinder( 0.014, 0.000, -0.440, 0.068, 0.106, 0.114, 22); this.nwyrThighR = nb.endPart(ns);
+        ns = nb.beginPart(); nb.appendOffsetCylinder(-0.014, 0.000, -0.440, 0.068, 0.106, 0.114, 22); this.nwyrThighL = nb.endPart(ns);
+        ns = nb.beginPart(); nb.appendOffsetCylinder(-0.006, -0.018, -0.415, 0.072, 0.092, 0.106, 22); this.nwyrShinR = nb.endPart(ns);
+        ns = nb.beginPart(); nb.appendOffsetCylinder( 0.006, -0.018, -0.415, 0.072, 0.092, 0.106, 22); this.nwyrShinL = nb.endPart(ns);
+
+        ns = nb.beginPart(); nb.appendEllipTorus([-0.004, 0.028, -0.012], 0.046, 0.056, 0.012, 0, 20, 8, 0); this.nwyrTabiR = nb.endPart(ns);
+        ns = nb.beginPart(); nb.appendEllipTorus([ 0.004, 0.028, -0.012], 0.046, 0.056, 0.012, 0, 20, 8, 0); this.nwyrTabiL = nb.endPart(ns);
+        ns = nb.beginPart();
+        nb.appendDiagStrip([-0.004, 0.026, 0.125], [-0.046, 0.006, 0.028], 0.008, 0.006);
+        nb.appendDiagStrip([-0.004, 0.026, 0.125], [ 0.038, 0.006, 0.028], 0.008, 0.006);
+        this.nwyrZoriR = nb.endPart(ns);
+        ns = nb.beginPart();
+        nb.appendDiagStrip([ 0.004, 0.026, 0.125], [-0.038, 0.006, 0.028], 0.008, 0.006);
+        nb.appendDiagStrip([ 0.004, 0.026, 0.125], [ 0.046, 0.006, 0.028], 0.008, 0.006);
+        this.nwyrZoriL = nb.endPart(ns);
+
+        const tz = -6.8;
+        ns = nb.beginPart();
+        nb.appendOffsetCylinder(-1.52, tz, 0.36, 3.56, 0.20, 0.158, 16);
+        nb.appendOffsetCylinder( 1.52, tz, 0.36, 3.56, 0.20, 0.158, 16);
+        nb.appendBox([0, 2.86, tz], [2.24, 0.125, 0.095]);
+        nb.appendBox([0, 3.60, tz], [2.58, 0.13,  0.145]);
+        nb.appendBox([0, 3.24, tz], [0.13, 0.36,  0.095]);
+        this.nwyrToriiRed = nb.endPart(ns);
+
+        ns = nb.beginPart();
+        nb.appendOffsetCylinder(-1.52, tz, 0, 0.42, 0.29, 0.22, 16);
+        nb.appendOffsetCylinder( 1.52, tz, 0, 0.42, 0.29, 0.22, 16);
+        nb.appendBox([0, 3.78, tz], [2.42, 0.10, 0.20]);
+        nb.appendDiagStrip([-2.38, 3.78, tz], [-2.98, 3.92, tz], 0.20, 0.10);
+        nb.appendDiagStrip([ 2.38, 3.78, tz], [ 2.98, 3.92, tz], 0.20, 0.10);
+        nb.appendBox([0, 3.26, tz + 0.11], [0.26, 0.34, 0.04]);
+        this.nwyrToriiDark = nb.endPart(ns);
+
+        ns = nb.beginPart();
+        nb.appendBox([0, 3.26, tz + 0.10], [0.30, 0.38, 0.03]);
+        for (let i = 0; i < 10; ++i) {
+            const t0 = -1 + 0.2 * i, t1 = -1 + 0.2 * (i + 1);
+            const xm = 0.5 * (t0 + t1) * 1.44;
+            const ym = 2.66 + 0.14 * (0.5 * (t0 * t0 + t1 * t1));
+            nb.appendSphere([xm, ym, tz + 0.12], 0.068 - 0.025 * Math.abs(0.5 * (t0 + t1)), 7, 10);
+        }
+        this.nwyrToriiGold = nb.endPart(ns);
+
+        ns = nb.beginPart();
+        nb.appendShide(-0.78, 2.62, tz + 0.14);
+        nb.appendShide( 0.00, 2.58, tz + 0.14);
+        nb.appendShide( 0.78, 2.62, tz + 0.14);
+        this.nwyrToriiWhite = nb.endPart(ns);
+
+        const kKados = [
+            [-2.70, -5.75,  0.25], [ 2.70, -5.75, -0.25],
+            [-5.90, -3.50,  0.75], [ 5.90, -3.50, -0.75],
+            [-6.40,  2.80,  1.25], [ 6.40,  2.80, -1.25],
+        ];
+        ns = nb.beginPart(); for (const [x, z] of kKados) nb.appendOffsetCylinder(x, z, 0, 0.56, 0.30, 0.28, 16); this.nwyrKadoStraw = nb.endPart(ns);
+        ns = nb.beginPart();
+        for (const [x, z] of kKados) {
+            nb.appendEllipTorus([x, 0.14, z], 0.30, 0.30, 0.020, 0, 16, 6, 0);
+            nb.appendEllipTorus([x, 0.30, z], 0.295, 0.295, 0.020, 0, 16, 6, 0);
+            nb.appendEllipTorus([x, 0.46, z], 0.29, 0.29, 0.022, 0, 16, 6, 0);
+        }
+        this.nwyrKadoRope = nb.endPart(ns);
+        ns = nb.beginPart();
+        for (const [x, z] of kKados) {
+            nb.appendDiagBamboo(x,        z - 0.05, 0.48, 1.38, 0.068,  0.00, -0.95, 12);
+            nb.appendDiagBamboo(x - 0.10, z + 0.04, 0.48, 1.16, 0.062,  0.55, -0.70, 12);
+            nb.appendDiagBamboo(x + 0.10, z + 0.04, 0.48, 1.04, 0.062, -0.55, -0.70, 12);
+        }
+        this.nwyrKadoBamboo = nb.endPart(ns);
+        ns = nb.beginPart();
+        for (const [x, z, yaw] of kKados) {
+            for (let k = 0; k < 6; ++k) {
+                const a = yaw + k * (PI / 3);
+                nb.appendSphere([x + Math.cos(a) * 0.21, 0.62, z + Math.sin(a) * 0.21], 0.13, 6, 9);
+            }
+        }
+        this.nwyrKadoPine = nb.endPart(ns);
+        ns = nb.beginPart();
+        for (const [x, z] of kKados) { nb.appendSphere([x - 0.16, 0.72, z + 0.22], 0.042, 6, 8); nb.appendSphere([x + 0.18, 0.68, z + 0.20], 0.038, 6, 8); }
+        this.nwyrKadoPlumRed = nb.endPart(ns);
+        ns = nb.beginPart();
+        for (const [x, z] of kKados) { nb.appendSphere([x + 0.02, 0.76, z + 0.24], 0.040, 6, 8); nb.appendSphere([x - 0.08, 0.66, z + 0.28], 0.034, 6, 8); }
+        this.nwyrKadoPlumWht = nb.endPart(ns);
+
+        const kLants = [[-3.95, -4.45], [3.95, -4.45], [-4.95, 0.50], [4.95, 0.50]];
+        ns = nb.beginPart();
+        for (const [x, z] of kLants) {
+            const sx = x < 0 ? 1 : -1;
+            nb.appendOffsetCylinder(x, z, 0, 2.38, 0.075, 0.055, 10);
+            nb.appendBox([x + sx * 0.16, 2.28, z], [0.22, 0.045, 0.045]);
+            nb.appendOffsetCylinder(x + sx * 0.30, z, 2.15, 2.24, 0.10, 0.08, 12);
+            nb.appendOffsetCylinder(x + sx * 0.30, z, 1.72, 1.80, 0.08, 0.10, 12);
+        }
+        this.nwyrLanternWood = nb.endPart(ns);
+        ns = nb.beginPart();
+        for (const [x, z] of kLants) {
+            const sx = x < 0 ? 1 : -1;
+            nb.appendOffsetCylinder(x + sx * 0.30, z, 1.80, 2.15, 0.165, 0.165, 14);
+        }
+        this.nwyrLanternGlow = nb.endPart(ns);
+        this.nwyrMesh = this._makePosNormVAO(new Float32Array(nb.pos), new Uint32Array(nb.idx), gl.UNSIGNED_INT);
 
         // Dynamic soft bokeh snow VAO (GL_POINTS rendered with soft radial falloff shader)
         this.snowPosLife = new Float32Array(kSnowCount * 4);
@@ -1858,6 +2333,7 @@ export class PhyshumanRenderer {
         if (!this.ready || !snap) return;
         const gl = this.gl;
         const xb = clamp(settings.xmasBlend, 0, 1);
+        const nb = clamp(settings.nwyrBlend || 0, 0, 1);
         const lightDir = v3Normalize([0.48, 0.78, 0.40]);
         const shCenter = settings.locoMode === 2 ? [camTarget[0], 0.5, camTarget[2]] : [0, 0.5, 0];
         const shHalf = settings.locoMode === 2 ? 5.5 : 4.5;
@@ -1908,14 +2384,20 @@ export class PhyshumanRenderer {
         // 2) HDR Main Pass
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.hdrFBO);
         gl.viewport(0, 0, this.width, this.height);
-        gl.clearColor(lerp(0.045, 0.024, xb), lerp(0.06, 0.044, xb), lerp(0.09, 0.105, xb), 1.0);
+        gl.clearColor(
+            lerp(lerp(0.045, 0.024, xb), 0.34, nb),
+            lerp(lerp(0.06, 0.044, xb), 0.19, nb),
+            lerp(lerp(0.09, 0.105, xb), 0.16, nb),
+            1.0
+        );
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-        // Studio cyclorama sky gradient backdrop
+        // Studio cyclorama / XMAS twilight / NWYR Hatsuhinode sunrise sky
         gl.disable(gl.DEPTH_TEST);
         gl.depthMask(false);
         gl.useProgram(this.pSky.prog);
         gl.uniform1f(this.pSky.uXmas, xb);
+        gl.uniform1f(this.pSky.uNwyr, nb);
         gl.bindVertexArray(this.emptyVAO);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.enable(gl.DEPTH_TEST);
@@ -1930,7 +2412,7 @@ export class PhyshumanRenderer {
         gl.uniformMatrix4fv(this.pPbrXray.uLightVP, false, this.lightVP);
         gl.uniform4f(this.pPbrXray.uCamPosXray, camPos[0], camPos[1], camPos[2], settings.xrayBlend);
         gl.uniform4f(this.pPbrXray.uLightDirIce, lightDir[0], lightDir[1], lightDir[2], settings.iceBlend);
-        gl.uniform4f(this.pPbrXray.uXmasParams, xb, snap.simTime, 0, 0);
+        gl.uniform4f(this.pPbrXray.uXmasParams, xb, snap.simTime, nb, 0);
 
         m4Translation(0, snap.eqVisualOffsetY, 0, this.tmpModelMat);
         gl.uniformMatrix4fv(this.pPbrXray.uModel, false, this.tmpModelMat);
@@ -1949,7 +2431,7 @@ export class PhyshumanRenderer {
         gl.uniformMatrix4fv(this.pPbrSkin.uLightVP, false, this.lightVP);
         gl.uniform4f(this.pPbrSkin.uCamPosXray, camPos[0], camPos[1], camPos[2], settings.xrayBlend);
         gl.uniform4f(this.pPbrSkin.uLightDirIce, lightDir[0], lightDir[1], lightDir[2], settings.iceBlend);
-        gl.uniform4f(this.pPbrSkin.uXmasParams, xb, snap.simTime, 0, 0);
+        gl.uniform4f(this.pPbrSkin.uXmasParams, xb, snap.simTime, nb, 0);
         gl.uniform3fv(this.pPbrSkin.uBindPos, this.bindPosArr);
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
         gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.normalTex);
@@ -2073,6 +2555,135 @@ export class PhyshumanRenderer {
                 this.snowColors[o4 + 1] = 0.96 * xb;
                 this.snowColors[o4 + 2] = 1.08 * xb;
                 this.snowColors[o4 + 3] = 0.78 * xb;
+            }
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.snowPosVB);
+            gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.snowPosLife);
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.snowSizeVB);
+            gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.snowSizes);
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.snowColVB);
+            gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.snowColors);
+            gl.enable(gl.BLEND);
+            gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            gl.depthMask(false);
+            gl.useProgram(this.pParticle.prog);
+            gl.uniformMatrix4fv(this.pParticle.uViewProj, false, viewProj);
+            gl.uniform1f(this.pParticle.uPixelScale, Math.min(340, this.height * 0.42));
+            gl.bindVertexArray(this.snowVAO);
+            gl.drawArrays(gl.POINTS, 0, kSnowCount);
+            gl.depthMask(true);
+            gl.disable(gl.BLEND);
+            gl.useProgram(this.pPbrXray.prog);
+        }
+
+        // New Year (NWYR) Mode: Kimono + Haori + Torii + Kadomatsu + Glowing Lanterns + Hatsuhinode + Gold/Sakura Confetti!
+        if (nb > 0.02 && this.nwyrMesh) {
+            gl.bindVertexArray(this.nwyrMesh.vao);
+            const drawN = (range, model, col, rough, metal, sss) => {
+                gl.uniformMatrix4fv(this.pPbrXray.uModel, false, model);
+                gl.uniform4f(this.pPbrXray.uBaseColorRough, col[0], col[1], col[2], rough);
+                gl.uniform4f(this.pPbrXray.uParams, metal, -1.0, 0.0, sss);
+                gl.drawElements(gl.TRIANGLES, range.indexCount, this.nwyrMesh.idxType, range.firstIndex * 4);
+            };
+            const haoriCol = [0.085, 0.105, 0.165];
+            const whiteCol = [0.94, 0.93, 0.90];
+            const goldCol = [0.92, 0.70, 0.24];
+            const obiCol = [0.58, 0.15, 0.12];
+            const vermCol = [0.82, 0.18, 0.11];
+            if (nb > 0.15 && settings.xrayBlend < 0.55) {
+                const boneMat = (a, bi) => {
+                    const s = computeBoneScale(a, bi);
+                    m4Scale(s[0], s[1], s[2], this.tmpScaleMat);
+                    const out = new Float32Array(16);
+                    m4Mul(a.bones.subarray(bi * 16, (bi + 1) * 16), this.tmpScaleMat, out);
+                    return out;
+                };
+                for (const a of snap.agents) {
+                    const kimCol = [a.shirtColor[0] * 0.72, a.shirtColor[1] * 0.72, a.shirtColor[2] * 0.72];
+                    const kimLo = [a.shirtColor[0] * 0.58, a.shirtColor[1] * 0.58, a.shirtColor[2] * 0.58];
+                    const mPel = boneMat(a, kBonePelvis);
+                    const mSpi = boneMat(a, kBoneSpine);
+                    const mCh = boneMat(a, kBoneChest);
+                    drawN(this.nwyrHaneri, mCh, whiteCol, 0.72, 0.0, 0.05);
+                    drawN(this.nwyrKimonoCollarR, mCh, kimCol, 0.68, 0.0, 0.04);
+                    drawN(this.nwyrKimonoCollarL, mCh, kimCol, 0.68, 0.0, 0.04);
+                    drawN(this.nwyrKimonoChest, mCh, kimCol, 0.68, 0.0, 0.04);
+                    drawN(this.nwyrKimonoSpine, mSpi, kimCol, 0.68, 0.0, 0.04);
+                    drawN(this.nwyrKimonoPelvis, mPel, kimCol, 0.68, 0.0, 0.04);
+                    drawN(this.nwyrHaoriChest, mCh, haoriCol, 0.60, 0.08, 0.03);
+                    drawN(this.nwyrHaoriSpine, mSpi, haoriCol, 0.60, 0.08, 0.03);
+                    drawN(this.nwyrHaoriPelvis, mPel, haoriCol, 0.60, 0.08, 0.03);
+                    drawN(this.nwyrHaoriTrim, mCh, goldCol, 0.28, 0.85, 0.0);
+                    drawN(this.nwyrHaoriTrimS, mSpi, goldCol, 0.28, 0.85, 0.0);
+                    drawN(this.nwyrHaoriTrimP, mPel, goldCol, 0.28, 0.85, 0.0);
+                    drawN(this.nwyrHaoriHimo, mCh, [0.95, 0.86, 0.56], 0.42, 0.25, 0.0);
+                    drawN(this.nwyrObi, mSpi, obiCol, 0.55, 0.12, 0.02);
+                    drawN(this.nwyrObiGold, mSpi, goldCol, 0.25, 0.85, 0.0);
+                    drawN(this.nwyrSleeveR, boneMat(a, kBoneRUpperArm), haoriCol, 0.62, 0.06, 0.02);
+                    drawN(this.nwyrSleeveL, boneMat(a, kBoneLUpperArm), haoriCol, 0.62, 0.06, 0.02);
+                    drawN(this.nwyrThighR, boneMat(a, kBoneRThigh), kimLo, 0.68, 0.04, 0.02);
+                    drawN(this.nwyrThighL, boneMat(a, kBoneLThigh), kimLo, 0.68, 0.04, 0.02);
+                    drawN(this.nwyrShinR, boneMat(a, kBoneRShin), kimLo, 0.68, 0.04, 0.02);
+                    drawN(this.nwyrShinL, boneMat(a, kBoneLShin), kimLo, 0.68, 0.04, 0.02);
+                    drawN(this.nwyrTabiR, boneMat(a, kBoneRFoot), whiteCol, 0.80, 0.0, 0.04);
+                    drawN(this.nwyrTabiL, boneMat(a, kBoneLFoot), whiteCol, 0.80, 0.0, 0.04);
+                    drawN(this.nwyrZoriR, boneMat(a, kBoneRFoot), vermCol, 0.55, 0.0, 0.02);
+                    drawN(this.nwyrZoriL, boneMat(a, kBoneLFoot), vermCol, 0.55, 0.0, 0.02);
+                }
+            }
+            const floorY = snap.eqVisualOffsetY;
+            const simT = snap.simTime;
+            const sMat = m4FromTRS([0, floorY, 0], [0, 0, 0, 1], [1, nb, 1]);
+            drawN(this.nwyrToriiRed, sMat, vermCol, 0.34, 0.12, 0.0);
+            drawN(this.nwyrToriiDark, sMat, [0.14, 0.14, 0.16], 0.58, 0.18, 0.0);
+            drawN(this.nwyrToriiGold, sMat, goldCol, 0.24, 0.88, 0.0);
+            drawN(this.nwyrToriiWhite, sMat, whiteCol, 0.88, 0.0, 0.06);
+            drawN(this.nwyrKadoStraw, sMat, [0.68, 0.54, 0.30], 0.90, 0.0, 0.0);
+            drawN(this.nwyrKadoRope, sMat, [0.20, 0.14, 0.09], 0.92, 0.0, 0.0);
+            drawN(this.nwyrKadoBamboo, sMat, [0.16, 0.52, 0.20], 0.42, 0.0, 0.08);
+            drawN(this.nwyrKadoPine, sMat, [0.06, 0.24, 0.10], 0.82, 0.0, 0.06);
+            drawN(this.nwyrKadoPlumRed, sMat, [0.92, 0.26, 0.30], 0.45, 0.0, 0.12);
+            drawN(this.nwyrKadoPlumWht, sMat, [0.96, 0.90, 0.88], 0.45, 0.0, 0.12);
+            drawN(this.nwyrLanternWood, sMat, [0.14, 0.10, 0.08], 0.84, 0.0, 0.0);
+            const lGlow = (0.90 + 0.10 * Math.sin(simT * 2.3)) * nb;
+            drawN(this.nwyrLanternGlow, sMat, [1.15 * lGlow, 0.56 * lGlow, 0.22 * lGlow], 0.2, 0.0, -2.5);
+
+            // Distant Hatsuhinode (First Sunrise) glowing disk behind Torii gate!
+            gl.bindVertexArray(this.sphereMesh.vao);
+            m4FromTRS([0, floorY + 2.15 * nb, -18.5], [0, 0, 0, 1], [1.80 * nb, 1.80 * nb, 0.5 * nb], this.tmpModelMat);
+            gl.uniformMatrix4fv(this.pPbrXray.uModel, false, this.tmpModelMat);
+            gl.uniform4f(this.pPbrXray.uBaseColorRough, 1.45 * nb, 0.68 * nb, 0.26 * nb, 0.2);
+            gl.uniform4f(this.pPbrXray.uParams, 0.0, -1.0, 0.0, -2.8);
+            gl.drawElements(gl.TRIANGLES, this.sphereMesh.count, this.sphereMesh.idxType, 0);
+
+            // Drifting gold-leaf, plum/sakura petals & red/white confetti!
+            const wrapPos = (v, center, span) => {
+                let d = (v - center + span * 0.5) % span;
+                if (d < 0) d += span;
+                return center - span * 0.5 + d;
+            };
+            const pal = [
+                [1.45, 1.15, 0.34], // Gold leaf
+                [1.12, 0.62, 0.72], // Sakura/plum petal
+                [1.18, 0.25, 0.20], // Vermilion
+                [1.00, 0.96, 0.90], // Crisp white
+            ];
+            for (let i = 0; i < kSnowCount; ++i) {
+                const sd = this.snowSeeds[i];
+                const sx = wrapPos(sd.rx + Math.sin(simT * 0.85 + sd.phase) * 0.65, camTarget[0], 14.0);
+                const sz = wrapPos(sd.rz + Math.cos(simT * 0.72 + sd.phase * 1.4) * 0.55, camTarget[2], 14.0);
+                let wy = (sd.ry - simT * (sd.spd * 0.82)) % 7.0;
+                if (wy < 0) wy += 7.0;
+                const o4 = i * 4;
+                const pc = pal[i & 3];
+                this.snowPosLife[o4 + 0] = sx;
+                this.snowPosLife[o4 + 1] = 0.15 + wy;
+                this.snowPosLife[o4 + 2] = sz;
+                this.snowPosLife[o4 + 3] = 1.0;
+                this.snowSizes[i] = (0.16 + sd.sz * 4.4) * nb;
+                this.snowColors[o4 + 0] = pc[0] * nb;
+                this.snowColors[o4 + 1] = pc[1] * nb;
+                this.snowColors[o4 + 2] = pc[2] * nb;
+                this.snowColors[o4 + 3] = 0.86 * nb;
             }
             gl.bindBuffer(gl.ARRAY_BUFFER, this.snowPosVB);
             gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.snowPosLife);
